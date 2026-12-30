@@ -1,0 +1,154 @@
+namespace stars
+
+priv fn visibility_paint(c: Chart, pos: Vec<Point>, v: View, a: Active) -> Vec<u8> {
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut p, c.g, pos, v, a, project(c.g, a), 0.0)
+    p
+}
+
+// The painted peak in a column or row, clear of the background stars.
+priv fn visibility_peak(p: Vec<u8>, v: View, x: u64, y: u64, w: u64, h: u64) -> u8 {
+    let peak = 0u8
+    for row in y..(y + h) {
+        for col in x..(x + w) { peak = std.num.max(peak, p[4 * (row * v.w + col) + 1]) }
+    }
+    peak
+}
+
+// Group 1 settles 100 units right of its anchor, with its last note near the wall.
+priv fn leaning_group(c: Chart) -> Vec<Point> {
+    let pos = Vec.filled(c.g.names.len(), Point { x: 9000.0 })
+    for i in 240..320 { pos[i] = Point { x: 100.0 } }
+    pos[241].x = -140.0
+    pos[242].x = 340.0
+    pos
+}
+
+priv fn leaning_chart() -> Chart {
+    let c = shared_hubs()
+    for area in mut c.g.groups.regions { area.center = Point { x: 9000.0 } }
+    c.g.groups.regions[1].center = Point {}
+    c.g.groups.bridges = []
+    c
+}
+
+test "a group outline surrounds the notes where they settled" {
+    let c = leaning_chart()
+    let v = View { w: 400, h: 240, zoom: 0.2 }
+    let p = visibility_paint(c, leaning_group(c), v, Active { landmark: 240 })
+    assert visibility_peak(p, v, 220, 61, 1, 9) > 120
+    assert visibility_peak(p, v, 220, 171, 1, 9) > 120
+    // The far note keeps a gap between its body and the outline.
+    assert visibility_peak(p, v, 271, 120, 1, 1) < 110
+    assert visibility_peak(p, v, 272, 120, 6, 1) > 120
+}
+
+test "a note dragged across the map leaves its group outline alone" {
+    let c = leaning_chart()
+    let v = View { w: 400, h: 240, zoom: 0.2 }
+    let pos = leaning_group(c)
+    let p = visibility_paint(c, pos, v, Active { landmark: 240 })
+    pos[243] = Point { x: 100.0, y: 7000.0 }
+    let q = visibility_paint(c, pos, v, Active { landmark: 240 })
+    for y in 55..70 {
+        let i = 4 * (y * v.w + 220) + 1
+        assert p[i] == q[i]
+    }
+    assert visibility_peak(q, v, 220, 61, 1, 9) > 120
+}
+
+test "a group link starts on the settled outline" {
+    let c = leaning_chart()
+    let v = View { w: 1000, h: 240, zoom: 0.2 }
+    let pos = leaning_group(c)
+    c.g.groups.regions[2].center = Point { x: 1500.0 }
+    for i in 320..400 { pos[i] = Point { x: 1500.0 } }
+    c.g.groups.bridges = [Bridge { a: 1, b: 2, weight: 1 }]
+    let p = visibility_paint(c, pos, v, Active { landmark: 240 })
+    assert visibility_peak(p, v, 573, 119, 6, 3) > 190
+}
+
+test "the strongest group link stands out at rest while single links stay faint" {
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let g = Grouping { regions: [
+        Region { center: Point { x: -1000.0, y: -500.0 }, radius: 250.0 }, Region { center: Point { x: 1000.0, y: -500.0 }, radius: 250.0 },
+        Region { center: Point { x: -1000.0, y: 500.0 }, radius: 250.0 }, Region { center: Point { x: 1000.0, y: 500.0 }, radius: 250.0 }],
+        bridges: [Bridge { a: 0, b: 1, weight: 12 }, Bridge { a: 2, b: 3, weight: 1 }] }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint_bridges(mut p, v, g, .Rest)
+    let strong = visibility_peak(p, v, 400, 60, 1, 80)
+    let weak = visibility_peak(p, v, 400, 280, 1, 80)
+    assert strong > 90 && weak > 0 && weak < 10
+}
+
+test "a direct overview link outweighs the background and keeps its direction" {
+    let c = paths_chart(false)
+    let v = c.camera.view
+    let p = paths_paint(c, c.camera.active)
+    let q = paths_paint(paths_chart(true), c.camera.active)
+    for x in [370u64, 730] {
+        assert p[4 * (v.w * 299 + x) + 1] > 80 && p[4 * (v.w * 301 + x) + 1] > 80
+        assert p[4 * (v.w * 303 + x) + 1] < 60
+    }
+    // The incoming head opens three rows below the shaft on just one end.
+    assert visibility_peak(p, v, 525, 303, 16, 1) > 100
+    assert visibility_peak(q, v, 525, 303, 16, 1) < 60
+}
+
+test "direct endpoints glow while unrelated notes step back" {
+    let c = paths_chart(false)
+    let v = c.camera.view
+    let p = paths_paint(c, c.camera.active)
+    let rest = paths_paint(c, Active {})
+    // Three pixels under a single-link endpoint clears its body and its link.
+    let under = 4 * (v.w * 303 + 220) + 1
+    assert p[under] > rest[under] + 40
+    for y in [180u64, 420] {
+        let i = 4 * (v.w * y + 550) + 1
+        assert p[i].to_u64() * 5 < rest[i].to_u64() * 2
+    }
+}
+
+test "a crowded hub and a local view keep their thin links" {
+    let c = shared_hubs()
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let pos = Vec.filled(c.g.names.len(), Point { y: 9000.0 })
+    pos[0] = Point {}
+    pos[5] = Point { x: -1500.0 }
+    pos[240] = Point { x: 1500.0 }
+    let hub = visibility_paint(c, pos, v, Active { selected: 0 })
+    assert hub[4 * (v.w * 199 + 250) + 1] < 60
+    let local = visibility_paint(c, pos, v, Active { selected: 241, depth: 1 })
+    pos[241] = Point { x: -1500.0 }
+    pos[0].x = 9000.0
+    pos[5].x = 9000.0
+    let near = visibility_paint(c, pos, v, Active { selected: 241, depth: 1 })
+    assert near[4 * (v.w * 200 + 250) + 1] > 140 && near[4 * (v.w * 199 + 250) + 1] < 60
+    assert local[4 * (v.w * 200 + 250) + 1] < 60
+}
+
+test "a violet trace outweighs the other links of its end note" {
+    let c = paths_chart(false)
+    let v = c.camera.view
+    let a = Active { start: 321, selected: 241, hover: 241, paused: true }
+    let p = paths_paint(c, a)
+    let side = 4 * (v.w * 301 + 370)
+    let thin = 4 * (v.w * 301 + 800)
+    assert p[side] > 80 && p[side] > p[side + 1]
+    assert p[thin + 1] < 60
+}
+
+test "the neighbors of a crowded hub keep their ordinary glow" {
+    let c = shared_hubs()
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let pos = Vec.filled(c.g.names.len(), Point { y: 9000.0 })
+    pos[0] = Point {}
+    pos[240] = Point { x: 1500.0 }
+    pos[250] = Point { x: 1500.0, y: 500.0 }
+    let rest = visibility_paint(c, pos, v, Active {})
+    let hub = visibility_paint(c, pos, v, Active { selected: 0 })
+    let near = 4 * (v.w * 208 + 700) + 1
+    assert hub[near] <= rest[near]
+    let sparse = visibility_paint(c, pos, v, Active { hover: 250 })
+    assert sparse[near] > rest[near] + 20
+}
