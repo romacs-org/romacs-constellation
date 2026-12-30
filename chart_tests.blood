@@ -191,3 +191,32 @@ test "pan retains selection and an empty click clears it without moving the came
     assert c.camera.active.selected == NONE
     assert v.zoom == c.camera.view.zoom && v.center.x == c.camera.view.center.x && v.center.y == c.camera.view.center.y
 }
+
+test "the clipped tip of a saturated Library hub stays visible and draggable on a local trace" {
+    let c = Chart {}
+    let g = Catalog {
+        names: Vec.filled(806, "Note"), books: Vec.filled(806, false),
+        edges: Vec.from_fn(805) { i => Edge { a: i + 1, b: 0 } },
+    }
+    g.names[0] = "Orion"
+    g.books[0] = true
+    chart_init(mut c, move g, 320, 200)
+    c.camera.view.zoom = 16.0
+    c.camera.active = Active { selected: 0, start: 1, depth: 1, paused: true }
+    c.lens = project(c.g, c.camera.active)
+    c.positions = Vec.filled(806, Point { x: -30.0 })
+    c.positions[0].x = -193.0 / 16.0
+    c.positions[1].x = 0.0
+    assert c.lens.path == [1, 0]
+    provide { LabelText } { draw_chart(mut c) }
+    let tip = 4u64 * 100 * 320
+    assert c.pixels[tip + 2] > 210 && c.pixels[tip] < 145
+    assert c.pixels[tip + 4 * (2 * 320 + 12)] > 128
+    let p = provide { LabelText } { title_pixels(c.g, c.positions, c.camera.view, c.camera.active, c.lens) }
+    assert title_ink(p, c.camera.view, 2, 140, 90, 60) > 30
+    let _ = interact(mut c, "down", Input { y: 0.5 }, 0.0)
+    advance(mut c, 0.0)
+    assert c.camera.active.hover == 0
+    let _ = interact(mut c, "move", Input { x: 0.1, y: 0.5 }, 0.03)
+    assert c.camera.pin == 0 && c.positions[0].x == -161.0 / 16.0
+}

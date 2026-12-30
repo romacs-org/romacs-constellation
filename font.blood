@@ -36,8 +36,7 @@ priv fn label_rank(i: u64, a: Active, f: Filter) -> u64 {
 }
 
 priv fn label_active_reach(radius: f64, book: bool, selected: bool) -> f64 {
-    let tip = if book { (radius + EDGE_PAD) / DIAMOND_AXIS } else { radius }
-    (radius + 4.5).max(tip + 2.0) + if selected { 3.5 } else { 0.0 }
+    ring_radius(radius, book) + if selected { SELECTED_RING_GAP } else { 0.0 }
 }
 
 priv fn label_in_view(x: f64, y: f64, v: View, i: u64, a: Active, book: bool, degree: u64) -> bool {
@@ -259,7 +258,7 @@ priv fn label_gap(item: LabelCandidate, g: Catalog, v: View, f: Filter) -> i32 {
     let book = g.books[item.index]
     let radius = marker_radius(star_radius(f.degree[item.index], v.zoom), book)
     let reach = if item.pinned { label_active_reach(radius, book, true) }
-        else if book { (radius + EDGE_PAD) / DIAMOND_AXIS } else { radius }
+        else { marker_extent(radius, book) }
     reach.ceil().to_i32() + 3
 }
 

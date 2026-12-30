@@ -23,6 +23,7 @@ priv fn marker_radius(radius: f64, book: bool) -> f64 {
 }
 
 priv const DIAMOND_AXIS: f64 = 0.7071
+priv const SELECTED_RING_GAP: f64 = 3.5
 priv const EDGE_PAD: f64 = 0.6
 priv const PICK_RADIUS: f64 = 12.0
 
@@ -258,7 +259,7 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, selected: bool) {
         let c = if selected { PEARL } else if s.active { core } else { VIOLET }
         let rim = ring_radius(s.radius, s.book)
         ring(mut p, v, s.at, rim, c, 0.96)
-        if selected { ring(mut p, v, s.at, rim + 3.5, core, 0.35) }
+        if selected { ring(mut p, v, s.at, rim + SELECTED_RING_GAP, core, 0.35) }
     }
 }
 
