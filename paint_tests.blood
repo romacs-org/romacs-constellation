@@ -365,3 +365,18 @@ test "a shallow top-edge spoke leaves room between reciprocal wings" {
     assert p[4 * (5 * 256 + 251) + 1] > 140
     assert p[4 * (5 * 256 + 248) + 1] < 80
 }
+
+test "the last antialiased row retains a clipped outward trace wing" {
+    for center in [-7.953125f64, 8.015625] {
+        let p = spokes(Fan { reciprocal: true, radius: 30.0, start: 1, center: Point { y: center } }, 0.45)
+        let y = if center < 0.0 { 253u64 } else { 2u64 }
+        let edge = if center < 0.0 { 255u64 } else { 0u64 }
+        assert p[4 * (edge * 256 + 201)] > 130
+        let peak = 0u8
+        for x in 246..254 {
+            let at = 4 * (y * 256 + x)
+            if p[at] > peak { peak = p[at] }
+        }
+        assert peak > 110
+    }
+}

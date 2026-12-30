@@ -201,11 +201,13 @@ priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, crowded:
             let step = if axis == 0 { u.x } else { u.y }
             let last = (if axis == 0 { v.w } else { v.h }).to_f64() - 1.0
             if step == 0.0 {
-                if origin < 0.0 || origin > last { return end }
+                if origin <= -1.0 || origin >= last + 1.0 { return end }
                 continue
             }
-            let a = (origin - margin) / step
-            let b = (origin - last + margin) / step
+            let minor = (axis == 0) == (u.y.abs() > u.x.abs())
+            let inset = if margin == 0.0 && minor { -1.0 } else { margin }
+            let a = (origin - inset) / step
+            let b = (origin - last + inset) / step
             near = near.max(a.min(b))
             far = far.min(a.max(b))
         }
