@@ -202,13 +202,18 @@ priv fn region_seed(map: Grouping) -> Vec<Point> {
     points
 }
 
+// Strong enough to hold a full bridge pull inside the region's radius. A
+// crowd pressing on the same side can still nudge a note slightly past it.
+priv const WALL_PULL: f64 = 0.14
+
 priv fn region_force(mut force: Vec<Point>, map: Grouping, pos: Vec<Point>) {
     for i in 0..map.id.len() {
         let area = map.regions[map.id[i]]
         let dx = pos[i].x - area.center.x
         let dy = pos[i].y - area.center.y
         let d = (dx * dx + dy * dy + 0.01).sqrt()
-        let pull = 0.00018 + 0.083 * (1.0 - (area.radius - 42.0) / d).max(0.0)
+        let hold = if i == area.leader { 0.2 } else { 0.00018 }
+        let pull = hold + WALL_PULL * (1.0 - (area.radius - 42.0) / d).max(0.0)
         force[i].x -= pull * dx
         force[i].y -= pull * dy
     }
