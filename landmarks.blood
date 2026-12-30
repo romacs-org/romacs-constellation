@@ -71,7 +71,10 @@ priv fn fit_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Vec<L
                !label_clear(bounds, avoid.markers) { continue }
             let .Some(cost) = caption_penalty(rect, item, v, avoid, i) else { continue }
             let score = i + extra.to_u64() + cost
-            if !(item.direction is .None) && !label_clear(stem_margin(bounds), taken) { score += 24 }
+            if !(item.direction is .None) && !label_clear(stem_margin(bounds), taken) {
+                if !avoid.occupied.is_empty() { continue }
+                score += 24
+            }
             if score < low {
                 low = score
                 best = .Some(Caption { rect, stem })
@@ -82,8 +85,8 @@ priv fn fit_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Vec<L
     best
 }
 
-// Prefer one clear pixel beyond a directional leader. Keep tight placements
-// available when the alternative is to lose the name.
+// Give a directional leader one clear pixel. The nearby fallback
+// can give up that pixel to keep a name visible.
 priv fn stem_margin(r: LabelRect) -> LabelRect {
     LabelRect { x: r.x - 1, y: r.y - 1, w: r.w + 2, h: r.h + 2 }
 }
