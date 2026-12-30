@@ -31,6 +31,7 @@ priv struct LabelRect {
 priv struct LabelSelection {
     titles: Vec<LabelCandidate>,
     active_obstacles: Vec<LabelRect>,
+    occupied: Vec<bool>,
 }
 
 priv fn label_intersects(x: f64, y: f64, v: View, radius: f64) -> bool {
@@ -91,8 +92,18 @@ priv fn label_clusters(mut titles: Vec<LabelCandidate>, edges: Vec<Edge>, pos: V
     }
 }
 
+priv fn label_nominate(mut cell: LabelCell, item: LabelCandidate, overview: bool, f: Filter) {
+    if cell.best.index == NONE || cell.best.rank < item.rank { cell.best = item }
+    if overview {
+        let old = cell.highest_degree.index
+        if old == NONE || f.degree[old] < f.degree[item.index] { cell.highest_degree = item }
+    }
+}
+
 priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> LabelSelection {
     let overview = pos.len() > 350 && v.zoom < 0.45
+    let pitch = (v.w + 7) / 8
+    let occupied = if overview { Vec.filled(pitch * ((v.h + 7) / 8), false) } else { [] }
     let (columns, rows) = label_grid(v, overview)
     let cells = Vec.from_fn(columns * rows) { _ => LabelCell {} }
     let result: Vec<LabelCandidate> = []
@@ -120,7 +131,10 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         let slot = 0u64
         if !pinned {
             visible += 1
-            slot = y.floor().to_u64() * rows / v.h * columns + x.floor().to_u64() * columns / v.w
+            let px = x.floor().to_u64()
+            let py = y.floor().to_u64()
+            slot = py * rows / v.h * columns + px * columns / v.w
+            if overview { occupied[py / 8 * pitch + px / 8] = true }
             cells[slot].count += 1
             if (overview && f.degree[i] < OVERVIEW_DEGREE) || g.names[i].is_empty() { continue }
         }
@@ -130,17 +144,11 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
                                     rank, pinned, dim, on_path, backed: overview || rank >= HUB_RANK }
         if rank >= HUB_RANK { result.push(item) }
         if pinned { pins += 1; continue }
-        if cells[slot].best.index == NONE || cells[slot].best.rank < rank {
-            cells[slot].best = item
-        }
-        if overview {
-            let old = cells[slot].highest_degree.index
-            if old == NONE || f.degree[old] < f.degree[i] { cells[slot].highest_degree = item }
-        }
+        label_nominate(mut cells[slot], item, overview, f)
     }
     let titles = label_shortlist(move result, cells, f, label_density(v, overview, visible), pins)
     if overview { label_clusters(mut titles, g.edges, pos, v, f) }
-    LabelSelection { titles, active_obstacles: hubs }
+    LabelSelection { titles, active_obstacles: hubs, occupied }
 }
 
 priv fn label_shortlist(move result: Vec<LabelCandidate>, cells: Vec<LabelCell>, f: Filter,
@@ -190,26 +198,50 @@ priv fn label_bounds(item: LabelCandidate, size: LabelRect, v: View, inset: i32)
     .Some((LabelRect { x, y, w: size.w, h: size.h }, right, bottom))
 }
 
+// A short grid lookup per anchor keeps dense groups out of the lettering
+// without testing every title against every star.
+priv fn label_crowding(r: LabelRect, v: View, occupied: Vec<bool>) -> u64 {
+    if occupied.is_empty() { return 0 }
+    let pitch = (v.w + 7) / 8
+    let left = std.num.max(0i32, r.x - 6).to_u64() / 8
+    let top = std.num.max(0i32, r.y - 6).to_u64() / 8
+    let right = (std.num.min(v.w, (r.x + r.w + 6).to_u64()) + 7) / 8
+    let bottom = (std.num.min(v.h, (r.y + r.h + 6).to_u64()) + 7) / 8
+    let score = 0u64
+    for y in top..bottom {
+        for x in left..right {
+            if occupied[y * pitch + x] { score += 1 }
+        }
+    }
+    score
+}
+
 priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
-                      taken: Vec<LabelRect>, hubs: Vec<LabelRect>, inset: i32) -> Option<LabelRect> {
+                      taken: Vec<LabelRect>, hubs: Vec<LabelRect>, inset: i32, occupied: Vec<bool>) -> Option<LabelRect> {
     let .Some((center, right, bottom)) = label_bounds(item, size, v, inset) else { return .None }
     let x = center.x
     let y = center.y
     let anchors = [(x, item.y + gap), (x, item.y - gap - size.h),
                    (item.x + gap, y), (item.x - gap - size.w, y)]
     let count: u64 = if item.pinned || item.backed { 4 } else { 2 }
+    let best: Option<LabelRect> = .None
+    let fewest = std.u64.MAX
     for i in 0..count {
         let (left, top) = anchors[i]
         if left < inset || left > right || top < inset || top > bottom { continue }
         let rect = LabelRect { x: left, y: top, w: size.w, h: size.h }
-        if label_clear(rect, taken) && label_clear(rect, hubs) { return .Some(rect) }
+        if !label_clear(rect, taken) || !label_clear(rect, hubs) { continue }
+        let score = label_crowding(rect, v, occupied)
+        // A single occupied cell may contain the outer leaf itself.
+        if score <= 1 { return .Some(rect) }
+        if score < fewest { best = .Some(rect); fewest = score }
     }
-    .None
+    best
 }
 
 priv fn label_place(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
                     taken: Vec<LabelRect>) -> Option<LabelRect> {
-    let anchor = label_anchors(item, size, gap, v, taken, [], 2)
+    let anchor = label_anchors(item, size, gap, v, taken, [], 2, [])
     if anchor.is_some() || !item.pinned { return anchor }
     let .Some((center, right, bottom)) = label_bounds(item, size, v, 2) else { return .None }
     label_clamped(center, right, bottom, taken)
@@ -402,10 +434,12 @@ priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
 priv struct LabelObstacles {
     trace: Vec<LabelRect>,
     groups: Vec<LabelRect>,
+    occupied: Vec<bool>,
     inset: i32,
 }
 
-priv fn label_obstacles(items: Vec<LabelCandidate>, gaps: Vec<i32>, move trace: Vec<LabelRect>, inset: i32) -> LabelObstacles {
+priv fn label_obstacles(items: Vec<LabelCandidate>, gaps: Vec<i32>, move trace: Vec<LabelRect>,
+                        inset: i32, move occupied: Vec<bool>) -> LabelObstacles {
     let groups: Vec<LabelRect> = []
     for i in 0..items.len() {
         let item = items[i]
@@ -414,7 +448,7 @@ priv fn label_obstacles(items: Vec<LabelCandidate>, gaps: Vec<i32>, move trace: 
     if !groups.is_empty() {
         for rect in trace { groups.push(rect) }
     }
-    LabelObstacles { trace, groups, inset }
+    LabelObstacles { trace, groups, inset, occupied }
 }
 
 // Keep each short leader inside the space reserved for this title.
@@ -448,7 +482,7 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
     let book = g.books[item.index]
     if item.cluster > gap {
         for offset in [item.cluster + LEADER, item.cluster] {
-            let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset) else { continue }
+            let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset, avoid.occupied) else { continue }
             if offset > item.cluster {
                 let stem = label_leader(item, r)
                 if !label_inside(stem, v, avoid.inset) { continue }
@@ -461,7 +495,7 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
             return
         }
     }
-    if label_anchors(item, t.size, gap, v, taken, avoid.trace, avoid.inset) is .Some(r) {
+    if label_anchors(item, t.size, gap, v, taken, avoid.trace, avoid.inset, []) is .Some(r) {
         label_draw(b.c, b.l, item, r, t.ink, book)
         taken.push(r)
     }
@@ -489,7 +523,7 @@ priv fn label_positions(titles: Vec<LabelTitle>, v: View, markers: Vec<LabelRect
         }
         let t = titles[i]
         let gap = std.num.max(t.gap, t.trace_gap)
-        if label_anchors(t.item, t.size, gap, v, reserved, avoid, inset) is .Some(clear) {
+        if label_anchors(t.item, t.size, gap, v, reserved, avoid, inset, []) is .Some(clear) {
             positions[i] = .Some(clear)
         }
     }
@@ -553,7 +587,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     for marker in hubs { taken.push(marker) }
     let status = label_readout(brush, g, v, active, f, taken, trace)
     if status is .Some(r) { taken.push(r) }
-    let obstacles = label_obstacles(items, gaps, trace, inset)
+    let obstacles = label_obstacles(items, gaps, trace, inset, selection.occupied)
     for i in hub_start..ordinary_start {
         label_title(brush, g, v, items[i], gaps[i], mut taken, obstacles)
     }

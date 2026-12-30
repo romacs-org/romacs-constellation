@@ -105,3 +105,33 @@ test "the overview leader respects the clipped arrow wing at the top edge" {
     }
     assert lettering > 30
 }
+
+test "overview prefers an empty side to a title over an unrelated cloud" {
+    let v = View { w: 800, h: 400, zoom: 0.25 }
+    let g = Catalog {
+        names: Vec.filled(351, "Atlas"), books: Vec.filled(351, false),
+        edges: Vec.from_fn(50) { i => Edge { a: 0, b: i + 1 } },
+    }
+    let pos = Vec.filled(351, Point { x: 2000.0 })
+    pos[0] = Point {}
+    for i in 0..50 {
+        let angle = 6.283185 * i.to_f64() / 50.0
+        pos[i + 1] = Point { x: 88.0 * std.f64.sin(angle), y: 88.0 * std.f64.cos(angle) }
+    }
+    for i in 0..9 {
+        let x = 36.0 * (i.to_f64() - 4.0)
+        pos[51 + i] = Point { x, y: 176.0 }
+        pos[60 + i] = Point { x, y: -176.0 }
+    }
+    let a = Active {}
+    let f = project(g, a)
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, a, f, 0.0)
+    let p = sky.clone()
+    provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+    for y in [156u64, 244] {
+        let i = 4 * (v.w * y + 400)
+        assert p[i + 1] == sky[i + 1]
+    }
+    assert title_ink(p, v, 434, 180, 90, 40) > 30
+}
