@@ -756,6 +756,10 @@ pub fn labels(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, acti
 }
 
 priv fn scope_text(g: Catalog, a: Active, f: Filter) -> str {
+    scope_summary(g, a, f, true)
+}
+
+priv fn scope_summary(g: Catalog, a: Active, f: Filter, show_group: bool) -> str {
     let count = g.names.len()
     let edges = g.edges.len()
     let status = if a.depth == 0 || a.selected == NONE {
@@ -772,10 +776,15 @@ priv fn scope_text(g: Catalog, a: Active, f: Filter) -> str {
     }
     let target = if a.hover != NONE { a.hover } else { a.selected }
     if !g.groups.id.is_empty() && target < count && a.start == NONE && a.depth == 0 {
-        let n = g.groups.regions[g.groups.id[target]].size
+        let area = g.groups.regions[g.groups.id[target]]
+        let n = area.size
         let degree = f.degree[target]
         let links = if degree == 1 { "1 link" } else { "$degree links" }
         status = "$links   ·   $n in group"
+        if show_group {
+            let hint = if a.hover == NONE { "" } else { "Scroll to zoom   ·   " }
+            status = "$status   ·   $hint${g.names[area.leader]}"
+        }
     }
     if !g.groups.id.is_empty() && a.browsing < count && a.hover == NONE && a.start == NONE {
         let n = g.groups.regions[g.groups.id[a.browsing]].size
@@ -797,10 +806,20 @@ priv fn scope_text(g: Catalog, a: Active, f: Filter) -> str {
 priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
                       taken: Vec<LabelRect>, trace: Vec<LabelRect>) -> Option<LabelRect> needs { LabelText } {
     if v.w < 360 || v.h < 240 { return .None }
+    let grouped = !g.groups.id.is_empty()
+    let text = scope_text(g, a, f)
+    let plate = place_readout(b, v, a, taken, trace, grouped, text)
+    if plate is .Some(_) || !grouped || a.start != NONE || a.depth != 0 { return plate }
+    let counts = scope_summary(g, a, f, false)
+    if counts == text { return .None }
+    place_readout(b, v, a, taken, trace, grouped, counts)
+}
+
+priv fn place_readout(b: LabelBrush, v: View, a: Active, taken: Vec<LabelRect>, trace: Vec<LabelRect>,
+                      grouped: bool, text: str) -> Option<LabelRect> needs { LabelText } {
     let c = b.c
     let l = b.l
     LabelText.select(l, b.strong)
-    let text = scope_text(g, a, f)
     let key = text.starts_with("0 Overview")
     let pad = if key { 24i32 } else { 0i32 }
     let cut: u64 = if key { 2 } else { 0 }
@@ -810,14 +829,14 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
         for y in [v.h.to_i32() - 48, 16i32] {
             let r = LabelRect { x, y, w: ink.w + 36, h: 32 }
             if !label_clear(r, taken) || !label_clear(r, trace) { continue }
-            if g.groups.id.is_empty() { label_plate(c, r, false) }
+            if !grouped { label_plate(c, r, false) }
             else {
                 LabelText.color(c, 0.065, 0.12, 0.18, 0.93)
                 label_background(c, r)
             }
             if a.start != NONE { LabelText.color(c, 0.84, 0.75, 1.0, 1.0) }
             else { LabelText.color(c, 0.77, 0.89, 0.92, 0.97) }
-            let left = if g.groups.id.is_empty() { 20i32 } else { 18i32 + pad }
+            let left = if !grouped { 20i32 } else { 18i32 + pad }
             LabelText.at(c, (x + left).to_f64(), (y + (r.h - ink.h) / 2 - ink.y).to_f64())
             LabelText.show(c, l)
             if key {

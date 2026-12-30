@@ -155,7 +155,8 @@ priv fn group_map(g: Catalog, degree: Vec<u64>, w: u64, h: u64) -> Grouping {
     region_colors(mut regions, order)
     let clearance = Vec.from_fn(id.len()) { i =>
         let body = marker_radius(star_radius(degree[i], 0.25), g.books[i])
-        (scale * marker_extent(body, g.books[i]) + 3.0).min(CELL_WIDTH / 2.0)
+        let radius = scale * marker_extent(body, g.books[i])
+        (radius + (radius - 22.0).max(0.0) * 0.30 + 3.0).min(MAP_CELL / 2.0)
     }
     let bridges = group_bridges(g.edges, id)
     Grouping { id, regions, clearance, bridges }

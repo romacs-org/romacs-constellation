@@ -3,7 +3,9 @@ namespace stars
 // A set of notes points to the same five references. The other clusters
 // share just one bridge each. A matching node and edge count alone cannot
 // reproduce the pressure on the first five markers.
-priv fn shared_hubs() -> Chart {
+priv fn shared_hubs() -> Chart { shared_at(1100, 800) }
+
+priv fn shared_at(width: u64, height: u64) -> Chart {
     let n: u64 = 720
     let edges: Vec<Edge> = []
     for i in 5..240 {
@@ -18,20 +20,23 @@ priv fn shared_hubs() -> Chart {
     books[250] = true
     let g = Catalog { names: Vec.from_fn(n) { i => "System $i" }, books, edges }
     let chart = Chart {}
-    chart_init(mut chart, move g, 1100, 800)
+    chart_init(mut chart, move g, width, height)
     for step in 0..220 { advance(mut chart, step.to_f64() / 60.0) }
     chart
 }
 
 test "shared reference hubs remain individually visible after fitting the overview" {
-    let c = shared_hubs()
+    check_shared_fit(shared_hubs(), 0.0)
+}
+
+priv fn check_shared_fit(c: Chart, margin: f64) {
     let v = c.camera.view
     for i in 0..5 {
         for j in 0..i {
             let dx = c.positions[i].x - c.positions[j].x
             let dy = c.positions[i].y - c.positions[j].y
             let sum = star_radius(c.lens.degree[i], v.zoom) + star_radius(c.lens.degree[j], v.zoom)
-            assert (dx*dx + dy*dy).sqrt() * v.zoom >= sum
+            assert (dx*dx + dy*dy).sqrt() * v.zoom >= sum + margin
         }
     }
 }
@@ -358,4 +363,33 @@ test "disconnected pairs cannot hide the only substantial named group" {
     let items = label_scan(c.g, c.positions, v, Active {}, c.lens).titles
     assert items.len() == 1
     assert items[0].landmark && items[0].index == 0
+}
+
+test "the five large reference circles remain distinct at a compact fit" {
+    check_shared_fit(shared_at(600, 354), 1.0)
+}
+
+test "hover reveals the representative title and zoom action even without a group caption" {
+    let c = shared_hubs()
+    let a = Active { hover: 251 }
+    let status = scope_text(c.g, a, c.lens)
+    assert status.contains("System 240")
+    assert status.contains("zoom")
+}
+
+test "long group names leave room for counts and legend beside pinned markers" {
+    let c = shared_hubs()
+    let v = View { w: 600, h: 354, zoom: 1.0 }
+    let a = Active { selected: 252, hover: 251, paused: true }
+    c.g.names[240] = "A reference group with a long title about celestial maps and the positions of stars"
+    c.g.names[251] = "A"
+    c.g.names[252] = "B"
+    let pos = Vec.filled(c.g.names.len(), Point { x: 900.0 })
+    pos[251] = Point { x: 150.0, y: 145.0 }
+    pos[252] = Point { x: 150.0, y: -145.0 }
+    let f = project(c.g, a)
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    for y in [16u64, 306u64] {
+        assert title_ink(p, v, 16, y, 250, 32) > 60
+    }
 }

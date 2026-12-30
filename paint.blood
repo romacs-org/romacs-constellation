@@ -362,6 +362,7 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star) {
     let bright = (degree / 11.0).min(1.0)
     let hub = ((degree - 34.0) / 24.0).clamp(0.0, 1.0)
     let halo = if s.group == std.u16.MAX { 0.09 + 0.20 * bright + 0.32 * hub }
+               else if v.zoom < 0.45 { 0.018 + 0.058 * bright + 0.085 * hub }
                else { 0.018 + 0.068 * bright + 0.18 * hub }
     let core = tint(if s.book { AMBER } else { note_ink(s.hue) }, PEARL, 0.04 * bright + 0.14 * hub)
     let alpha = if s.dim && !s.active { if s.group == std.u16.MAX { 0.25 } else { 0.48 } }
@@ -432,7 +433,8 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64) {
         let y = (a.center.y - v.center.y) * v.zoom + 0.5 * v.h.to_f64()
         let related = focus != NONE && (g.id[focus] == link.a || g.id[focus] == link.b)
         let ink = tint(note_ink(a.hue.to_u8()), note_ink(b.hue.to_u8()), 0.5)
-        let gain = if related { 1.65 } else if focus == NONE { 0.70 } else { 0.36 }
+        let gain = if related { 1.65 } else if focus != NONE { 0.36 }
+                   else if link.weight == 1 { 0.45 } else { 0.70 }
         let weight = (0.105 + 0.10 * link.weight.to_f64().ln()).min(0.52) * gain
         let begin = (a.radius * v.zoom * 0.46 / length).min(0.4)
         let end = 1.0 - (b.radius * v.zoom * 0.46 / length).min(0.4)
