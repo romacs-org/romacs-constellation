@@ -461,3 +461,26 @@ test "the expanded hover readout preserves a group target across the footer" {
         assert rest[0].rect.x == active[0].rect.x && rest[0].rect.y == active[0].rect.y
     }
 }
+
+test "overview hover lights the group and its direct neighbors without inventing note links" {
+    let c = shared_hubs()
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let at = Vec.filled(c.g.names.len(), Point { x: 4000.0, y: -4000.0 })
+    at[241] = Point { x: -800.0 }
+    at[242] = Point { x: -900.0 }
+    at[321] = Point {}
+    at[401] = Point { x: 800.0 }
+    let a = Active { hover: 241 }
+    let f = project(c.g, a)
+    let rest = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let hover = rest.clone()
+    assert !f.nearby[242] && !f.nearby[321] && !f.nearby[401]
+    paint(mut rest, c.g, at, v, Active {}, c.lens, 0.0)
+    paint(mut hover, c.g, at, v, a, f, 0.0)
+    for x in [220u64, 400, 560] {
+        let i = 4 * (v.w * 200 + x)
+        let base = rest[i].to_u64() + rest[i+1].to_u64() + rest[i+2].to_u64()
+        let lit = hover[i].to_u64() + hover[i+1].to_u64() + hover[i+2].to_u64()
+        if x == 560 { assert lit < base } else { assert lit >= base }
+    }
+}

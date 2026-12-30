@@ -405,12 +405,13 @@ priv fn label_background(c: LabelContext, r: LabelRect) needs { LabelText } {
     LabelText.stroke(c)
 }
 
-priv fn label_plate(c: LabelContext, r: LabelRect, book: bool) needs { LabelText } {
+priv fn label_plate(c: LabelContext, r: LabelRect, book: bool, hue: u8) needs { LabelText } {
     LabelText.color(c, 0.065, 0.12, 0.18, 0.93)
     label_background(c, r)
     let x = r.x.to_f64()
     let y = (r.y + r.h / 2).to_f64()
-    label_accent(c, book, 1.0)
+    if book || hue == 0 { label_accent(c, book, 1.0) }
+    else { label_color(c, hue, 1.0) }
     LabelText.weight(c, 3.0)
     LabelText.at(c, x + 10.0, y - 2.0)
     LabelText.line(c, x + 10.0, y + 2.0)
@@ -422,7 +423,7 @@ priv fn label_draw(c: LabelContext, l: LabelLayout, item: LabelCandidate, box_re
     let x = (box_rect.x + inset - ink.x).to_f64()
     let y = (box_rect.y + (box_rect.h - ink.h) / 2 - ink.y).to_f64()
     if item.pinned {
-        label_plate(c, box_rect, book)
+        label_plate(c, box_rect, book, item.tone)
         LabelText.color(c, 0.96, 0.99, 1.0, 1.0)
     } else {
         if item.backed {
@@ -848,7 +849,7 @@ priv fn place_readout(b: LabelBrush, v: View, a: Active, taken: Vec<LabelRect>, 
         for y in [v.h.to_i32() - 48, 16i32] {
             let r = LabelRect { x, y, w: ink.w + 36, h: 32 }
             if !label_clear(r, taken) || !label_clear(r, trace) { continue }
-            if !grouped { label_plate(c, r, false) }
+            if !grouped { label_plate(c, r, false, 0) }
             else {
                 LabelText.color(c, 0.065, 0.12, 0.18, 0.93)
                 label_background(c, r)

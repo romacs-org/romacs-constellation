@@ -62,7 +62,9 @@ own title. Press `0` to return to the whole map.
 The status shows its link count and the name and size of its group, even
 when that group has no caption. Scroll over a marker to zoom in. A line between
 two groups summarizes their connections. More shared links make the line
-brighter. Zoom in or select a note to see individual connections.
+brighter. Hover over a note in the overview to highlight its group and
+the groups directly connected to it. Zoom in or select a note to inspect
+individual connections.
 
 On smaller maps notes stay turquoise. At closer zoom levels, titles of
 items with 50 or more links get priority. The zoom level and grouping
