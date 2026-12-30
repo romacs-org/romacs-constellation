@@ -29,6 +29,11 @@ priv fn region_clear(rect: LabelRect, groups: Vec<LabelRect>, owner: LabelCandid
 
 priv fn region_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Vec<LabelRect>,
                        avoid: LabelObstacles) -> Option<Caption> {
+    fit_caption(item, size, v, taken, avoid, item.cluster)
+}
+
+priv fn fit_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Vec<LabelRect>,
+                    avoid: LabelObstacles, gap: i32) -> Option<Caption> {
     let best: Option<Caption> = .None
     let low = std.u64.MAX
     let radius = item.cluster
@@ -58,16 +63,14 @@ priv fn region_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Ve
             if !label_inside(rect, v, avoid.inset) || !label_clear(rect, taken) ||
                !label_clear(rect, avoid.markers) || !region_clear(rect, avoid.groups, item) { continue }
             if item.pinned && !label_clear(rect, avoid.preferred) { continue }
-            let stem = LabelRect { x: item.x + dx * radius / d, y: item.y + dy * radius / d,
-                                   w: dx * extra / d, h: dy * extra / d }
+            let stem = if item.pinned { marker_stem(item, gap, rect) }
+                       else { LabelRect { x: item.x + dx * radius / d, y: item.y + dy * radius / d,
+                                          w: dx * extra / d, h: dy * extra / d } }
             let bounds = stem_bounds(stem)
             if !label_inside(bounds, v, avoid.inset) || !label_clear(bounds, taken) ||
                !label_clear(bounds, avoid.markers) { continue }
-            let count = label_crowding(rect, v, avoid.occupied)
-            let relaxed = item.pinned && avoid.groups.is_empty()
-            if !relaxed && count != 0 && occupied_cells(rect, v, avoid.occupied, 2) != 0 { continue }
-            let penalty = if i >= 16 { 120u64 } else if relaxed { count * 16 } else if count > 0 { 48u64 } else { 0 }
-            let score = i + extra.to_u64() + penalty
+            let .Some(cost) = caption_penalty(rect, item, v, avoid, i) else { continue }
+            let score = i + extra.to_u64() + cost
             if score < low {
                 low = score
                 best = .Some(Caption { rect, stem })
@@ -76,6 +79,17 @@ priv fn region_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Ve
         if low < 26 { break }
     }
     best
+}
+
+priv fn caption_penalty(rect: LabelRect, item: LabelCandidate, v: View, avoid: LabelObstacles,
+                        i: u64) -> Option<u64> {
+    let count = label_crowding(rect, v, avoid.occupied)
+    let relaxed = item.pinned && avoid.groups.is_empty()
+    if !relaxed && count != 0 && occupied_cells(rect, v, avoid.occupied, 2) != 0 { return .None }
+    // A diagonal reserves a wider strip that may block the next endpoint.
+    let diagonal = !(item.direction is .None) && i >= 4 && i < 8
+    let cost = if i >= 16 { 120u64 } else if relaxed { count * 16 } else if count > 0 { 48u64 } else { 0 }
+    .Some(cost + if diagonal { 48u64 } else { 0 })
 }
 
 priv struct PlannedLandmark {
@@ -115,23 +129,36 @@ priv fn landmark_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filte
     label_readout(b, g, v, a, f, taken, trace, hint)
 }
 
-// Aim at the nearest point of the capsule axis so diagonal leaders
-// reach the rounded end of the plate, not its empty bounding-box corner.
-priv fn marker_line(b: LabelBrush, t: LabelTitle, r: LabelRect) needs { LabelText } {
-    let item = t.item
+// Keep a vertical leader in its own column when the plate shifts sideways.
+// At a rounded end it has to run farther to meet the capsule.
+priv fn marker_stem(item: LabelCandidate, gap: i32, r: LabelRect) -> LabelRect {
     let radius = std.num.min(r.w, r.h) / 2
     let dx = (std.num.clamp(item.x, r.x + radius, r.x + r.w - radius) - item.x).to_f64()
     let dy = (r.y + r.h / 2 - item.y).to_f64()
+    let reach = radius.to_f64()
+    if dx.abs() < reach {
+        reach = (reach*reach - dx*dx).sqrt()
+        dx = 0.0
+    }
     let distance = (dx*dx + dy*dy).sqrt()
-    let start = (t.gap - 2).to_f64()
-    let end = distance - radius.to_f64() + 1.0
-    if end <= start { return }
-    let x = item.x.to_f64() + 0.5
-    let y = item.y.to_f64() + 0.5
+    let end = distance - reach + 1.0
+    // Endpoint obstacles include the marker's own square.
+    let start = (if item.direction is .None { gap - 2 } else { gap + 3 }).to_f64()
+    if end <= start { return LabelRect {} }
+    let x = (dx * start / distance).to_i32()
+    let y = (dy * start / distance).to_i32()
+    LabelRect { x: item.x + x, y: item.y + y, w: (dx * end / distance).round().to_i32() - x,
+                h: (dy * end / distance).round().to_i32() - y }
+}
+
+priv fn marker_line(b: LabelBrush, item: LabelCandidate, stem: LabelRect) needs { LabelText } {
+    if stem.w == 0 && stem.h == 0 { return }
+    let x = stem.x.to_f64() + 0.5
+    let y = stem.y.to_f64() + 0.5
     label_color(b.c, item.tone, 0.45)
     LabelText.weight(b.c, 1.0)
-    LabelText.at(b.c, x + dx * start / distance, y + dy * start / distance)
-    LabelText.line(b.c, x + dx * end / distance, y + dy * end / distance)
+    LabelText.at(b.c, x, y)
+    LabelText.line(b.c, x + stem.w.to_f64(), y + stem.h.to_f64())
     LabelText.stroke(b.c)
 }
 
@@ -156,7 +183,7 @@ priv fn marker_caption(g: Catalog, v: View, t: LabelTitle, avoid: Vec<LabelRect>
         anchor.cluster = std.num.max(t.gap, available.to_i32())
     }
     anchor.pinned = true
-    let choice = region_caption(anchor, t.size, v, avoid, obstacles)
+    let choice = fit_caption(anchor, t.size, v, avoid, obstacles, t.gap)
     if choice.is_some() || t.item.pinned { return choice }
     nearby_caption(t, v, avoid, obstacles)
 }
@@ -170,7 +197,7 @@ priv fn nearby_caption(t: LabelTitle, v: View, avoid: Vec<LabelRect>, obstacles:
     let occupied = if t.item.pinned { obstacles.occupied.clone() } else { [] }
     let nearby = LabelObstacles { markers: [], groups: [], occupied, inset: obstacles.inset,
                                   preferred: obstacles.preferred.clone() }
-    region_caption(anchor, t.size, v, avoid, nearby)
+    fit_caption(anchor, t.size, v, avoid, nearby, t.gap)
 }
 
 priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLandmark>,
@@ -273,7 +300,7 @@ priv fn side_caption(t: LabelTitle, v: View, taken: Vec<LabelRect>, avoid: Vec<L
 }
 
 priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filter,
-                     taken: Vec<LabelRect>, obstacles: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
+                     taken: Vec<LabelRect>, obstacles: LabelObstacles) -> Option<Caption> needs { LabelText } {
     let i = t.item.index
     let area = g.groups.regions[g.groups.id[i]]
     let top = marker_name(g, i)
@@ -288,16 +315,18 @@ priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filte
     let upper = label_shape(l, top, width)
     let lower = label_shape(l, bottom, width)
     title.size = LabelRect { w: std.num.max(upper.w, lower.w) + 24, h: upper.h + lower.h + 12 }
-    let r = LabelRect {}
-    if marker_caption(g, v, title, taken, obstacles) is .Some(choice) {
-        r = choice.rect
-    } else {
+    let caption = marker_caption(g, v, title, taken, obstacles)
+    if !caption.is_some() {
         let .Some(nearby) = label_anchors(t.item, title.size, t.gap, v, taken, obstacles.markers,
                                          obstacles.inset, obstacles.occupied) else { return .None }
         if !label_clear(nearby, obstacles.preferred) || label_crowding(nearby, v, obstacles.occupied) > 2 { return .None }
-        r = nearby
+        let stem = marker_stem(t.item, t.gap, nearby)
+        if !label_clear(stem_bounds(stem), taken) { return .None }
+        caption = .Some(Caption { rect: nearby, stem })
     }
-    marker_line(b, t, r)
+    let .Some(choice) = caption else { return .None }
+    let r = choice.rect
+    marker_line(b, t.item, choice.stem)
     LabelText.color(b.c, 0.02, 0.055, 0.105, 0.98)
     label_background(b.c, r)
     label_color(b.c, area.hue.to_u8(), 1.0)
@@ -308,5 +337,32 @@ priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filte
     if g.books[i] { label_accent(b.c, true, 1.0) } else { LabelText.color(b.c, 0.95, 0.97, 1.0, 1.0) }
     LabelText.at(b.c, (r.x + 12 - upper.x).to_f64(), (r.y + 4 - upper.y).to_f64())
     LabelText.show(b.c, l)
-    .Some(r)
+    caption
+}
+
+priv fn active_positions(titles: Vec<LabelTitle>, v: View, stack: TitleStack, avoid: Vec<LabelRect>,
+                         obstacles: LabelObstacles) -> Vec<Option<LabelRect>> {
+    let positions = label_positions(titles, v, stack.pins, avoid, obstacles.inset)
+    if !obstacles.preferred.is_empty() {
+        let clear = avoid.clone()
+        for rect in obstacles.preferred { clear.push(rect) }
+        label_retry(titles, v, stack.pins, clear, obstacles.inset, true, mut positions)
+    }
+    if !titles.is_empty() && titles[0].item.side != 0 {
+        let reserved = stack.pins.clone()
+        if titles.len() == 2 && positions[1] is .Some(second) { reserved.push(pin_clearance(second)) }
+        if side_caption(titles[0], v, reserved, avoid) is .Some(choice) {
+            positions[0] = .Some(choice.rect)
+        }
+    }
+    positions
+}
+
+priv fn pin_stem_clear(stem: LabelRect, i: u64, positions: Vec<Option<LabelRect>>,
+                       pins: Vec<LabelRect>, avoid: Vec<LabelRect>) -> bool {
+    let bounds = stem_bounds(stem)
+    if !label_clear(bounds, avoid) { return false }
+    if pins.len() == 2 && !label_clear(bounds, [pins[1-i]]) { return false }
+    if positions.len() == 2 && positions[1-i] is .Some(r) { return label_clear(bounds, [r]) }
+    true
 }

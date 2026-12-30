@@ -69,3 +69,56 @@ test "a backlink fits between two captions instead of covering the active spokes
         assert placed.rect.x > item.x && placed.rect.y + placed.rect.h < 689
     }
 }
+
+test "the overview leader from a hovered leaf never runs through its linked hubs" {
+    let c = shared_hubs()
+    let center = c.g.groups.regions[c.g.groups.id[5]].center
+    let v = View { w: 1100, h: 800, center, zoom: 0.44 }
+    let a = Active { hover: 5 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: center.x + 4500.0 })
+    pos[5] = center
+    for i in 0..5 {
+        let (x, y) = [(0.0f64, 50.0f64), (-60.0, -30.0), (60.0, -30.0), (-70.0, 20.0), (70.0, 20.0)][i]
+        pos[i] = Point { x: center.x + x / v.zoom, y: center.y + y / v.zoom }
+    }
+    let pixels = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
+    assert pixels[4 * (v.w * 450 + 550) + 3] == 0
+    c.g.names[5] = "Different hovered name"
+    let changed = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
+    assert pixels != changed
+}
+
+test "the endpoint return covers all its text and is absent on failure" {
+    let c = paths_chart(false)
+    let v = c.camera.view
+    let a = c.camera.active
+    let selection = label_scan(c.g, c.positions, v, a, c.lens)
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    provide { LabelText } {
+        let surface = LabelText.image(mut pixels, 0, v.w.to_i32(), v.h.to_i32(), v.w.to_i32() * 4)
+        defer LabelText.drop_surface(surface)
+        let ctx = LabelText.create(surface)
+        defer LabelText.destroy(ctx)
+        let l = label_layout(ctx)
+        defer LabelText.unref(l)
+        let font = LabelText.font(c"Noto Sans Semi-Bold 13px")
+        defer LabelText.free(font)
+        let brush = LabelBrush { c: ctx, l, normal: font, strong: font }
+        let avoid = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2, preferred: selection.routes }
+        let taken: Vec<LabelRect> = []
+        let ink = 0u64
+        assert selection.endpoints.len() == 2
+        for item in selection.endpoints {
+            let gap = label_gap(item, c.g, v, c.lens)
+            let r = label_title(brush, c.g, v, item, gap, mut taken, avoid) ?? LabelRect {}
+            assert r.w > 40 && r.h > 8
+            LabelText.flush(surface)
+            let count = title_ink(pixels, v, r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64())
+            assert count > 40
+            ink += count
+            let blocked: Vec<LabelRect> = [LabelRect { w: v.w.to_i32(), h: v.h.to_i32() }]
+            assert label_title(brush, c.g, v, item, gap, mut blocked, avoid) is .None
+        }
+        assert title_ink(pixels, v, 0, 0, v.w, v.h) == ink
+    }
+}

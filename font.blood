@@ -330,7 +330,7 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
                   else { marker_caption(g, v, t, taken, avoid) }
     if caption is .Some(choice) {
         if item.direction is .None { landmark_line(b, item, choice.stem) }
-        else { marker_line(b, t, choice.rect) }
+        else { marker_line(b, item, choice.stem) }
         label_draw(b.c, b.l, item, choice.rect, t.ink, book)
         taken.push(choice.rect)
         taken.push(stem_bounds(choice.stem))
@@ -378,8 +378,13 @@ priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
     }
     if target is .Some(r) {
         if minor && label_crowding(r, v, avoid.occupied) > 0 { return .None }
-        if !(item.direction is .None) { marker_line(b, t, r) }
-        else if linked {
+        if !(item.direction is .None) {
+            let stem = marker_stem(item, gap, r)
+            if label_clear(stem_bounds(stem), taken) {
+                marker_line(b, item, stem)
+                taken.push(stem_bounds(stem))
+            }
+        } else if linked {
             let stem = label_leader(anchor, r)
             label_connect(b.c, stem, book, anchor)
             taken.push(stem)
@@ -390,7 +395,6 @@ priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
     } else if linked && !minor {
         // A tight pair of hubs can leave room only for the title itself.
         if label_anchors(item, t.size, gap, v, taken, avoid.markers, avoid.inset, avoid.occupied) is .Some(r) {
-            if !(item.direction is .None) { marker_line(b, t, r) }
             label_draw(b.c, b.l, item, r, t.ink, book)
             taken.push(r)
             return .Some(r)
@@ -494,28 +498,17 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
     let titles = measure_pins(b, layouts, g, v, stack, f)
     if preview && titles.len() == 1 {
         let t = titles[0]
-        if preview_hint(b, g, v, t, f, avoid, obstacles) is .Some(rect) { return ([rect], .Hint) }
+        if preview_hint(b, g, v, t, f, avoid, obstacles) is .Some(choice) {
+            return ([pin_clearance(choice.rect), stem_bounds(choice.stem)], .Hint)
+        }
         if marker_caption(g, v, t, avoid, obstacles) is .Some(choice) {
-            marker_line(b, t, choice.rect)
+            marker_line(b, t.item, choice.stem)
             label_draw(b.c, b.l, t.item, choice.rect, t.ink, g.books[t.item.index])
-            return ([choice.rect], .Standard)
+            return ([pin_clearance(choice.rect), stem_bounds(choice.stem)], .Standard)
         }
     }
-    let positions = label_positions(titles, v, stack.pins, avoid, obstacles.inset)
-    if !obstacles.preferred.is_empty() {
-        let clear = avoid.clone()
-        for rect in obstacles.preferred { clear.push(rect) }
-        label_retry(titles, v, stack.pins, clear, obstacles.inset, true, mut positions)
-    }
+    let positions = active_positions(titles, v, stack, avoid, obstacles)
     let placed: Vec<LabelRect> = []
-    if !titles.is_empty() && titles[0].item.side != 0 {
-        let reserved = stack.pins.clone()
-        if titles.len() == 2 && positions[1] is .Some(second) { reserved.push(pin_clearance(second)) }
-        if side_caption(titles[0], v, reserved, avoid) is .Some(choice) {
-            positions[0] = .Some(choice.rect)
-            placed.push(stem_bounds(choice.stem))
-        }
-    }
     for i in 0..titles.len() {
         let .Some(r) = positions[i] else { continue }
         let t = titles[i]
@@ -524,9 +517,15 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
             if nearby_caption(t, v, avoid, obstacles) is .Some(choice) { r = choice.rect }
             else if preview && !label_clear(r, avoid) { return ([], .Deferred(r)) }
         }
-        if !g.groups.id.is_empty() && f.path.is_empty() { marker_line(b, t, r) }
+        if !g.groups.id.is_empty() && f.path.is_empty() {
+            let stem = marker_stem(t.item, t.gap, r)
+            if pin_stem_clear(stem, i, positions, stack.pins, avoid) {
+                marker_line(b, t.item, stem)
+                placed.push(stem_bounds(stem))
+            }
+        }
         label_draw(b.c, layouts[i], t.item, r, t.ink, g.books[t.item.index])
-        placed.push(r)
+        placed.push(if g.groups.id.is_empty() { r } else { pin_clearance(r) })
     }
     (placed, .Standard)
 }
@@ -559,7 +558,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     let (placed, hint) = label_active(brush, g, v, stack, avoid, f, obstacles, preview)
     let taken = stack.pins.clone()
     if preview { taken[0] = preview_bounds(stack.items[0], g, v, f) }
-    for r in placed { taken.push(if g.groups.id.is_empty() { r } else { pin_clearance(r) }) }
+    for r in placed { taken.push(r) }
     if active.browsing == NONE { for marker in stack.hubs { taken.push(marker) } }
     let margins: Vec<LabelRect> = if preview { [stack.pins[0]] } else { [] }
     for item in selection.endpoints {
@@ -571,7 +570,6 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     else if hint is .Deferred(r) {
         let item = stack.items[0]
         if label_measure(brush, g, v, item, stack.gaps[0]) is .Some(t) {
-            marker_line(brush, t, r)
             label_draw(brush.c, brush.l, item, r, t.ink, g.books[item.index])
             taken.push(pin_clearance(r))
         }
