@@ -1,0 +1,211 @@
+namespace stars
+
+priv fn row_peak(p: Vec<u8>, v: View, x: u64, y: u64, h: u64) -> u64 {
+    let best = y
+    for row in y..(y + h) {
+        if p[4 * (row * v.w + x) + 1] > p[4 * (best * v.w + x) + 1] { best = row }
+    }
+    best
+}
+
+priv fn green_at(p: Vec<u8>, v: View, x: u64, y: u64) -> u8 { p[4 * (y * v.w + x) + 1] }
+
+test "a previewed group link passes a third group without a break" {
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let g = Grouping { regions: [
+        Region { center: Point { x: -1500.0 }, radius: 250.0 }, Region { center: Point { x: 1500.0 }, radius: 250.0 },
+        Region { center: Point { y: 40.0 }, radius: 250.0 }], bridges: [Bridge { a: 0, b: 1, weight: 5 }] }
+    for landmark in [0u64, 1] {
+        let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+        paint_bridges(mut p, v, g, .Landmark(landmark))
+        for x in 150..650 {
+            let y = row_peak(p, v, x, 60, 280)
+            assert green_at(p, v, x, y) > 60
+            let dx = x.to_f64() - 400.0
+            let dy = y.to_f64() - 208.0
+            assert (dx * dx + dy * dy).sqrt() > 45.0
+        }
+    }
+}
+
+priv fn strip_ink(p: Vec<u8>, v: View, x: u64) -> u64 {
+    let sum = 0u64
+    for col in x..(x + 20) { for y in 280..320 { sum += green_at(p, v, col, y).to_u64() } }
+    sum
+}
+
+// Hub 400 has no link to either end and sits right between them.
+priv fn blocked_chart(reverse: bool) -> Chart {
+    let c = paths_chart(reverse)
+    c.positions[400] = Point { x: -825.0 }
+    c
+}
+
+test "a note link passes an unrelated hub in both directions and from both ends" {
+    for reverse in [false, true] {
+        let c = blocked_chart(reverse)
+        let v = c.camera.view
+        for hover in [241u64, 321] {
+            let a = Active { hover, paused: true }
+            assert !project(c.g, a).nearby[400]
+            let p = paths_paint(c, a)
+            assert green_at(p, v, 374, 300) < 60 && green_at(p, v, 396, 300) < 60
+            for x in 230..530 { assert green_at(p, v, x, row_peak(p, v, x, 240, 120)) > 120 }
+        }
+    }
+}
+
+test "a bent link moves its arrowhead to the other end when reversed" {
+    for hover in [241u64, 321] {
+        let a = Active { hover, paused: true }
+        let v = View { w: 1100 }
+        let p = paths_paint(blocked_chart(false), a)
+        let q = paths_paint(blocked_chart(true), a)
+        assert green_at(p, v, 374, 300) < 60
+        assert strip_ink(p, v, 528) > strip_ink(q, v, 528) + 400
+        assert strip_ink(q, v, 222) > strip_ink(p, v, 222) + 400
+    }
+}
+
+test "labels keep clear of the bent link and not of the straight one" {
+    for hover in [241u64, 321] {
+        let c = blocked_chart(false)
+        let v = c.camera.view
+        let a = Active { hover, paused: true }
+        let p = paths_paint(c, a)
+        let routes = label_scan(c.g, c.positions, v, a, project(c.g, a)).routes
+        for x in 240..530 {
+            let spot = LabelRect { x: x.to_i32(), y: row_peak(p, v, x, 240, 120).to_i32(), w: 1, h: 1 }
+            assert !label_clear(spot, routes)
+        }
+        assert label_clear(LabelRect { x: 384, y: 299, w: 2, h: 2 }, routes)
+    }
+}
+
+// Select 241 with the pointer, then leave. Its link to 321 has to bend around hub 400.
+priv fn pinned_chart(zoom: f64, reverse: bool) -> Chart {
+    let c = blocked_chart(reverse)
+    c.camera.view.zoom = zoom
+    c.positions[321] = Point { x: 360.0 / zoom }
+    c.positions[400] = Point { x: 180.0 / zoom }
+    c.positions[240] = Point { x: 4500.0 }
+    c.g.names[241] = "Tidal locking and the slow braking of the moon"
+    let at = map_input(c, 241)
+    let _ = interact(mut c, "down", at, 6.0)
+    let _ = interact(mut c, "up", at, 6.1)
+    let _ = interact(mut c, "leave", Input {}, 6.2)
+    advance(mut c, 6.2)
+    c
+}
+
+test "the caption of a selected note stays off its bent link after the pointer leaves" {
+    for zoom in [0.3f64, 0.5, 1.0, 1.6] {
+        for reverse in [false, true] {
+            let c = pinned_chart(zoom, reverse)
+            let v = c.camera.view
+            let a = c.camera.active
+            assert a.selected == 241 && a.hover == NONE && v.zoom == zoom
+            let p = paths_paint(c, a)
+            let caption = provide { LabelText } { title_pixels(c.g, c.positions, v, a, c.lens) }
+            assert title_ink(caption, v, 200, 180, 700, 240) > 200
+            let bent = 0u64
+            for x in 590..870 {
+                let y = row_peak(p, v, x, 303, 120)
+                if green_at(p, v, x, y) < 120 { y = row_peak(p, v, x, 180, 117) }
+                if green_at(p, v, x, y) < 120 { continue }
+                bent += 1
+                for row in (y - 1)..(y + 2) { assert caption[4 * (row * v.w + x) + 3] == 0 }
+            }
+            assert bent > 200
+        }
+    }
+}
+
+test "a selection reserves its links at every zoom but not in a trace, a local view or a crowd" {
+    for zoom in [0.3f64, 1.0] {
+        let c = pinned_chart(zoom, false)
+        let v = c.camera.view
+        let pinned = label_scan(c.g, c.positions, v, Active { selected: 241 }, project(c.g, Active { selected: 241 }))
+        let hovered = label_scan(c.g, c.positions, v, Active { hover: 241 }, project(c.g, Active { hover: 241 }))
+        assert !pinned.routes.is_empty() && pinned.routes.len() == hovered.routes.len()
+        for a in [Active { selected: 241, start: 321 }, Active { selected: 241, start: 241 },
+                  Active { selected: 241, depth: 1 }, Active { selected: 0 }] {
+            assert label_scan(c.g, c.positions, v, a, project(c.g, a)).routes.is_empty()
+        }
+    }
+}
+
+test "only the strongest group links step forward at rest" {
+    let top = bridge_opacity(29, 29, .Rest, false)
+    assert top > 0.5 && top < 0.65
+    assert bridge_opacity(2, 29, .Rest, false) * 8.0 < top
+    assert bridge_opacity(1, 29, .Rest, false) > 0.0
+}
+
+// Helpers from here on.
+test "the heads of twelve incoming links stay on a bent one" {
+    let c = shared_hubs()
+    let v = View { w: 1100, h: 600, zoom: 0.2 }
+    c.g.books[719] = true
+    c.g.edges = c.g.edges.filter { e => e.a != 719 && e.b != 719 }
+    let pos = Vec.filled(c.g.names.len(), Point { y: 4500.0 })
+    pos[719] = Point {}
+    pos[400] = Point { x: -825.0 }
+    for i in 0..12 {
+        c.g.edges.push(Edge { a: 401 + i, b: 719 })
+        pos[401 + i] = if i == 0 { Point { x: -1650.0 } } else { Point { x: 1200.0, y: -1000.0 + 180.0 * i.to_f64() } }
+    }
+    let a = Active { hover: 719, paused: true }
+    let f = project(c.g, a)
+    assert f.incoming == 12 && f.degree[400] >= 50
+    let p = visibility_paint(c, pos, v, a)
+    let stars = constellation(pos, c.g, v, f, 719, NONE)
+    let path = direct_path(stars[401].at, stars[719].at, Edge { a: 401, b: 719 }, direct_discs(c.g, pos, v, f, a, 719), v)
+    assert path.len() > 2
+    // Between the hub and the ring only this link outshines the background stars.
+    for x in 410..520 {
+        for y in 240..360 {
+            if green_at(p, v, x, y) < 125 { continue }
+            let near = Disc { id: 0, at: Point { x: x.to_f64(), y: y.to_f64() }, radius: 6.5 }
+            assert path_crosses(path, near, 0.0)
+        }
+    }
+}
+
+test "a link with nothing in its way or no way around stays straight" {
+    let v = View { w: 800, h: 400 }
+    let a = Point { x: 100.0, y: 200.0 }
+    let b = Point { x: 700.0, y: 200.0 }
+    let ends = Edge { a: 1, b: 2 }
+    let beside = Disc { id: 3, at: Point { x: 400.0, y: 230.0 }, radius: 20.0 }
+    let wall = Disc { id: 4, at: Point { x: 400.0, y: 200.0 }, radius: 190.0 }
+    let own = Disc { id: 2, at: b, radius: 30.0 }
+    for disc in [beside, wall, own] { assert direct_path(a, b, ends, [disc], v).len() == 2 }
+    beside.at.y = 205.0
+    assert direct_path(a, b, ends, [beside], v).len() > 2
+    // An arrowhead moved in from the frame needs a straight shaft.
+    assert direct_path(a, Point { x: 900.0, y: 200.0 }, ends, [beside], v).len() == 2
+}
+
+test "a bent path keeps its ends and is the same from either end" {
+    let v = View { w: 800, h: 400 }
+    let a = Point { x: 100.0, y: 200.0 }
+    let b = Point { x: 700.0, y: 240.0 }
+    let discs: Vec<Disc> = [Disc { id: 3, at: Point { x: 300.0, y: 215.0 }, radius: 20.0 }]
+    let path = direct_path(a, b, Edge { a: 1, b: 2 }, discs, v)
+    let back = direct_path(b, a, Edge { a: 2, b: 1 }, discs, v)
+    assert path.len() > 2 && path.len() == back.len() && count_crossed(path, discs, 0.0, NONE) == 0
+    for i in 0..path.len() { assert point_distance(path[i], back[path.len() - 1 - i]) == 0.0 }
+    assert point_distance(path[0], a) == 0.0 && point_distance(path[path.len() - 1], b) < 0.001
+    let length = path_length(path)
+    assert point_distance(path_point(path, length), b) < 0.001
+    let u = path_heading(path, length, 12.0)
+    assert ((u.x * u.x + u.y * u.y).sqrt() - 1.0).abs() < 0.001
+}
+
+test "the largest maps hand a fixed number of discs to each link" {
+    let v = View { w: 3840, h: 2160, zoom: 0.2 }
+    let regions = Vec.from_fn(5000) { i => Region { radius: 50.0 + i.to_f64(), center: Point { x: i.to_f64() } } }
+    let discs = group_discs(regions, v)
+    assert discs.len() == ROUTE_DISCS && discs[0].id == 4999
+}

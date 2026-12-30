@@ -1,0 +1,168 @@
+namespace stars
+
+// A link is straight or a single shallow arc between fixed ends. Paint and
+// the label reservation both follow the points returned here.
+@derive(Copy)
+priv struct Disc { id: u64, at: Point, radius: f64 }
+
+priv const ROUTE_DISCS: u64 = 64
+priv const ROUTE_LINKS: u64 = 12
+priv const ROUTE_MIN: f64 = 24.0
+priv const ROUTE_PAD: f64 = 3.0
+priv const ROUTE_BEND: f64 = 0.34
+
+// The item whose own links light up. The pointer wins over the selection.
+priv fn lit_item(a: Active, f: Filter) -> u64 {
+    for i in [a.hover, a.selected] { if i < f.visible.len() && f.visible[i] { return i } }
+    NONE
+}
+
+priv fn screen_point(p: Point, v: View) -> Point {
+    Point { x: (p.x - v.center.x) * v.zoom + v.w.to_f64() * 0.5,
+            y: (p.y - v.center.y) * v.zoom + v.h.to_f64() * 0.5 }
+}
+
+// LEAN places the widest part along the link, 0.5 for the middle.
+priv fn arc_path(a: Point, b: Point, bow: f64, lean: f64) -> Vec<Point> {
+    if bow == 0.0 { return [a, b] }
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let length = point_distance(a, b)
+    let steps = (bow.abs() / 4.0).clamp(12.0, 32.0).to_u64()
+    Vec.from_fn(steps + 1) { j =>
+        let t = j.to_f64() / steps.to_f64()
+        let lift = 4.0 * bow * t * (1.0 - t) / length
+        let along = if lean == 0.5 { t } else { 2.0 * t * (1.0 - t) * lean + t * t }
+        Point { x: a.x + along * dx - lift * dy, y: a.y + along * dy + lift * dx }
+    }
+}
+
+priv fn segment_distance(p: Point, a: Point, b: Point) -> f64 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let square = dx * dx + dy * dy
+    if square == 0.0 { return point_distance(p, a) }
+    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / square).clamp(0.0, 1.0)
+    point_distance(p, Point { x: a.x + t * dx, y: a.y + t * dy })
+}
+
+priv fn path_crosses(path: Vec<Point>, disc: Disc, pad: f64) -> bool {
+    for i in 1..path.len() {
+        if segment_distance(disc.at, path[i - 1], path[i]) < disc.radius + pad { return true }
+    }
+    false
+}
+
+// Stop at LIMIT, where a path can no longer improve on the best one.
+priv fn count_crossed(path: Vec<Point>, discs: Vec<Disc>, pad: f64, limit: u64) -> u64 {
+    let count = 0u64
+    for disc in discs {
+        if count >= limit { break }
+        if path_crosses(path, disc, pad) { count += 1 }
+    }
+    count
+}
+
+priv fn path_on_screen(path: Vec<Point>, v: View) -> bool {
+    for p in path { if !on_screen(p, v, 0.0) { return false } }
+    true
+}
+
+// Keep the usual path unless a gentle bend crosses fewer other discs. When
+// every bend is blocked as well, an unbent link is the easiest to follow.
+priv fn clear_path(a: Point, b: Point, usual: f64, ends: Edge, discs: Vec<Disc>, v: View) -> Vec<Point> {
+    let best = arc_path(a, b, usual, 0.5)
+    let length = point_distance(a, b)
+    if length < ROUTE_MIN { return best }
+    let near: Vec<Disc> = []
+    for disc in discs {
+        if disc.id == ends.a || disc.id == ends.b { continue }
+        if segment_distance(disc.at, a, b) < disc.radius + ROUTE_PAD + ROUTE_BEND * length { near.push(disc) }
+    }
+    let fewest = count_crossed(best, near, 0.0, NONE)
+    let framed = on_screen(a, v, 0.0) && on_screen(b, v, 0.0)
+    for bend in [0.07f64, 0.12, 0.18, 0.25, ROUTE_BEND] {
+        if fewest == 0 { break }
+        for (side, lean) in [(1.0f64, 0.5f64), (-1.0, 0.5), (1.0, 0.3), (1.0, 0.7), (-1.0, 0.3), (-1.0, 0.7)] {
+            let path = arc_path(a, b, side * bend * length, lean)
+            if framed && !path_on_screen(path, v) { continue }
+            let count = count_crossed(path, near, ROUTE_PAD, fewest)
+            if count < fewest { fewest = count; best = path }
+        }
+    }
+    best
+}
+
+// Only the largest discs count, so the work per link has a fixed limit.
+priv fn largest_discs(move discs: Vec<Disc>) -> Vec<Disc> {
+    discs.sort_by { a, b =>
+        if a.radius == b.radius { a.id.cmp(b.id) } else if a.radius > b.radius { .Less } else { .Greater }
+    }
+    if discs.len() <= ROUTE_DISCS { return discs }
+    Vec.from_fn(ROUTE_DISCS) { i => discs[i] }
+}
+
+priv fn group_discs(regions: Vec<Region>, v: View) -> Vec<Disc> {
+    let discs: Vec<Disc> = []
+    for i in 0..regions.len() {
+        let radius = regions[i].radius * v.zoom * GROUP_RIM
+        let at = group_center(regions[i], v)
+        if radius >= 4.0 && on_screen(at, v, radius) { discs.push(Disc { id: i, at, radius: radius + 1.0 }) }
+    }
+    largest_discs(discs)
+}
+
+// Hubs, the pins and the other lit ends would each look like a stop on the way.
+priv fn direct_discs(g: Catalog, pos: Vec<Point>, v: View, f: Filter, a: Active, focus: u64) -> Vec<Disc> {
+    let discs: Vec<Disc> = []
+    if focus >= pos.len() || g.groups.id.is_empty() || a.depth != 0 || f.degree[focus] > ROUTE_LINKS { return discs }
+    for i in 0..pos.len() {
+        let pinned = i == a.selected || i == a.browsing
+        if i == focus || !f.visible[i] || !(pinned || f.nearby[i] || f.degree[i] >= 50) { continue }
+        let at = screen_point(pos[i], v)
+        let book = g.books[i]
+        let body = marker_radius(star_radius(f.degree[i], v.zoom), book)
+        let radius = if pinned { ring_radius(body, book) + SELECTED_RING_GAP + RING_EDGE }
+                     else { marker_extent(body + marker_outline(f.degree[i], v.zoom), book) + 1.0 }
+        if on_screen(at, v, radius) { discs.push(Disc { id: i, at, radius }) }
+    }
+    largest_discs(discs)
+}
+
+// An arrow beyond the frame slides along a straight shaft, so a link that
+// leaves the frame stays straight. Order the ends to match a reverse hover.
+priv fn direct_path(a: Point, b: Point, ends: Edge, discs: Vec<Disc>, v: View) -> Vec<Point> {
+    if discs.is_empty() || !on_screen(a, v, 0.0) || !on_screen(b, v, 0.0) { return [a, b] }
+    if ends.a < ends.b { return clear_path(a, b, 0.0, ends, discs, v) }
+    let path = clear_path(b, a, 0.0, ends, discs, v)
+    Vec.from_fn(path.len()) { i => path[path.len() - 1 - i] }
+}
+
+priv fn path_length(path: Vec<Point>) -> f64 {
+    let length = 0.0
+    for i in 1..path.len() { length += point_distance(path[i], path[i - 1]) }
+    length
+}
+
+priv fn path_point(path: Vec<Point>, distance: f64) -> Point {
+    let left = distance
+    for i in 1..path.len() {
+        let a = path[i - 1]
+        let b = path[i]
+        let length = point_distance(b, a)
+        if left <= length || i + 1 == path.len() {
+            if length == 0.0 { return b }
+            return Point { x: a.x + (b.x - a.x) / length * left, y: a.y + (b.y - a.y) / length * left }
+        }
+        left -= length
+    }
+    path[0]
+}
+
+// The direction in which a path covers its last stretch before the end.
+priv fn path_heading(path: Vec<Point>, length: f64, stretch: f64) -> Point {
+    let end = path[path.len() - 1]
+    let from = if path.len() == 2 { path[0] } else { path_point(path, (length - stretch).max(0.0)) }
+    let span = point_distance(end, from)
+    Point { x: (end.x - from.x) / span, y: (end.y - from.y) / span }
+}
