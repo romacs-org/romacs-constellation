@@ -1,0 +1,68 @@
+namespace stars
+
+priv fn measure_pins(b: LabelBrush, layouts: [LabelLayout], g: Catalog, v: View, stack: TitleStack, f: Filter) -> Vec<LabelTitle> needs { LabelText } {
+    let titles: Vec<LabelTitle> = []
+    let brush = b
+    for i in 0..stack.pins.len() {
+        brush.l = layouts[titles.len()]
+        let .Some(t) = label_measure(brush, g, v, stack.items[i], stack.gaps[i]) else { continue }
+        if t.item.on_path {
+            let radius = star_radius(f.degree[t.item.index], v.zoom)
+            let book = g.books[t.item.index]
+            t.trace_gap = label_trace_gap(marker_radius(radius, book), book)
+        }
+        titles.push(t)
+    }
+    titles
+}
+
+@derive(Copy)
+priv enum PinReadout { Standard, Titled, Hint, Deferred(LabelRect) }
+
+priv fn title_readout(l: LabelLayout, name: str) -> PinReadout needs { LabelText } {
+    if name.len() <= 1024 && LabelText.clipped(l) == 0 { .Titled } else { .Standard }
+}
+
+priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
+                     avoid: Vec<LabelRect>, f: Filter,
+                     obstacles: LabelObstacles, preview: bool, mut hits: LabelHits) -> (Vec<LabelRect>, PinReadout) needs { LabelText } {
+    let second = if stack.pins.len() == 2 { label_layout(b.c) } else { b.l }
+    defer { if stack.pins.len() == 2 { LabelText.unref(second) } }
+    let layouts = [b.l, second]
+    let titles = measure_pins(b, layouts, g, v, stack, f)
+    if preview && titles.len() == 1 {
+        let t = titles[0]
+        if preview_hint(b, g, v, t, f, avoid, obstacles) is .Some(choice) {
+            return ([pin_clearance(choice.rect), stem_bounds(choice.stem)], .Hint)
+        }
+        if marker_caption(g, v, t, avoid, obstacles) is .Some(choice) {
+            marker_line(b, t.item, choice.stem)
+            label_draw(b.c, b.l, t.item, choice.rect, t.ink, g.books[t.item.index])
+            return ([pin_clearance(choice.rect), stem_bounds(choice.stem)], title_readout(b.l, g.names[t.item.index]))
+        }
+    }
+    let positions = active_positions(titles, v, stack, avoid, obstacles)
+    let placed: Vec<LabelRect> = []
+    let hint = PinReadout.Standard
+    for i in 0..titles.len() {
+        let .Some(r) = positions[i] else { continue }
+        let t = titles[i]
+        let direct = stack.pins.len() == 1 && !obstacles.preferred.is_empty() && overview_scale(g.names.len(), v)
+        if preview || (direct && !label_clear(r, avoid)) {
+            if nearby_caption(t, v, avoid, obstacles) is .Some(choice) { r = choice.rect }
+            else if preview && !label_clear(r, avoid) { return ([], .Deferred(r)) }
+        }
+        if !g.groups.id.is_empty() && f.path.is_empty() {
+            let stem = marker_stem(t.item, t.gap, r)
+            if pin_stem_clear(stem, i, positions, stack.pins, avoid) {
+                marker_line(b, t.item, stem)
+                placed.push(stem_bounds(stem))
+            }
+        }
+        label_draw(b.c, layouts[i], t.item, r, t.ink, g.books[t.item.index])
+        record_link(mut hits, t.item, r)
+        if preview { hint = title_readout(layouts[i], g.names[t.item.index]) }
+        placed.push(if g.groups.id.is_empty() { r } else { pin_clearance(r) })
+    }
+    (placed, hint)
+}

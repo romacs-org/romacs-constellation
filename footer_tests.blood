@@ -21,7 +21,8 @@ test "a single line marker keeps the footer and legend below the map beside a ta
         let stack = title_stack(selection.titles, c.g, v, c.lens)
         let avoid: Vec<LabelRect> = [LabelRect { w: 1100, h: 282 }, LabelRect { y: 318, w: 1100, h: 282 }]
         let obstacles = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2 }
-        let (placed, hint) = label_active(b, c.g, v, stack, avoid, c.lens, obstacles, true)
+        let hits = LabelHits { source: a.hover }
+        let (placed, hint) = label_active(b, c.g, v, stack, avoid, c.lens, obstacles, true, mut hits)
         assert !placed.is_empty() && !(hint is .Hint)
         let target = LabelRect { x: 510, y: 540, w: 110, h: 26 }
         let status = label_readout(b, c.g, v, a, c.lens, [target], [], hint) ?? LabelRect {}
@@ -36,7 +37,7 @@ test "a single line marker keeps the footer and legend below the map beside a ta
         assert brief.w > 190
         c.g.books[241] = true
         c.g.names[241] = "The Pleiades at dawn and the return of the summer sailing season"
-        let (drawn, clipped) = label_active(b, c.g, v, stack, avoid, c.lens, obstacles, true)
+        let (drawn, clipped) = label_active(b, c.g, v, stack, avoid, c.lens, obstacles, true, mut hits)
         assert !drawn.is_empty() && clipped is .Standard
         assert marker_context(c.g, a, c.lens, clipped).contains(c.g.names[241])
         LabelText.flush(surface)

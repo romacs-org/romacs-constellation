@@ -51,8 +51,16 @@ priv struct LinkTitle {
 }
 
 pub struct LabelHits {
+    priv source: u64 = NONE,
     priv landmarks: Vec<Landmark> = [],
     priv links: Vec<LinkTitle> = [],
+}
+
+// Even a pinned title can name one of the hovered note's neighbors.
+// Only the rectangle actually drawn owns the click.
+priv fn record_link(mut hits: LabelHits, item: LabelCandidate, rect: LabelRect) {
+    if item.direction is .None { return }
+    hits.links.push(LinkTitle { source: hits.source, index: item.index, rect })
 }
 
 priv struct LabelSelection {
@@ -279,27 +287,21 @@ priv fn finish_titles(move selection: LabelSelection, grid: TitleGrid, g: Catalo
     selection
 }
 
-// A direct preview has at most twelve neighbors. Tile just the visible
-// part of each spoke, even if its other end has no label in this view.
-priv fn label_route(mut routes: Vec<LabelRect>, start: Point, end: Point, v: View) {
-    let x = (start.x - v.center.x) * v.zoom + 0.5 * v.w.to_f64()
-    let y = (start.y - v.center.y) * v.zoom + 0.5 * v.h.to_f64()
-    if !label_intersects(x, y, v, 48.0) { return }
-    let dx = (end.x - start.x) * v.zoom
-    let dy = (end.y - start.y) * v.zoom
-    let steps = std.num.max(dx.abs(), dy.abs()) / 10.0
-    if steps < 1.0 { return }
-    for i in 1..(std.num.max(v.w, v.h) / 10 + 7) {
-        let t = i.to_f64() / steps
-        if t > 1.0 { break }
-        let u = x + dx * t
-        let w = y + dy * t
-        if !label_intersects(u, w, v, 48.0) { break }
-        routes.push(LabelRect { x: u.round().to_i32() - 7, y: w.round().to_i32() - 7, w: 14, h: 14 })
+// Reserve only the visible stretch, including clipped arrowheads. The
+// viewport bounds the number of tiles even for a long offscreen link.
+priv fn reserve_segment(mut routes: Vec<LabelRect>, a: Point, b: Point, v: View) {
+    let delta = Point { x: b.x - a.x, y: b.y - a.y }
+    let .Some((start, end)) = visible_interval(v, a, delta, 0.0, 1.0, -7.0) else { return }
+    let length = (end - start) * std.num.max(delta.x.abs(), delta.y.abs())
+    let steps = std.num.max(1u64, (length / 10.0).ceil().to_u64())
+    for i in 0..(steps + 1) {
+        let t = start.lerp(end, i.to_f64() / steps.to_f64())
+        let x = (a.x + t * delta.x).round().to_i32()
+        let y = (a.y + t * delta.y).round().to_i32()
+        routes.push(LabelRect { x: x - 7, y: y - 7, w: 14, h: 14 })
     }
 }
 
-// Reserve the paths that paint draws. A bent one never leaves the frame.
 priv fn label_routes(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> Vec<LabelRect> {
     let routes: Vec<LabelRect> = []
     let focus = lit_item(a, f)
@@ -309,14 +311,7 @@ priv fn label_routes(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter)
     for i in 0..pos.len() {
         if !f.visible[i] || !f.nearby[i] || i == focus { continue }
         let path = direct_path(start, screen_point(pos[i], v), Edge { a: focus, b: i }, discs, v)
-        if path.len() == 2 {
-            label_route(mut routes, pos[focus], pos[i], v)
-            continue
-        }
-        for step in 1..((path_length(path) / 10.0).to_u64() + 1) {
-            let at = path_point(path, 10.0 * step.to_f64())
-            routes.push(LabelRect { x: at.x.round().to_i32() - 7, y: at.y.round().to_i32() - 7, w: 14, h: 14 })
-        }
+        for j in 1..path.len() { reserve_segment(mut routes, path[j-1], path[j], v) }
     }
     routes
 }
