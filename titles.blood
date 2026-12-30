@@ -201,7 +201,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
     let direct = mapped && a.depth == 0 && a.start == NONE && focus < pos.len() && f.degree[focus] <= 12
     let pitch = (v.w + 7) / 8
     let occupied = if overview || mapped { Vec.filled(pitch * ((v.h + 7) / 8), false) } else { [] }
-    let selection = LabelSelection { occupied }
+    let selection = LabelSelection { occupied, routes: if direct { label_routes(g, pos, v, a, f, focus) } else { [] } }
     let grid = title_grid(v, a, mapped, overview)
     let active = (a.selected < pos.len() && f.visible[a.selected]) || (a.hover < pos.len() && f.visible[a.hover])
     let traced = if f.path.is_empty() { [] } else { Vec.filled(pos.len(), false) }
@@ -211,7 +211,6 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         let x = (pos[i].x - v.center.x) * v.zoom + v.w.to_f64() * 0.5
         let y = (pos[i].y - v.center.y) * v.zoom + v.h.to_f64() * 0.5
         let endpoint = direct && f.nearby[i] && i != focus
-        if endpoint { label_route(mut selection.routes, pos[focus], pos[i], v) }
         let pinned = i == a.selected || i == a.hover || (i == a.browsing && a.selected == NONE)
         if !selection.occupied.is_empty() && x >= 0.0 && y >= 0.0 && x < v.w.to_f64() && y < v.h.to_f64() {
             selection.occupied[y.to_u64() / 8 * pitch + x.to_u64() / 8] = true
@@ -286,6 +285,26 @@ priv fn label_route(mut routes: Vec<LabelRect>, start: Point, end: Point, v: Vie
         if !label_intersects(u, w, v, 48.0) { break }
         routes.push(LabelRect { x: u.round().to_i32() - 7, y: w.round().to_i32() - 7, w: 14, h: 14 })
     }
+}
+
+// Reserve the paths that paint draws. A bent one never leaves the frame.
+priv fn label_routes(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter, focus: u64) -> Vec<LabelRect> {
+    let routes: Vec<LabelRect> = []
+    let discs = direct_discs(g, pos, v, f, a, focus)
+    let start = screen_point(pos[focus], v)
+    for i in 0..pos.len() {
+        if !f.visible[i] || !f.nearby[i] || i == focus { continue }
+        let path = direct_path(start, screen_point(pos[i], v), Edge { a: focus, b: i }, discs, v)
+        if path.len() == 2 {
+            label_route(mut routes, pos[focus], pos[i], v)
+            continue
+        }
+        for step in 1..((path_length(path) / 10.0).to_u64() + 1) {
+            let at = path_point(path, 10.0 * step.to_f64())
+            routes.push(LabelRect { x: at.x.round().to_i32() - 7, y: at.y.round().to_i32() - 7, w: 14, h: 14 })
+        }
+    }
+    routes
 }
 
 priv fn label_shortlist(move result: Vec<LabelCandidate>, cells: Vec<LabelCell>, f: Filter,
