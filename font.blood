@@ -405,7 +405,7 @@ priv fn label_obstacles(items: Vec<LabelCandidate>, gaps: Vec<i32>, move trace: 
     let groups: Vec<LabelRect> = []
     for i in 0..items.len() {
         let item = items[i]
-        if item.cluster > 0 { groups.push(label_marker(item, std.num.max(item.cluster, gaps[i]))) }
+        if item.backed { groups.push(label_marker(item, std.num.max(item.cluster, gaps[i]))) }
     }
     if !groups.is_empty() {
         for rect in trace { groups.push(rect) }

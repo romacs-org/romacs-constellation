@@ -750,7 +750,7 @@ test "overview titles clear the outer leaves of a small cluster and a large hub"
     }
 }
 
-test "moving an overview title outside its leaves also clears the next cluster" {
+priv fn check_adjacent_clusters(first: f64, next: f64) needs { LabelText } {
     let v = View { w: 800, h: 400, zoom: 0.25 }
     let g = Catalog {
         names: Vec.filled(351, "Atlas"), books: Vec.filled(351, false),
@@ -761,15 +761,25 @@ test "moving an overview title outside its leaves also clears the next cluster" 
     pos[1] = Point { y: 240.0 }
     for i in 0..58 {
         let angle = 6.283185 * i.to_f64() / if i < 50 { 50.0 } else { 8.0 }
-        pos[i + 2] = Point { x: 88.0 * std.f64.sin(angle), y: pos[g.edges[i].a].y + 88.0 * std.f64.cos(angle) }
+        let span = if i < 50 { first } else { next }
+        pos[i + 2] = Point { x: span * std.f64.sin(angle), y: pos[g.edges[i].a].y + span * std.f64.cos(angle) }
     }
     let a = Active {}
     let f = project(g, a)
     let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
     paint(mut sky, g, pos, v, a, f, 0.0)
     let p = sky.clone()
-    provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+    labels(mut p, g, pos, v, a, f)
     let top = 4 * (238 * v.w + 400)
     assert p[top + 1] == sky[top + 1]
-    assert title_ink(p, v, 360, 140, 80, 34) > 30
+    let center = 4 * (260 * v.w + 400)
+    assert p[center + 1] == sky[center + 1]
+    assert title_ink(p, v, 360, 114, 80, 60) > 30
+}
+
+test "moving an overview title outside its leaves also clears the next cluster" {
+    provide { LabelText } {
+        check_adjacent_clusters(88.0, 88.0)
+        check_adjacent_clusters(176.0, 480.0)
+    }
 }
