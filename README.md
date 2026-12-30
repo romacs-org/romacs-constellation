@@ -45,8 +45,14 @@ again to read a fresh snapshot. Constellation never rebuilds the index on startu
 ## Explore
 
 Turquoise circles are notes and amber diamonds are Library items.
-Hover to see a title. Arrowheads and travelling lights show the direction
-of highlighted links. Local views and paths follow links in either direction.
+Larger stars have more links. Constellation counts incoming and outgoing
+links across the whole graph, even in a local view. Size grows logarithmically
+so a very popular note still leaves room for its neighbors.
+
+The glow gets brighter as links accumulate. At 50 links, a star’s title
+stays visible even when you zoom out, space permitting. Hover to reveal any title.
+Arrowheads and travelling lights show the direction of highlighted links.
+Local views and paths follow links in either direction.
 
 | Action | Result |
 | --- | --- |
