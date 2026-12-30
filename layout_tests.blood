@@ -121,3 +121,142 @@ test "layout limits repulsion in a collapsed bucket" {
     assert layout_distance(full[0], prefix[0]) == 0.0
     for p in full { assert layout_distance(p, Point {}) <= 12.00001 }
 }
+
+// Four hubs with 89 spokes each. Every third spoke starts a short chain.
+priv fn neighborhoods(extra: Vec<Edge>) -> Chart {
+    let edges = extra.clone()
+    for i in [1u64, 91, 181] { edges.push(Edge { a: i, b: i + 90 }) }
+    for i in 0..360 {
+        let hub = i / 90 * 90
+        if i == hub { continue }
+        edges.push(Edge { a: i, b: hub })
+        if i % 3 != 0 { edges.push(Edge { a: i, b: i - 1 }) }
+    }
+    let c = Chart {}
+    chart_init(mut c, layout_fixture(360, move edges), 1100, 800)
+    for step in 0..220 { advance(mut c, step.to_f64() / 60.0) }
+    c
+}
+
+// The spoke in the first neighborhood lying farthest along a direction.
+priv fn outermost(c: Chart, x: f64, y: f64) -> u64 {
+    let best: u64 = 2
+    for i in 2..90 {
+        let p = c.positions[i]
+        let q = c.positions[best]
+        if p.x * x + p.y * y > q.x * x + q.y * y { best = i }
+    }
+    best
+}
+
+priv fn median_shift(a: Chart, b: Chart, except: Vec<u64>) -> f64 {
+    let shifts: Vec<f64> = []
+    for i in 1..90 {
+        if !except.contains(i) { shifts.push(layout_distance(a.positions[i], b.positions[i])) }
+    }
+    shifts.sort_by { x, y => x.cmp(y) }
+    shifts[shifts.len() / 2]
+}
+
+priv fn check_landmarks(a: Chart, b: Chart) {
+    assert a.g.groups.id == b.g.groups.id && a.g.groups.regions.len() == 4
+    for r in 0..4 {
+        let area = a.g.groups.regions[r]
+        assert area.leader == r * 90 && area.leader == b.g.groups.regions[r].leader
+        assert area.hue == b.g.groups.regions[r].hue
+        assert layout_distance(area.center, b.g.groups.regions[r].center) < 1.0
+        assert layout_distance(a.positions[area.leader], b.positions[area.leader]) < 12.0
+        assert layout_distance(a.positions[area.leader], area.center) < 0.2 * area.radius
+    }
+}
+
+test "moving one bridge brings its note toward the other neighborhood" {
+    let base = neighborhoods([Edge { a: 90, b: 180 }])
+    let near = base.g.groups.regions[0].center
+    let far = base.g.groups.regions[1].center
+    let gap = layout_distance(near, far)
+    let x = (far.x - near.x) / gap
+    let y = (far.y - near.y) / gap
+    // Start with the notes that sit farthest from the bridge on each flank.
+    let i = outermost(base, -y, x)
+    let j = outermost(base, y, -x)
+    let a = neighborhoods([Edge { a: i, b: 90 }])
+    let b = neighborhoods([Edge { a: j, b: 90 }])
+    check_landmarks(a, b)
+    let peers = median_shift(a, b, [i, j])
+    for k in [i, j] {
+        let toward = (a.positions[k].x - b.positions[k].x) * x + (a.positions[k].y - b.positions[k].y) * y
+        if k == j { toward = -toward }
+        assert toward > 100.0 && toward > 4.0 * peers
+    }
+}
+
+// Average several notes: one move through a packed group depends on its lattice.
+test "moving one internal link brings its note toward the new neighbor" {
+    let base = neighborhoods([Edge { a: 90, b: 180 }])
+    let left = outermost(base, -1.0, 0.0)
+    let right = outermost(base, 1.0, 0.0)
+    let toward = 0.0
+    let peers = 0.0
+    let linked = 0.0
+    let released = 0.0
+    for k in [14u64, 26, 38, 50, 62, 74] {
+        let a = neighborhoods([Edge { a: k, b: left }])
+        let b = neighborhoods([Edge { a: k, b: right }])
+        check_landmarks(a, b)
+        peers += median_shift(a, b, [k, left, right])
+        toward += b.positions[k].x - a.positions[k].x
+        linked += layout_distance(a.positions[k], a.positions[left]) + layout_distance(b.positions[k], b.positions[right])
+        released += layout_distance(b.positions[k], b.positions[left]) + layout_distance(a.positions[k], a.positions[right])
+    }
+    assert toward > 6.0 * 120.0
+    assert toward > 4.0 * peers
+    assert linked < 0.5 * released
+}
+
+test "a crowd of bridges stays spread out inside its own neighborhood" {
+    let crowd: Vec<Edge> = []
+    for i in 1..21 { crowd.push(Edge { a: 2 * i, b: 90 }) }
+    let c = neighborhoods(crowd)
+    let again = neighborhoods(crowd)
+    let home = c.g.groups.regions[0]
+    let far = c.g.groups.regions[1].center
+    let facing = 0u64
+    for i in 0..360 {
+        let p = c.positions[i]
+        assert p.x.is_finite() && p.y.is_finite()
+        assert layout_distance(p, again.positions[i]) == 0.0
+        let area = c.g.groups.regions[c.g.groups.id[i]]
+        assert layout_distance(p, area.center) < area.radius
+        for j in 0..i { assert layout_distance(p, c.positions[j]) > 20.0 }
+    }
+    for e in crowd {
+        assert c.g.groups.id[e.a] == 0
+        if layout_distance(c.positions[e.a], far) < layout_distance(home.center, far) { facing += 1 }
+    }
+    assert facing >= 18
+}
+
+test "a lone note stays where it was dropped on a grouped map" {
+    let c = Chart {}
+    chart_init(mut c, layout_fixture(351, []), 1100, 800)
+    let now = 0.0
+    while c.heat > 0.0 { advance(mut c, now); now += 1.0 / 60.0 }
+    let k: u64 = 40
+    let _ = interact(mut c, "focus", Input { index: k }, now)
+    advance(mut c, now + 2.0)
+    let from = c.positions[k]
+    c.camera.view.center = from
+    c.camera.view.zoom = 1.5
+    c.camera.camera = .Fixed
+    let held = Input { x: 0.5, y: 0.5 }
+    let _ = interact(mut c, "down", held, now + 2.1)
+    held.x += 30.0 / 1100.0
+    let _ = interact(mut c, "move", held, now + 2.2)
+    let _ = interact(mut c, "up", held, now + 2.3)
+    assert (c.positions[k].x - from.x - 20.0).abs() < 0.1
+    assert c.heat > 0.0 && !c.camera.active.paused
+    now += 2.4
+    while c.heat > 0.0 { advance(mut c, now); now += 1.0 / 60.0 }
+    assert c.positions[k].x - from.x > 15.0
+}

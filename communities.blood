@@ -202,13 +202,22 @@ priv fn region_seed(map: Grouping) -> Vec<Point> {
     points
 }
 
+// Smaller groups get no title, so nothing on the map refers to their position.
+priv const LANDMARK_SIZE: u64 = 8
+
+// A landmark's leader stays at its center, and the wall starts early enough
+// to stop a full bridge pull inside the radius. Notes in smaller groups have
+// little room, so they keep the place where they were dropped.
 priv fn region_force(mut force: Vec<Point>, map: Grouping, pos: Vec<Point>) {
     for i in 0..map.id.len() {
         let area = map.regions[map.id[i]]
+        let landmark = area.size >= LANDMARK_SIZE
         let dx = pos[i].x - area.center.x
         let dy = pos[i].y - area.center.y
         let d = (dx * dx + dy * dy + 0.01).sqrt()
-        let pull = 0.00018 + 0.083 * (1.0 - (area.radius - 42.0) / d).max(0.0)
+        let hold = if landmark && i == area.leader { 0.2 } else { 0.00018 }
+        let margin = if landmark { 70.0 } else { 42.0 }
+        let pull = hold + 0.14 * (1.0 - (area.radius - margin) / d).max(0.0)
         force[i].x -= pull * dx
         force[i].y -= pull * dy
     }

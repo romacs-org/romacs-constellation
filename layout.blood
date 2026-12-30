@@ -118,8 +118,36 @@ priv fn seed_centers(groups: Vec<SeedGroup>) -> Vec<Point> {
     centers
 }
 
+priv const GATHER_PASSES: u64 = 3
+
+// Packed notes cannot travel far, so start each one between its own slot and
+// its neighbors in the group. A busy neighbor says little about where a note
+// belongs. Without that discount every spoke would start on top of its hub.
+priv fn gather_neighbors(g: Catalog, slots: Vec<Point>) -> Vec<Point> {
+    let ids = g.groups.id
+    let mass = layout_degree(g.edges, slots.len())
+    let pos = slots.clone()
+    for _ in 0..GATHER_PASSES {
+        let sum = slots.clone()
+        let total = Vec.filled<f64>(slots.len(), 1.0)
+        for e in g.edges {
+            if e.a == e.b || ids[e.a] != ids[e.b] { continue }
+            for (i, j) in [(e.a, e.b), (e.b, e.a)] {
+                sum[i].x += pos[j].x / mass[j]
+                sum[i].y += pos[j].y / mass[j]
+                total[i] += 1.0 / mass[j]
+            }
+        }
+        for i in 0..pos.len() {
+            if g.groups.regions[ids[i]].leader == i { continue }
+            pos[i] = Point { x: sum[i].x / total[i], y: sum[i].y / total[i] }
+        }
+    }
+    pos
+}
+
 pub fn seed(g: Catalog) -> Vec<Point> {
-    if !g.groups.id.is_empty() { return region_seed(g.groups) }
+    if !g.groups.id.is_empty() { return gather_neighbors(g, region_seed(g.groups)) }
     let groups = seed_groups(g)
     let centers = seed_centers(groups)
     let count = Vec.filled<u64>(groups.len(), 0)
@@ -144,6 +172,20 @@ priv fn pair_force(mut force: Vec<Point>, a: u64, b: u64, x: f64, y: f64) {
     force[b].y -= y
 }
 
+priv const BRIDGE_PULL: f64 = 0.6
+
+// A link to another group moves each end by its share of that end's links.
+// One bridge can carry a quiet note to the rim but hardly moves a busy hub,
+// and no number of them adds up to more than a single full pull.
+priv fn bridge_force(mut force: Vec<Point>, e: Edge, mass: Vec<f64>, x: f64, y: f64) {
+    let a = BRIDGE_PULL / mass[e.a]
+    let b = BRIDGE_PULL / mass[e.b]
+    force[e.a].x += x * a
+    force[e.a].y += y * a
+    force[e.b].x -= x * b
+    force[e.b].y -= y * b
+}
+
 priv fn spring_forces(edges: Vec<Edge>, pos: Vec<Point>, groups: Vec<u64>) -> Vec<Point> {
     let force = Vec.filled(pos.len(), Point {})
     let mass = layout_degree(edges, pos.len())
@@ -158,9 +200,12 @@ priv fn spring_forces(edges: Vec<Edge>, pos: Vec<Point>, groups: Vec<u64>) -> Ve
         let rest = 40.0 + 2.0 * (mass[a] + mass[b])
         let pull = std.f64.min(9.0, 0.045 * (d - rest)) / d
         if !groups.is_empty() {
+            if groups[a] != groups[b] {
+                bridge_force(mut force, edge, mass, x * pull, y * pull)
+                continue
+            }
             // Shared references should not drag hundreds of neighbors to one point.
-            pull *= if groups[a] == groups[b] { 0.108 * (6.0 / (mass[a] * mass[b])).min(1.0) }
-                    else { 0.015 }
+            pull *= 0.108 * (6.0 / (mass[a] * mass[b])).min(1.0)
         }
         pair_force(mut force, a, b, x * pull, y * pull)
     }
