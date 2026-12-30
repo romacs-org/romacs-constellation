@@ -190,8 +190,8 @@ priv const HEAD_SPACE: f64 = 5.0
 
 priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, crowded: bool) -> f64 {
     if !crowded && on_screen(Point { x: at.x - u.x * end, y: at.y - u.y * end }, v, 0.0) { return end }
-    // Clip backwards from the destination. Prefer both wings inside the frame,
-    // then allow a partial wing when the shaft grazes the viewport edge.
+    // Clip backwards from the destination. At a shallow angle the margin can
+    // leave room for only one head. Retry both directions on the full frame.
     for pass in 0..2 {
         let margin = if pass == 0 && v.w >= 7 && v.h >= 7 { 3.0 } else { 0.0 }
         let near = end
@@ -210,7 +210,7 @@ priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, crowded:
             far = far.min(a.max(b))
         }
         let travel = far - near - HEAD_SPACE
-        if travel < 0.0 { continue }
+        if travel < 0.0 || (margin > 0.0 && travel < HEAD_SPACE) { continue }
         if !crowded { return near }
         // Keep the opposite end available for a reciprocal head.
         return near + (0.4 * travel).min((travel - HEAD_SPACE).max(0.0))
@@ -222,7 +222,7 @@ priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, room: f64,
     let end = arrow_clearance(b)
     // Each wing pair needs about six pixels of circumference at the tip.
     let crowded = !trail && b.incoming.to_f64() > end
-    let offset = if trail { end } else { arrow_offset(v, b.at, u, end, room, crowded) }
+    let offset = arrow_offset(v, b.at, u, end, room, crowded)
     let scale = if crowded { 0.75 } else { 1.0 }
     let alpha = if crowded { 0.72 } else { 0.96 }
     let tip = Point { x: b.at.x - u.x * offset, y: b.at.y - u.y * offset }

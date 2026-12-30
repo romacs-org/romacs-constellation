@@ -348,3 +348,20 @@ test "a visible sparse tip stays put when its leaf is just offscreen" {
     let row = 4u64 * 130 * 256 + 1
     assert p[row + 4 * 250] > 140
 }
+
+test "paused long trace keeps both violet heads when one endpoint is offscreen" {
+    let p = spokes(Fan { reciprocal: true, radius: 30.0, start: 1 }, 0.45)
+    let row = 4u64 * 130 * 256
+    for x in [157u64, 248] {
+        let wing = row + 4 * x
+        assert p[wing] > 170 && p[wing] > p[wing + 1]
+    }
+}
+
+test "a shallow top-edge spoke leaves room between reciprocal wings" {
+    let fan = Fan { reciprocal: true, radius: 30.0, angle: 0.01681, center: Point { y: 7.9375 } }
+    let p = spokes(fan, 0.45)
+    assert p[4 * (4 * 256 + 195) + 1] > 100
+    assert p[4 * (5 * 256 + 251) + 1] > 140
+    assert p[4 * (5 * 256 + 248) + 1] < 80
+}
