@@ -178,6 +178,85 @@ priv fn title_ink(p: Vec<u8>, v: View, x: u64, y: u64, w: u64, h: u64) -> u64 {
     bright
 }
 
+test "titles follow focus while pins and the traced path stay bright" {
+    let v = View { w: 840, h: 140 }
+    let g = Catalog {
+        names: Vec.filled(7, "Atlas"), books: [false, false, false, false, true, true, false],
+        edges: [Edge { a: 0, b: 1 }, Edge { a: 1, b: 2 }, Edge { a: 2, b: 3 },
+                Edge { a: 3, b: 4 }, Edge { a: 3, b: 5 }, Edge { a: 3, b: 6 }, Edge { a: 0, b: 6 }],
+    }
+    let pos = Vec.from_fn(7) { i => Point { x: i.to_f64() * 120.0 - 360.0 } }
+    let cases: Vec<(Active, Vec<u64>)> = [
+        (Active { selected: 0 }, [0, 1, 6]),
+        (Active { hover: 4 }, [3, 4]),
+        (Active { selected: 0, hover: 4, start: 2 }, [0, 1, 2, 3, 4]),
+    ]
+    for pair in cases {
+        let (a, bright) = pair
+        let p = provide { LabelText } { title_pixels(g, pos, v, a, project(g, a)) }
+        for i in 0..7 {
+            let peak = 0u8
+            for y in 70..140 {
+                for x in (i * 120)..(i * 120 + 120) {
+                    peak = std.num.max(peak, p[4 * (y * v.w + x) + 2])
+                }
+            }
+            if bright.contains(i) {
+                assert peak > 128
+            } else {
+                assert peak > 30 && peak < 110
+            }
+        }
+    }
+}
+
+test "overview names prominent groups in open cells after the large hubs" {
+    let v = View { w: 1440, h: 180, zoom: 0.3 }
+    let degrees = [8u64, 11, 17, 36, 49, 50, 283, 1]
+    let pos = Vec.from_fn(degrees.len()) { i => Point { x: i.to_f64() * 600.0 - 2100.0 } }
+    let edges: Vec<Edge> = []
+    for i in 0..degrees.len() {
+        for _ in 0..degrees[i] {
+            edges.push(Edge { a: i, b: pos.len() })
+            pos.push(pos[i])
+        }
+    }
+    let g = Catalog { names: Vec.filled(pos.len(), "Atlas"), books: Vec.filled(pos.len(), false), edges }
+    let f = project(g, Active {})
+    let items = label_candidates(g, pos, v, Active {}, f)
+    assert items.len() == 7
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+    for i in 0..7 {
+        assert items[i].index == 6 - i
+        assert title_ink(p, v, 180 * i, 90, 180, 90) > 30
+    }
+    for i in degrees.len()..pos.len() { pos[i] = pos[4] }
+    let crowded = label_candidates(g, pos, v, Active {}, f)
+    assert crowded.len() == 6 && crowded[0].index == 6 && crowded[1].index == 5
+    assert crowded[2].index == 3
+}
+
+test "overview falls back to a prominent title when the hovered neighbor fails density" {
+    let n: u64 = 351
+    let v = View { w: 360, h: 140, zoom: 0.3 }
+    let edges: Vec<Edge> = []
+    for i in 2..10 { edges.push(Edge { a: 0, b: i }) }
+    for i in 10..59 { edges.push(Edge { a: 1, b: i }) }
+    let g = Catalog { names: Vec.filled(n, "Atlas"), books: Vec.filled(n, false), edges }
+    let a = Active { hover: 2 }
+    let f = project(g, a)
+    let pos = Vec.filled(n, Point { x: 300.0 })
+    for i in 0..18 {
+        if i != a.hover { pos[i].x = -300.0 }
+    }
+    let crowded = label_candidates(g, pos, v, a, f)
+    assert crowded.len() == 2
+    assert crowded[0].index == 2 && crowded[1].index == 1 && crowded[1].dim
+    pos[17].x = 300.0
+    let open = label_candidates(g, pos, v, a, f)
+    assert open.len() == 2 && open[1].index == 0 && !open[1].dim
+}
+
 test "overview paints 50 link titles but suppresses 49 and unnamed hubs" {
     let n: u64 = 351
     let g = Catalog { names: Vec.filled(n, "Atlas"), books: Vec.filled(n, false), edges: [] }
