@@ -326,7 +326,7 @@ priv struct LabelBrush {
 }
 
 priv struct LabelTitle {
-    item: LabelCandidate, gap: i32, size: LabelRect, ink: LabelRect,
+    item: LabelCandidate, gap: i32, size: LabelRect, ink: LabelRect, trace_gap: i32 = 0,
 }
 
 priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
@@ -360,7 +360,7 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
 }
 
 priv fn label_positions(titles: Vec<LabelTitle>, v: View, markers: Vec<LabelRect>,
-                        hubs: Vec<LabelRect>) -> Vec<Option<LabelRect>> {
+                        avoid: Vec<LabelRect>, inset: i32) -> Vec<Option<LabelRect>> {
     let taken = markers.clone()
     let positions: Vec<Option<LabelRect>> = []
     for t in titles {
@@ -370,13 +370,16 @@ priv fn label_positions(titles: Vec<LabelTitle>, v: View, markers: Vec<LabelRect
     }
     for i in 0..titles.len() {
         let .Some(r) = positions[i] else { continue }
-        if label_clear(r, hubs) { continue }
+        let inside = r.x >= inset && r.y >= inset &&
+            r.x + r.w <= v.w.to_i32() - inset && r.y + r.h <= v.h.to_i32() - inset
+        if inside && label_clear(r, avoid) { continue }
         let reserved = markers.clone()
         if titles.len() == 2 {
             if positions[1 - i] is .Some(other) { reserved.push(other) }
         }
         let t = titles[i]
-        if label_anchors(t.item, t.size, t.gap, v, reserved, hubs, 2) is .Some(clear) {
+        let gap = std.num.max(t.gap, t.trace_gap)
+        if label_anchors(t.item, t.size, gap, v, reserved, avoid, inset) is .Some(clear) {
             positions[i] = .Some(clear)
         }
     }
@@ -391,7 +394,7 @@ priv fn label_layout(c: LabelContext) -> LabelLayout needs { LabelText } {
 }
 
 priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandidate>, gaps: Vec<i32>,
-                     markers: Vec<LabelRect>, hubs: Vec<LabelRect>) -> Vec<LabelRect> needs { LabelText } {
+                     markers: Vec<LabelRect>, avoid: Vec<LabelRect>, f: Filter, inset: i32) -> Vec<LabelRect> needs { LabelText } {
     let second = if markers.len() == 2 { label_layout(b.c) } else { b.l }
     defer { if markers.len() == 2 { LabelText.unref(second) } }
     let layouts = [b.l, second]
@@ -399,9 +402,15 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandida
     let brush = b
     for i in 0..markers.len() {
         brush.l = layouts[titles.len()]
-        if label_measure(brush, g, v, items[i], gaps[i]) is .Some(t) { titles.push(t) }
+        let .Some(t) = label_measure(brush, g, v, items[i], gaps[i]) else { continue }
+        if t.item.on_path {
+            let radius = star_radius(f.degree[t.item.index], v.zoom)
+            let book = g.books[t.item.index]
+            t.trace_gap = label_trace_gap(marker_radius(radius, book), book)
+        }
+        titles.push(t)
     }
-    let positions = label_positions(titles, v, markers, hubs)
+    let positions = label_positions(titles, v, markers, avoid, inset)
     let placed: Vec<LabelRect> = []
     for i in 0..titles.len() {
         let .Some(r) = positions[i] else { continue }
@@ -413,7 +422,7 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandida
 }
 
 priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: Active,
-                     selection: LabelSelection, trace: Vec<LabelRect>) needs { LabelText } {
+                     move selection: LabelSelection, trace: Vec<LabelRect>) needs { LabelText } {
     let items = selection.titles
     let gaps = Vec.from_fn(items.len()) { i => label_gap(items[i], g, v, f) }
     let taken: Vec<LabelRect> = []
@@ -425,13 +434,15 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     }
     let hub_start = taken.len()
     let ordinary_start = hub_start + hubs.len()
-    let placed = label_active(brush, g, v, items, gaps, taken, selection.active_obstacles)
+    // Keep both titles if there is no placement clear of hubs and trace arrows.
+    let inset = if f.path.is_empty() { 2i32 } else { 10i32 }
+    let avoid = selection.active_obstacles
+    for rect in trace { avoid.push(rect) }
+    let placed = label_active(brush, g, v, items, gaps, taken, avoid, f, inset)
     for r in placed { taken.push(r) }
     for marker in hubs { taken.push(marker) }
     let status = label_readout(brush, g, v, active, f, taken, trace)
     if status is .Some(r) { taken.push(r) }
-    // Leave space for trace arrowheads clipped to the viewport edge.
-    let inset = if f.path.is_empty() { 2i32 } else { 10i32 }
     for i in hub_start..ordinary_start {
         if label_title(brush, g, v, items[i], gaps[i], taken, trace, inset) is .Some(r) { taken.push(r) }
     }

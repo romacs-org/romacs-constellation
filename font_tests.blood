@@ -448,7 +448,7 @@ test "active title keeps its only available spot when it overlaps a hub" {
     let size = LabelRect { w: 106, h: 28 }
     let hub = LabelRect { x: 54, y: 28, w: 12, h: 12 }
     let title = LabelTitle { item, size, gap: 14, ink: LabelRect {} }
-    let r = label_positions([title], v, [label_marker(item, 14)], [hub])[0] ?? LabelRect {}
+    let r = label_positions([title], v, [label_marker(item, 14)], [hub], 2)[0] ?? LabelRect {}
     assert r.w == 106 && r.y == 26
 }
 
@@ -525,7 +525,7 @@ test "long active Library titles fit beside the full ring in a shallow viewport"
     }
 }
 
-priv fn check_overview_trace(degree: u64) needs { LabelText } {
+priv fn check_overview_trace(degree: u64, hover: u64) needs { LabelText } {
     let v = View { w: 800, h: 400, zoom: 0.25 }
     let g = Catalog {
         names: Vec.filled(351, "Note"), books: Vec.filled(351, false),
@@ -537,7 +537,7 @@ priv fn check_overview_trace(degree: u64) needs { LabelText } {
     let pos = Vec.filled(351, Point {})
     pos[1] = Point { y: 80.0 }
     for start in [1u64, 2] {
-        let a = Active { selected: 0, start, depth: 1 }
+        let a = Active { selected: 0, start, depth: 1, hover }
         if start == 2 { pos[1] = Point { x: -640.0 } }
         let f = project(g, a)
         pos[0] = if start == 1 { Point { x: -640.0 } } else { Point { y: 480.0 } }
@@ -550,14 +550,19 @@ priv fn check_overview_trace(degree: u64) needs { LabelText } {
         let pixel = if start == 1 { v.w * 220 + 400 } else { v.w * wing + 402 }
         for k in 0..3 { assert p[4 * pixel + k] == sky[4 * pixel + k] }
         let top = if start == 1 { 150u64 } else { 222u64 }
-        assert title_ink(p, v, 365, top, 70, 40) > 30
+        assert title_ink(p, v, 365, top, 70, 40) > title_ink(sky, v, 365, top, 70, 40) + 30
+        let x = if start == 1 { 200u64 } else { 360u64 }
+        let y = if start == 1 { 212u64 } else { 332u64 }
+        assert title_ink(p, v, x, y, 80, 46) > title_ink(sky, v, x, y, 80, 46) + 30
     }
 }
 
 test "overview titles leave traced markers and incoming arrow wings visible" {
     provide { LabelText } {
-        check_overview_trace(8)
-        check_overview_trace(50)
+        for hover in [NONE, 2] {
+            check_overview_trace(8, hover)
+            check_overview_trace(50, hover)
+        }
     }
 }
 
@@ -572,14 +577,17 @@ test "overview titles preserve trace arrows clipped to the edge of the sky" {
     let pos = Vec.filled(351, Point {})
     pos[1] = Point { x: 2000.0 }
     pos[2] = Point { x: 1520.0, y: -84.0 }
-    let a = Active { selected: 0, start: 1, depth: 1 }
-    let f = project(g, a)
-    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
-    paint(mut sky, g, pos, v, a, f, 0.0)
-    let wing = 4u64 * (v.w * 202 + 792)
-    assert sky[wing] > 100
-    let p = sky.clone()
-    provide { LabelText } { labels(mut p, g, pos, v, a, f) }
-    assert sky[wing] == p[wing]
-    assert title_ink(p, v, 730, 182, 60, 42) > 30
+    for hover in [NONE, 2] {
+        let a = Active { selected: 0, start: 1, depth: 1, hover }
+        let f = project(g, a)
+        let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+        paint(mut sky, g, pos, v, a, f, 0.0)
+        let wing = 4u64 * (v.w * 202 + 792)
+        assert sky[wing] > 100
+        let p = sky.clone()
+        provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+        assert sky[wing] == p[wing]
+        assert title_ink(p, v, 720, 185, 70, 42) > title_ink(sky, v, 720, 185, 70, 42) + 30
+        assert title_ink(p, v, 360, 212, 80, 48) > title_ink(sky, v, 360, 212, 80, 48) + 30
+    }
 }
