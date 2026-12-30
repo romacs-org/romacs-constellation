@@ -345,12 +345,17 @@ priv fn face_outward(mut items: Vec<LabelCandidate>, g: Catalog, f: Filter, root
 
 // Keep the familiar arrangement when only the same reference hubs light up.
 priv fn fixed_sides(items: Vec<LabelCandidate>, a: Active, f: Filter) -> bool {
-    if a.browsing == NONE || a.hover >= f.degree.len() { return false }
-    let count = 0u64
+    if a.browsing == NONE || a.hover >= f.nearby.len() { return false }
+    let hubs = 0u64
     for item in items {
-        if item.side != 0 && f.nearby[item.index] && item.index != a.hover { count += 1 }
+        if item.side != 0 && f.nearby[item.index] && item.index != a.hover { hubs += 1 }
     }
-    count == f.degree[a.hover]
+    if hubs == 0 { return false }
+    let neighbors = 0u64
+    for i in 0..f.nearby.len() {
+        if i != a.hover && f.nearby[i] { neighbors += 1 }
+    }
+    hubs == neighbors
 }
 
 priv fn side_caption(t: LabelTitle, v: View, taken: Vec<LabelRect>, avoid: Vec<LabelRect>,

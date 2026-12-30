@@ -89,3 +89,29 @@ test "a reciprocal Library caption distinguishes the direction within its hit bo
     }
     assert mint > 20 && amber > 20
 }
+
+test "a backlink adds degree without moving the five reference titles on hover" {
+    let c = shared_hubs()
+    c.g.edges.push(Edge { a: 0, b: 5 })
+    c.g.names[0] = "Stellar winds"
+    c.g.names[4] = "Hydrogen fusion"
+    let v = View { w: 1100, h: 800, zoom: 1.0 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    for (i, x, y) in [(0u64, 0.0f64, 0.0f64), (1, -25.0, -93.0), (2, -77.0, -20.0),
+                      (3, -54.0, 58.0), (4, 27.0, 74.0), (5, 173.0, 146.0)] {
+        pos[i] = Point { x, y }
+    }
+    let a = Active { browsing: 0 }
+    let rest = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
+    a.hover = 5
+    let f = project(c.g, a)
+    assert f.degree[5] == 6 && f.directions[0] is .Both
+    let hover = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert title_ink(rest, v, 290, 230, 500, 298) > 400
+    for y in 230..528 {
+        for x in 290..790 {
+            let at = 4 * (y * v.w + x) + 3
+            assert rest[at] == hover[at]
+        }
+    }
+}
