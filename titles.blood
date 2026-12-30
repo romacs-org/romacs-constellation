@@ -19,6 +19,7 @@ priv struct LabelCandidate {
     diagonal: bool = false,
     side: i32 = 0,
     opacity: f64 = 1.0,
+    fade: f64 = 1.0,
     direction: Direction = .None,
 }
 
@@ -57,6 +58,7 @@ pub struct LabelHits {
 priv struct LabelSelection {
     titles: Vec<LabelCandidate> = [],
     endpoints: Vec<LabelCandidate> = [],
+    outlines: Vec<Region> = [],
     active_obstacles: Vec<LabelRect> = [],
     routes: Vec<LabelRect> = [],
     occupied: Vec<bool>,
@@ -248,6 +250,13 @@ priv fn finish_titles(move selection: LabelSelection, grid: TitleGrid, g: Catalo
     let mapped = !g.groups.id.is_empty()
     let titles = label_shortlist(selection.titles, grid.cells, f, label_density(v, overview, grid.visible), grid.pins)
     if overview && mapped {
+        if group_preview(f, a, v) { selection.outlines = settled_regions(g, pos, f.degree, v.zoom) }
+        let direct = if f.directions.is_empty() { [] } else { Vec.filled(g.groups.regions.len(), false) }
+        if !direct.is_empty() {
+            for i in 0..pos.len() {
+                if f.nearby[i] { direct[g.groups.id[i]] = true }
+            }
+        }
         let limit = std.num.clamp(v.w * v.h / 30000, 4, 48) + grid.pins
         if titles.len() > limit { titles = Vec.from_fn(limit) { i => titles[i] } }
         for item in mut titles {
@@ -258,8 +267,11 @@ priv fn finish_titles(move selection: LabelSelection, grid: TitleGrid, g: Catalo
             item.y = center.y.round().to_i32()
             item.cluster = (area.radius * v.zoom * GROUP_RIM).to_i32()
             if v.traveling {
-                item.opacity = if area.size >= 50 { v.arrival } else { v.arrival * v.arrival }
+                item.fade = if area.size >= 50 { v.arrival } else { v.arrival * v.arrival }
             }
+            if !direct.is_empty() {
+                item.opacity = if direct[g.groups.id[item.index]] { 1.0 } else { 0.5 }
+            } else if item.dim { item.opacity = 0.68 }
         }
     } else if mapped && a.browsing < pos.len() && a.start == NONE && a.selected == NONE && !v.traveling {
         face_outward(mut titles, g, f, a.browsing, grid.core_x, grid.core_count)
