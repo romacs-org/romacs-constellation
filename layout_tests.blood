@@ -236,3 +236,27 @@ test "a crowd of bridges stays spread out inside its own neighborhood" {
     }
     assert facing >= 18
 }
+
+test "a lone note stays where it was dropped on a grouped map" {
+    let c = Chart {}
+    chart_init(mut c, layout_fixture(351, []), 1100, 800)
+    let now = 0.0
+    while c.heat > 0.0 { advance(mut c, now); now += 1.0 / 60.0 }
+    let k: u64 = 40
+    let _ = interact(mut c, "focus", Input { index: k }, now)
+    advance(mut c, now + 2.0)
+    let from = c.positions[k]
+    c.camera.view.center = from
+    c.camera.view.zoom = 1.5
+    c.camera.camera = .Fixed
+    let held = Input { x: 0.5, y: 0.5 }
+    let _ = interact(mut c, "down", held, now + 2.1)
+    held.x += 30.0 / 1100.0
+    let _ = interact(mut c, "move", held, now + 2.2)
+    let _ = interact(mut c, "up", held, now + 2.3)
+    assert (c.positions[k].x - from.x - 20.0).abs() < 0.1
+    assert c.heat > 0.0 && !c.camera.active.paused
+    now += 2.4
+    while c.heat > 0.0 { advance(mut c, now); now += 1.0 / 60.0 }
+    assert c.positions[k].x - from.x > 15.0
+}
