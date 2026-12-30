@@ -127,10 +127,7 @@ priv fn label_shortlist(move result: Vec<LabelCandidate>, cells: Vec<LabelCell>,
     for cell in cells {
         for item in [cell.best, cell.highest_degree] {
             if item.index == NONE || item.rank >= HUB_RANK { break }
-            if density is .Some(mean) {
-                let count = if f.nearby[item.index] { cell.count } else { std.num.max(cell.count, mean) }
-                if count > 2 * f.degree[item.index] { continue }
-            }
+            if density.is_some() && cell.count > 2 * f.degree[item.index] { continue }
             result.push(item)
             break
         }
@@ -138,9 +135,16 @@ priv fn label_shortlist(move result: Vec<LabelCandidate>, cells: Vec<LabelCell>,
     result.sort_by { left, right =>
         if left.rank == right.rank { left.index.cmp(right.index) } else { right.rank.cmp(left.rank) }
     }
-    if result.len() > LABEL_BUDGET + pins {
-        result = Vec.from_fn(LABEL_BUDGET + pins) { i => result[i] }
+    let limit = std.num.min(result.len(), LABEL_BUDGET + pins)
+    if density is .Some(mean) {
+        // Screen crowding can thin the tail, but keep the strongest local group.
+        while limit > pins + 1 {
+            let item = result[limit - 1]
+            if item.rank >= HUB_RANK || f.nearby[item.index] || 2 * f.degree[item.index] >= mean { break }
+            limit -= 1
+        }
     }
+    if result.len() > limit { result = Vec.from_fn(limit) { i => result[i] } }
     result
 }
 
@@ -456,6 +460,9 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     }
     if status is .Some(plate) {
         if legend_draw(brush, v, plate, taken, trace) is .Some(r) { taken.push(r) }
+    }
+    for i in ordinary_start..items.len() {
+        if items[i].backed { taken.push(label_marker(items[i], gaps[i])) }
     }
     for i in ordinary_start..items.len() {
         if label_title(brush, g, v, items[i], gaps[i], taken, trace, inset) is .Some(r) { taken.push(r) }

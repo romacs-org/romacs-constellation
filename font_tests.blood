@@ -242,6 +242,46 @@ priv fn overview_groups(n: u64, rest: Point) -> (Catalog, Vec<Point>, Filter) {
     (g, Vec.filled(n, rest), f)
 }
 
+test "overview backings leave shortlisted group markers clear in the composed graph" {
+    let v = View { w: 800, h: 400, zoom: 0.25 }
+    let (g, pos, f) = overview_groups(351, Point { x: -1200.0 })
+    pos[0] = Point { x: 200.0, y: 72.0 }
+    pos[1] = Point { x: 200.0, y: 164.0 }
+    f.degree[0] = 10
+    f.degree[1] = 49
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, Active {}, f, 0.0)
+    let p = sky.clone()
+    provide { LabelText } { labels(mut p, g, pos, v, Active {}, f) }
+    for y in [218u64, 241] {
+        let center = 4 * (y * v.w + 450)
+        assert sky[center + 1] > 180
+        for row in (y - 3)..(y + 4) {
+            for x in 447..454 {
+                let i = 4 * (row * v.w + x)
+                for k in 0..3 { assert p[i + k] == sky[i + k] }
+            }
+        }
+    }
+    assert title_ink(p, v, 410, 180, 80, 31) > 30
+    assert title_ink(p, v, 410, 250, 80, 32) > 30
+}
+
+test "overview keeps its sole local group across a remote density change" {
+    let v = View { w: 540, h: 270, zoom: 0.25 }
+    let (g, pos, f) = overview_groups(378, Point { x: 920.0 })
+    f.degree[0] = 10
+    for i in 0..11 { pos[i] = Point { x: 40.0, y: 40.0 } }
+    for last in [false, true] {
+        f.visible[377] = last
+        let items = label_candidates(g, pos, v, Active {}, f)
+        assert items.len() == 1
+        assert items[0].index == 0
+        let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+        assert title_ink(p, v, 240, 152, 80, 32) > 30
+    }
+}
+
 test "busy overview favors distinct large groups over an isolated small one" {
     let n: u64 = 500
     let v = View { w: 540, h: 270, zoom: 0.25 }
