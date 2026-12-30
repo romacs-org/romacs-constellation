@@ -236,6 +236,27 @@ test "overview names prominent groups in open cells after the large hubs" {
     assert crowded[2].index == 3
 }
 
+test "overview falls back to a prominent title when the hovered neighbor fails density" {
+    let n: u64 = 351
+    let v = View { w: 360, h: 140, zoom: 0.3 }
+    let edges: Vec<Edge> = []
+    for i in 2..10 { edges.push(Edge { a: 0, b: i }) }
+    for i in 10..59 { edges.push(Edge { a: 1, b: i }) }
+    let g = Catalog { names: Vec.filled(n, "Atlas"), books: Vec.filled(n, false), edges }
+    let a = Active { hover: 2 }
+    let f = project(g, a)
+    let pos = Vec.filled(n, Point { x: 300.0 })
+    for i in 0..18 {
+        if i != a.hover { pos[i].x = -300.0 }
+    }
+    let crowded = label_candidates(g, pos, v, a, f)
+    assert crowded.len() == 2
+    assert crowded[0].index == 2 && crowded[1].index == 1 && crowded[1].dim
+    pos[17].x = 300.0
+    let open = label_candidates(g, pos, v, a, f)
+    assert open.len() == 2 && open[1].index == 0 && !open[1].dim
+}
+
 test "overview paints 50 link titles but suppresses 49 and unnamed hubs" {
     let n: u64 = 351
     let g = Catalog { names: Vec.filled(n, "Atlas"), books: Vec.filled(n, false), edges: [] }
