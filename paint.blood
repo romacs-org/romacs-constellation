@@ -327,7 +327,8 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
         end_gap = arrow_clearance(b, true)
         shaft = len - arrow_clearance(a, true) - end_gap
     }
-    if shaft >= 2.5 {
+    let has_head = shaft >= 2.5
+    if has_head {
         // Each wing pair needs about six pixels of circumference at the tip.
         // A head can only move back along a straight shaft.
         let crowded = !trail && path.len() == 2 && b.incoming.to_f64() > end_gap
@@ -336,7 +337,7 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
     }
     let start = marker_extent(a.radius, a.book).max(inset_a)
     let stop = len - marker_extent(b.radius, b.book).max(inset_b)
-    if stop - start < 6.0 || (bold && shaft < HEAD_SPACE + 6.0) { return }
+    if stop - start < 6.0 || (has_head && bold && shaft < HEAD_SPACE + 6.0) { return }
     let t = phase - phase.floor()
     let at = path_point(path, start.lerp(stop, t))
     let pulse = if a.group == std.u16.MAX || trail { 1.0 } else { alpha }

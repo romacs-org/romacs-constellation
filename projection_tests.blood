@@ -71,12 +71,15 @@ test "the direction leader uses the open side when the other side grazes a neigh
                  LabelRect { x: 440, y: 334, w: 130, h: 28 }]
     let obstacles = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2 }
     let size = LabelRect { w: 112, h: 20 }
-    let result = fit_caption(item, size, v, taken, obstacles, 11)
-    assert result.is_some()
-    if result is .Some(caption) { assert caption.rect.x > item.x }
+    for strict in [false, true] {
+        if strict { obstacles.occupied = Vec.filled(138 * 75, false) }
+        let result = fit_caption(item, size, v, taken, obstacles, 11)
+        assert result.is_some()
+        if result is .Some(caption) { assert caption.rect.x > item.x }
+    }
 }
 
-test "a short spoke keeps its arrowhead without running a pulse over it" {
+test "a short spoke keeps the pulse only when an arrowhead cannot fit" {
     let v = View { w: 120, h: 70, zoom: 0.41 }
     let a = Star { at: Point { x: 25.0, y: 30.0 }, radius: 3.8, degree: 7, group: 0, stage: .Quiet,
                    active: true, selected: false, book: false, dim: false, path: NONE }
@@ -84,13 +87,13 @@ test "a short spoke keeps its arrowhead without running a pulse over it" {
     b.active = false
     b.stage = .Endpoint
     b.radius = 3.5
-    for distance in [23u64, 60] {
+    for distance in [16u64, 23, 60] {
         b.at.x = a.at.x + distance.to_f64()
         let p = Vec.filled<u8>(v.w * v.h * 4, 0)
         let q = p.clone()
         arrow(mut p, v, a, b, MINT, 0.0, false)
         arrow(mut q, v, a, b, MINT, 0.5, false)
-        assert p[4 * (v.w * 32 + 25 + distance - 9) + 1] > 45
+        if distance >= 23 { assert p[4 * (v.w * 32 + 25 + distance - 9) + 1] > 45 }
         assert (p == q) == (distance == 23)
     }
 }
