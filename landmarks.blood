@@ -127,8 +127,20 @@ priv fn plan_landmarks(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandi
     plans
 }
 
+// Traces always stay clear. Keep the readout in a crowded view when
+// every otherwise usable corner would touch a direct link.
+priv fn corner_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
+                       taken: Vec<LabelRect>, trace: Vec<LabelRect>, routes: Vec<LabelRect>,
+                       hint: PinReadout) -> Option<LabelRect> needs { LabelText } {
+    if trace.is_empty() && !routes.is_empty() {
+        let status = label_readout(b, g, v, a, f, taken, routes, hint)
+        if status.is_some() { return status }
+    }
+    label_readout(b, g, v, a, f, taken, trace, hint)
+}
+
 priv fn landmark_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
-                         taken: Vec<LabelRect>, trace: Vec<LabelRect>,
+                         taken: Vec<LabelRect>, trace: Vec<LabelRect>, routes: Vec<LabelRect>,
                          plans: Vec<PlannedLandmark>, hint: PinReadout) -> Option<LabelRect> needs { LabelText } {
     if !plans.is_empty() {
         let obstacles = taken.clone()
@@ -136,10 +148,10 @@ priv fn landmark_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filte
             obstacles.push(plan.caption.rect)
             obstacles.push(stem_bounds(plan.caption.stem))
         }
-        let status = label_readout(b, g, v, a, f, obstacles, trace, hint)
+        let status = corner_readout(b, g, v, a, f, obstacles, trace, routes, hint)
         if status.is_some() || group_preview(f, a, v) { return status }
     }
-    label_readout(b, g, v, a, f, taken, trace, hint)
+    corner_readout(b, g, v, a, f, taken, trace, routes, hint)
 }
 
 // Keep a vertical leader in its own column when the plate shifts sideways.
