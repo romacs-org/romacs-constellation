@@ -6,8 +6,8 @@ test "labels reserve both active titles at viewport corners" {
     for x in [0i32, 199i32] {
         for y in [0i32, 95i32] {
             let item = LabelCandidate { x, y, pinned: true }
-            let first = label_place(item, size, 10, v, [], []) ?? LabelRect {}
-            let second = label_place(item, size, 10, v, [first], []) ?? LabelRect {}
+            let first = label_place(item, size, 10, v, []) ?? LabelRect {}
+            let second = label_place(item, size, 10, v, [first]) ?? LabelRect {}
             for r in [first, second] {
                 assert r.w == size.w && r.x >= 2 && r.x + r.w <= 198
                 assert r.h == size.h && r.y >= 2 && r.y + r.h <= 94
@@ -100,14 +100,14 @@ test "hover fits beside selection in a shallow viewport" {
     let v = View { w: 200, h: 80 }
     let selected = LabelCandidate { x: 90, y: 15, pinned: true }
     let hover = LabelCandidate { x: 110, y: 15, pinned: true }
-    let first = label_place(selected, LabelRect { w: 90, h: 28 }, 10, v, [], []) ?? LabelRect {}
+    let first = label_place(selected, LabelRect { w: 90, h: 28 }, 10, v, []) ?? LabelRect {}
     assert first.x == 45 && first.y == 25
     let size = LabelRect { w: 60, h: 28 }
-    let second = label_place(hover, size, 10, v, [first], []) ?? LabelRect {}
+    let second = label_place(hover, size, 10, v, [first]) ?? LabelRect {}
     assert second.x == 135 && second.y == 2 && second.w == 60
     assert label_clear(second, [first])
-    let mirrored = label_place(hover, LabelRect { w: 90, h: 28 }, 10, v, [], []) ?? LabelRect {}
-    let left = label_place(selected, size, 10, v, [mirrored], []) ?? LabelRect {}
+    let mirrored = label_place(hover, LabelRect { w: 90, h: 28 }, 10, v, []) ?? LabelRect {}
+    let left = label_place(selected, size, 10, v, [mirrored]) ?? LabelRect {}
     assert left.x == 5 && left.y == 2 && left.w == 60
     assert label_clear(left, [mirrored])
 }
@@ -364,6 +364,29 @@ test "active title keeps its only available spot when it overlaps a hub" {
     let item = LabelCandidate { x: 60, y: 12, pinned: true }
     let size = LabelRect { w: 106, h: 28 }
     let hub = LabelRect { x: 54, y: 28, w: 12, h: 12 }
-    let r = label_place(item, size, 14, v, [label_marker(item, 14)], [hub]) ?? LabelRect {}
+    let title = LabelTitle { item, size, gap: 14, ink: LabelRect {} }
+    let r = label_positions([title], v, [label_marker(item, 14)], [hub])[0] ?? LabelRect {}
     assert r.w == 106 && r.y == 26
+}
+
+test "moving Atlas around a Library hub preserves the full width Orion hover" {
+    let v = View { w: 300, h: 96 }
+    let g = Catalog {
+        names: ["Atlas", "Orion, the winter constellation of the northern sky", "Library"],
+        books: [false, false, true], edges: [],
+    }
+    let pos: Vec<Point> = [Point { y: 2.0 }, Point { x: 70.0, y: 30.0 }, Point { y: 34.0 }]
+    let a = Active { selected: 0, hover: 1 }
+    let f = Filter { path: [], degree: [1, 1, 50], visible: [true, true, true], nearby: [true, true, true] }
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, a, f, 0.0)
+    let p = sky.clone()
+    provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+    assert title_ink(p, v, 16, 6, 100, 30) > 90
+    assert title_ink(p, v, 180, 6, 100, 30) > 90
+    assert title_ink(p, v, 166, 36, 60, 26) > 40
+    for y in 72..93 {
+        let i = 4 * (y * v.w + 150)
+        for k in 0..3 { assert p[i + k] == sky[i + k] }
+    }
 }

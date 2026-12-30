@@ -85,14 +85,20 @@ priv fn label_clear(rect: LabelRect, taken: Vec<LabelRect>) -> bool {
     true
 }
 
-priv fn label_place(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
-                    taken: Vec<LabelRect>, avoid: Vec<LabelRect>) -> Option<LabelRect> {
+priv fn label_bounds(item: LabelCandidate, size: LabelRect, v: View) -> Option<(LabelRect, i32, i32)> {
     let right = v.w.to_i32() - size.w - 2
     let bottom = v.h.to_i32() - size.h - 2
     if right < 2 || bottom < 2 { return .None }
     let x = std.num.clamp(item.x - size.w / 2, 2, right)
     let y = std.num.clamp(item.y - size.h / 2, 2, bottom)
-    let fallback: Option<LabelRect> = .None
+    .Some((LabelRect { x, y, w: size.w, h: size.h }, right, bottom))
+}
+
+priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
+                      taken: Vec<LabelRect>, hubs: Vec<LabelRect>) -> Option<LabelRect> {
+    let .Some((center, right, bottom)) = label_bounds(item, size, v) else { return .None }
+    let x = center.x
+    let y = center.y
     let anchors = [(x, item.y + gap), (x, item.y - gap - size.h),
                    (item.x + gap, y), (item.x - gap - size.w, y)]
     let count: u64 = if item.pinned || item.rank >= HUB_RANK { 4 } else { 2 }
@@ -100,12 +106,17 @@ priv fn label_place(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
         let (left, top) = anchors[i]
         if left < 2 || left > right || top < 2 || top > bottom { continue }
         let rect = LabelRect { x: left, y: top, w: size.w, h: size.h }
-        if !label_clear(rect, taken) { continue }
-        if label_clear(rect, avoid) { return .Some(rect) }
-        if fallback.is_none() { fallback = .Some(rect) }
+        if label_clear(rect, taken) && label_clear(rect, hubs) { return .Some(rect) }
     }
-    if fallback.is_some() || !item.pinned { return fallback }
-    label_clamped(LabelRect { x, y, w: size.w, h: size.h }, right, bottom, taken)
+    .None
+}
+
+priv fn label_place(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
+                    taken: Vec<LabelRect>) -> Option<LabelRect> {
+    let anchor = label_anchors(item, size, gap, v, taken, [])
+    if anchor.is_some() || !item.pinned { return anchor }
+    let .Some((center, right, bottom)) = label_bounds(item, size, v) else { return .None }
+    label_clamped(center, right, bottom, taken)
 }
 
 priv fn label_clamped(center: LabelRect, right: i32, bottom: i32, taken: Vec<LabelRect>) -> Option<LabelRect> {
@@ -259,8 +270,12 @@ priv struct LabelBrush {
     c: LabelContext, l: LabelLayout, normal: LabelFont, strong: LabelFont,
 }
 
-priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
-                    taken: Vec<LabelRect>, avoid: Vec<LabelRect>) -> Option<LabelRect> needs { LabelText } {
+priv struct LabelTitle {
+    item: LabelCandidate, gap: i32, size: LabelRect, ink: LabelRect,
+}
+
+priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
+                      gap: i32) -> Option<LabelTitle> needs { LabelText } {
     let i = item.index
     if g.names[i].is_empty() { return .None }
     LabelText.select(b.l, if item.rank >= 4 { b.strong } else { b.normal })
@@ -270,9 +285,68 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
     if width < 16 { return .None }
     let ink = label_shape(b.l, g.names[i], width)
     let size = LabelRect { w: ink.w + pad, h: ink.h + if item.pinned { 10 } else { 4 } }
-    let .Some(r) = label_place(item, size, gap, v, taken, avoid) else { return .None }
-    label_draw(b.c, b.l, item, r, ink, g.books[i])
+    .Some(LabelTitle { item, gap, ink, size })
+}
+
+priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
+                    taken: Vec<LabelRect>) -> Option<LabelRect> needs { LabelText } {
+    let .Some(t) = label_measure(b, g, v, item, gap) else { return .None }
+    let .Some(r) = label_place(item, t.size, gap, v, taken) else { return .None }
+    label_draw(b.c, b.l, item, r, t.ink, g.books[item.index])
     .Some(r)
+}
+
+priv fn label_positions(titles: Vec<LabelTitle>, v: View, markers: Vec<LabelRect>,
+                        hubs: Vec<LabelRect>) -> Vec<Option<LabelRect>> {
+    let taken = markers.clone()
+    let positions: Vec<Option<LabelRect>> = []
+    for t in titles {
+        let baseline = label_place(t.item, t.size, t.gap, v, taken)
+        positions.push(baseline)
+        if baseline is .Some(r) { taken.push(r) }
+    }
+    for i in 0..titles.len() {
+        let .Some(r) = positions[i] else { continue }
+        if label_clear(r, hubs) { continue }
+        let reserved = markers.clone()
+        if titles.len() == 2 {
+            if positions[1 - i] is .Some(other) { reserved.push(other) }
+        }
+        let t = titles[i]
+        if label_anchors(t.item, t.size, t.gap, v, reserved, hubs) is .Some(clear) {
+            positions[i] = .Some(clear)
+        }
+    }
+    positions
+}
+
+priv fn label_layout(c: LabelContext) -> LabelLayout needs { LabelText } {
+    let l = LabelText.layout(c)
+    LabelText.single(l, 1)
+    LabelText.ellipsis(l, 3)
+    l
+}
+
+priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandidate>, gaps: Vec<i32>,
+                     markers: Vec<LabelRect>, hubs: Vec<LabelRect>) -> Vec<LabelRect> needs { LabelText } {
+    let second = if markers.len() == 2 { label_layout(b.c) } else { b.l }
+    defer { if markers.len() == 2 { LabelText.unref(second) } }
+    let layouts = [b.l, second]
+    let titles: Vec<LabelTitle> = []
+    let brush = b
+    for i in 0..markers.len() {
+        brush.l = layouts[titles.len()]
+        if label_measure(brush, g, v, items[i], gaps[i]) is .Some(t) { titles.push(t) }
+    }
+    let positions = label_positions(titles, v, markers, hubs)
+    let placed: Vec<LabelRect> = []
+    for i in 0..titles.len() {
+        let .Some(r) = positions[i] else { continue }
+        let t = titles[i]
+        label_draw(b.c, layouts[i], t.item, r, t.ink, g.books[t.item.index])
+        placed.push(r)
+    }
+    placed
 }
 
 priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: Active,
@@ -287,28 +361,25 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     }
     let hub_start = taken.len()
     let ordinary_start = hub_start + hubs.len()
-    for i in 0..hub_start {
-        if label_title(brush, g, v, items[i], gaps[i], taken, hubs) is .Some(r) { taken.push(r) }
-    }
+    let placed = label_active(brush, g, v, items, gaps, taken, hubs)
+    for r in placed { taken.push(r) }
     for marker in hubs { taken.push(marker) }
     let status = label_readout(brush, g, v, active, f, taken, trace)
     if status is .Some(r) { taken.push(r) }
     for i in hub_start..ordinary_start {
-        if label_title(brush, g, v, items[i], gaps[i], taken, []) is .Some(r) { taken.push(r) }
+        if label_title(brush, g, v, items[i], gaps[i], taken) is .Some(r) { taken.push(r) }
     }
     if status is .Some(plate) {
         if legend_draw(brush, v, plate, taken, trace) is .Some(r) { taken.push(r) }
     }
     for i in ordinary_start..items.len() {
-        if label_title(brush, g, v, items[i], gaps[i], taken, []) is .Some(r) { taken.push(r) }
+        if label_title(brush, g, v, items[i], gaps[i], taken) is .Some(r) { taken.push(r) }
     }
 }
 
 priv fn label_render(c: LabelContext, g: Catalog, v: View, f: Filter, active: Active, pos: Vec<Point>) needs { LabelText } {
-    let l = LabelText.layout(c)
+    let l = label_layout(c)
     defer LabelText.unref(l)
-    LabelText.single(l, 1)
-    LabelText.ellipsis(l, 3)
     let normal = LabelText.font(c"Noto Sans 12px")
     defer LabelText.free(normal)
     let strong = LabelText.font(c"Noto Sans Semi-Bold 13px")
