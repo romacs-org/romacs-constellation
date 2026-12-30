@@ -23,7 +23,12 @@ pub struct View {
 
 pub const NONE: u64 = std.u64.MAX
 
+@derive(Copy)
+priv enum Direction { None, Incoming, Outgoing, Both }
+
 pub struct Filter {
+    priv directions: Vec<Direction> = [],
+    priv incoming: u64 = 0,
     priv related: Vec<bool> = [],
     pub visible: Vec<bool>, pub path: Vec<u64>,
     pub nearby: Vec<bool>, pub degree: Vec<u64>,
@@ -37,7 +42,7 @@ pub struct Input {
 
 @derive(Copy)
 pub struct Active {
-    priv browsing: u64 = NONE,
+    priv landmark: u64 = NONE, priv browsing: u64 = NONE,
     pub selected: u64 = NONE, pub hover: u64 = NONE,
     pub depth: u64 = 0, pub start: u64 = NONE, pub paused: bool = false,
 }

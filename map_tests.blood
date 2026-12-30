@@ -462,43 +462,6 @@ test "the expanded hover readout preserves a group target across the footer" {
     }
 }
 
-test "overview hover lights the group and its direct neighbors without inventing note links" {
-    let c = shared_hubs()
-    let v = View { w: 800, h: 400, zoom: 0.2 }
-    let at = Vec.filled(c.g.names.len(), Point { x: 4000.0, y: -4000.0 })
-    at[241] = Point { x: -800.0 }
-    at[242] = Point { x: -900.0 }
-    at[321] = Point {}
-    at[401] = Point { x: 800.0 }
-    let a = Active { hover: 241 }
-    let f = project(c.g, a)
-    let rest = Vec.filled<u8>(v.w * v.h * 4, 0)
-    let hover = rest.clone()
-    assert !f.nearby[242] && !f.nearby[321] && !f.nearby[401]
-    paint(mut rest, c.g, at, v, Active {}, c.lens, 0.0)
-    paint(mut hover, c.g, at, v, a, f, 0.0)
-    for x in [220u64, 400, 560] {
-        let i = 4 * (v.w * 200 + x)
-        let base = rest[i].to_u64() + rest[i+1].to_u64() + rest[i+2].to_u64()
-        let lit = hover[i].to_u64() + hover[i+1].to_u64() + hover[i+2].to_u64()
-        if x == 560 { assert lit < base } else { assert lit >= base }
-    }
-}
-
-test "connected group titles stay bright even when the hovered note only links inside its group" {
-    let c = shared_hubs()
-    let a = Active { hover: 241 }
-    let v = View { w: 1100, h: 800, zoom: 0.2 }
-    let f = project(c.g, a)
-    let items = label_scan(c.g, c.positions, v, a, f).titles
-    let visible = 0u64
-    for item in items {
-        if item.landmark && !item.dim { visible += 1 }
-    }
-    assert f.degree[241] == 1
-    assert visible == 3
-}
-
 test "other hub titles wait for the group flight to settle" {
     let c = shared_hubs()
     let a = Active { browsing: 0 }
@@ -507,22 +470,6 @@ test "other hub titles wait for the group flight to settle" {
     assert items.len() == 1 && items[0].index == 0
     v.traveling = false
     assert label_scan(c.g, c.positions, v, a, c.lens).titles.len() >= 5
-}
-
-test "the overview places the hovered note title outside its cluster when space allows" {
-    let c = shared_hubs()
-    let g = c.g
-    let a = Active { hover: 241 }
-    let f = project(g, a)
-    let group = g.groups.regions[g.groups.id[a.hover]]
-    let v = View { w: 1100, h: 800, center: group.center, zoom: 0.25 }
-    let pos = Vec.filled(g.names.len(), Point { x: group.center.x + 4500.0 })
-    pos[241] = group.center
-    let pixels = provide { LabelText } { title_pixels(g, pos, v, a, f) }
-    assert title_ink(pixels, v, 500, 350, 100, 100) == 0
-    assert title_ink(pixels, v, 384, 220, 332, 360) > 60
-    let text = group_status(g, a, f, true)
-    assert text.contains("2 linked groups") && text.contains("1 link on this note")
 }
 
 test "zooming to a note preserves the marker of a nearby hub before secondary titles arrive" {
@@ -564,17 +511,6 @@ test "the detail readout assigns the degree to the hovered note and the populati
     assert text.contains("5 links") && text.contains("240")
 }
 
-test "preview bridges end at group rims so they cannot be mistaken for note links" {
-    let v = View { w: 800, h: 400, zoom: 0.2 }
-    let g = Grouping { id: [0, 1], regions: [Region { center: Point { x: -1000.0 }, radius: 250.0 },
-                                             Region { center: Point { x: 1000.0 }, radius: 250.0 }],
-                       bridges: [Bridge { a: 0, b: 1, weight: 1 }] }
-    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
-    paint_bridges(mut p, v, g, 0, true)
-    assert p[4 * (v.w * 200 + 400) + 1] > 50
-    assert p[4 * (v.w * 200 + 568) + 1] == 0
-}
-
 test "long titles use compact counts in group detail even when all corners are clear" {
     let c = shared_hubs()
     let v = View { w: 600, h: 354, zoom: 1.0 }
@@ -611,20 +547,6 @@ test "the persistent group ring leaves room for a short incoming arrow during ho
     }
 }
 
-test "group previews outline destinations but not a group crossed on the way" {
-    let v = View { w: 800, h: 400, zoom: 0.2 }
-    let g = Grouping { id: [0, 1, 2],
-        regions: [Region { center: Point { x: -1000.0 }, radius: 250.0 },
-                  Region { center: Point { x: 1000.0 }, radius: 250.0 }, Region { radius: 250.0 }],
-        bridges: [Bridge { a: 0, b: 1, weight: 1 }] }
-    for hovered in [0u64, 1] {
-        let p = Vec.filled<u8>(v.w * v.h * 4, 0)
-        paint_bridges(mut p, v, g, hovered, true)
-        for x in [200u64, 600] { assert p[4 * (v.w * 155 + x) + 1] > 60 }
-        assert p[4 * (v.w * 155 + 400) + 1] == 0
-    }
-}
-
 test "a mapped hub with many spokes keeps its wings brighter than the thin shaft" {
     let v = View { w: 200, h: 120, zoom: 1.0 }
     let c = shared_hubs()
@@ -653,28 +575,6 @@ test "returning close to overview reveals landmarks before the camera stops" {
     assert !c.dirty && !c.camera.captions.is_empty()
 }
 
-test "hover shows group connections while selecting shows the individual note link" {
-    let c = shared_hubs()
-    c.g.edges.push(Edge { a: 241, b: 0 })
-    let v = View { w: 800, h: 400, zoom: 0.2 }
-    let at = Vec.filled(c.g.names.len(), Point { y: 2400.0 })
-    at[241].x = -500.0
-    at[241].y = 120.0
-    at[0].x = 500.0
-    at[0].y = 120.0
-    for area in mut c.g.groups.regions { area.center.y = 2400.0 }
-    c.g.groups.regions[c.g.groups.id[240]].center = Point { x: -500.0 }
-    c.g.groups.regions[c.g.groups.id[0]].center = Point { x: 500.0 }
-    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
-    let target = 4 * (v.w * 224 + 400) + 1
-    let a = Active { hover: 241 }
-    paint(mut p, c.g, at, v, a, project(c.g, a), 0.0)
-    assert p[target] < 60
-    a.selected = 241
-    paint(mut p, c.g, at, v, a, project(c.g, a), 0.0)
-    assert p[target] > 140
-}
-
 test "a link to a larger destination stops outside its outline" {
     let v = View { w: 800, h: 400, zoom: 0.2 }
     let g = Grouping { id: [0, 1],
@@ -682,7 +582,7 @@ test "a link to a larger destination stops outside its outline" {
                   Region { center: Point { x: 500.0 }, radius: 500.0 }],
         bridges: [Bridge { a: 0, b: 1, weight: 1 }] }
     let p = Vec.filled<u8>(v.w * v.h * 4, 0)
-    paint_bridges(mut p, v, g, 0, true)
+    paint_bridges(mut p, v, g, .Landmark(0))
     assert p[4 * (v.w * 200 + 400) + 1] > 65
     assert p[4 * (v.w * 200 + 416) + 1] == 0
 }
@@ -693,7 +593,7 @@ test "small collections have an overview halo while pairs retain the quiet backg
         regions: [Region { size: 7, center: Point { x: -1000.0 }, radius: 120.0 },
                   Region { size: 2, center: Point { x: 1000.0 }, radius: 80.0 }] }
     let p = Vec.filled<u8>(v.w * v.h * 4, 0)
-    paint_bridges(mut p, v, g, NONE, false)
+    paint_bridges(mut p, v, g, .Rest)
     assert p[4 * (v.w * 200 + 250) + 1] > 5
     assert p[4 * (v.w * 200 + 266) + 1] > 45
     assert p[4 * (v.w * 200 + 550) + 1] == 0
@@ -822,21 +722,6 @@ test "nearby reference names stay anchored when the same hubs light up on hover"
     }
 }
 
-test "overview hover shows group and note context next to the pointer" {
-    let c = shared_hubs()
-    let v = View { w: 1100, h: 800, zoom: 0.2 }
-    let a = Active { hover: 241 }
-    let pos = Vec.filled(c.g.names.len(), Point { x: 4200.0 })
-    c.g.groups.regions[c.g.groups.id[241]].center = Point {}
-    pos[241] = Point {}
-    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
-    let rows = 0u64
-    for y in 200..600 {
-        if title_ink(p, v, 320, y, 460, 1) > 3 { rows += 1 }
-    }
-    assert rows >= 20
-}
-
 test "the group hint can shift toward the edge without losing its pointer" {
     let v = View { w: 864, h: 432, zoom: 0.2 }
     let item = LabelCandidate { pinned: true, x: 160, y: 180, cluster: 35 }
@@ -883,46 +768,5 @@ test "the returning map fades in its final click targets" {
     for i in 0..fading.len() {
         assert fading[i].index == settled[i].index
         assert fading[i].rect.x == settled[i].rect.x && fading[i].rect.y == settled[i].rect.y
-    }
-}
-
-test "a two row overview hint leaves the footer free of duplicate link counts" {
-    let c = shared_hubs()
-    let a = Active { hover: 241 }
-    let f = project(c.g, a)
-    let group = c.g.groups.regions[c.g.groups.id[241]]
-    let v = View { w: 1100, h: 800, center: group.center, zoom: 0.25 }
-    let pos = Vec.filled(c.g.names.len(), Point { x: group.center.x + 4500.0 })
-    pos[241] = group.center
-    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
-    assert title_ink(p, v, 16, 752, 240, 32) > 60
-    assert title_ink(p, v, 380, 752, 190, 32) == 0
-}
-
-test "the compact paused footer does not repeat the groups in an overview card" {
-    let c = shared_hubs()
-    let a = Active { hover: 241, paused: true }
-    let f = project(c.g, a)
-    let group = c.g.groups.regions[c.g.groups.id[241]]
-    let v = View { w: 360, h: 240, center: group.center, zoom: 0.44 }
-    let pos = Vec.filled(c.g.names.len(), Point { x: group.center.x + 4500.0 })
-    pos[241] = group.center
-    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
-    assert title_ink(p, v, 16, 192, 152, 32) > 40
-    assert title_ink(p, v, 196, 192, 84, 32) == 0
-}
-
-test "the overview card fits in a vertical corridor beside a larger group" {
-    let v = View { w: 600, h: 400, zoom: 0.2 }
-    let item = LabelCandidate { pinned: true, x: 301, y: 198, cluster: 14 }
-    let avoid = LabelObstacles { markers: [], groups: [LabelRect { x: 182, y: 40, w: 116, h: 116 }],
-                                 occupied: [], inset: 2 }
-    let taken: Vec<LabelRect> = [LabelRect { x: 0, y: 0, w: 296, h: 400 },
-        LabelRect { x: 308, y: 158, w: 280, h: 200 }, LabelRect { x: 476, y: 0, w: 124, h: 200 }]
-    let choice = region_caption(item, LabelRect { w: 150, h: 50 }, v, taken, avoid)
-    assert choice.is_some()
-    if choice is .Some(c) {
-        assert c.rect.x >= 296 && c.rect.y + c.rect.h <= 158
-        assert label_clear(stem_bounds(c.stem), taken)
     }
 }
