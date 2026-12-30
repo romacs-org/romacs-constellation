@@ -30,9 +30,11 @@ test "a single line marker keeps the footer and legend below the map beside a ta
         assert status.x == 16 && status.y == 552 && status.x + status.w <= target.x
         let key = legend_draw(b, v, status, [target, status], [], true) ?? LabelRect {}
         assert key.x + key.w == 1084 && key.y == 552
-        assert marker_context(c.g, a, c.lens, hint) == "Greek astronomy   ·   1 in   ·   1 out     /     Click to select"
+        c.g.names[240] = "Ancient navigation and the use of stars to find safe passage in the eastern Mediterranean"
+        let brief = label_readout(b, c.g, v, a, c.lens, [target], [], hint) ?? LabelRect {}
+        assert brief.x == 16 && brief.y == 552 && brief.w < status.w
+        assert brief.w > 190
         c.g.books[241] = true
-        assert marker_context(c.g, c.camera.active, c.lens, hint).contains("Library   ·   1 in   ·   1 out     /     Click to select   ·   Paused")
         c.g.names[241] = "The Pleiades at dawn and the return of the summer sailing season"
         let (drawn, clipped) = label_active(b, c.g, v, stack, avoid, c.lens, obstacles, true)
         assert !drawn.is_empty() && clipped is .Standard
@@ -42,15 +44,28 @@ test "a single line marker keeps the footer and legend below the map beside a ta
     }
 }
 
+test "direction counts belong to the hovered item even when its destination names the group" {
+    let c = paths_chart(true)
+    let a = Active { hover: 241 }
+    c.g.names[240] = "Ancient navigation"
+    c.g.names[241] = "Choosing a sailing season"
+    assert c.lens.directions[240] is .Outgoing
+    let text = marker_context(c.g, a, c.lens, .Titled)
+    assert text == "0 in   ·   2 out     /     Group   Ancient navigation     /     Click to select"
+    c.g.books[241] = true
+    let book = marker_context(c.g, c.camera.active, c.lens, .Titled)
+    assert book == "Library   ·   $text   ·   Paused"
+}
+
 test "a two line hint needs only group and action while hidden titles keep their identity" {
     let c = paths_chart(false)
     let a = c.camera.active
     c.g.books[a.hover] = true
     let text = marker_context(c.g, a, c.lens, .Hint)
-    assert text == "System 240     /     Click to select   ·   Paused"
+    assert text == "Group   System 240     /     Click to select   ·   Paused"
     for hint in [PinReadout.Standard, .Deferred(LabelRect {})] {
         let fallback = marker_context(c.g, a, c.lens, hint)
-        assert fallback.contains("Library   System 241") && fallback.contains("Paused")
-        assert fallback.contains("1 in") && fallback.contains("1 out")
+        assert fallback.starts_with("Library   System 241   ·   1 in   ·   1 out     /     Group   System 240")
+        assert fallback.contains("Paused")
     }
 }

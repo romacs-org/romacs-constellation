@@ -298,14 +298,20 @@ priv fn titled_counts(g: Catalog, i: u64, f: Filter) -> str {
 
 priv fn marker_context(g: Catalog, a: Active, f: Filter, hint: PinReadout) -> str {
     let area = g.groups.regions[g.groups.id[a.hover]]
-    let group = g.names[area.leader]
+    let group = "Group   ${g.names[area.leader]}"
     let pause = if a.paused { "   ·   Paused" } else { "" }
     let action = "     /     Click to select$pause"
     if hint is .Hint { return "$group$action" }
-    if hint is .Titled { return "$group   ·   ${titled_counts(g, a.hover, f)}$action" }
-    let name = marker_name(g, a.hover)
-    if area.leader != a.hover { name = "$name   ·   Group   $group" }
-    "$name   ·   ${marker_directions(f, a.hover)}$action"
+    if hint is .Titled { return "${titled_counts(g, a.hover, f)}     /     $group$action" }
+    let item = "${marker_name(g, a.hover)}   ·   ${marker_directions(f, a.hover)}"
+    if area.leader == a.hover { "$item$action" } else { "$item     /     $group$action" }
+}
+
+priv fn marker_brief(g: Catalog, a: Active, f: Filter, hint: PinReadout, v: View) -> str {
+    let pause = if a.paused { "   ·   Paused" } else { "" }
+    if hint is .Hint { return "Click to select$pause" }
+    let action = if v.w >= 900 { "     /     Click to select" } else { "" }
+    "${titled_counts(g, a.hover, f)}$action$pause"
 }
 
 priv fn title_shape(l: LabelLayout, g: Catalog, item: LabelCandidate, width: i32) -> LabelRect needs { LabelText } {

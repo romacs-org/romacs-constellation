@@ -713,18 +713,20 @@ priv fn readout_fits(v: View) -> bool {
     v.w >= 360 && v.h >= 240
 }
 
+@derive(Copy)
+priv enum ReadoutFit { Context, Full, Compact }
+
 priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
                       taken: Vec<LabelRect>, trace: Vec<LabelRect>, hint: PinReadout) -> Option<LabelRect> needs { LabelText } {
     if !readout_fits(v) { return .None }
     let marker = marker_preview(g, a, v)
     if marker && a.selected == NONE && v.w >= 900 {
         let text = marker_context(g, a, f, hint)
-        if place_readout(b, v, a, taken, trace, true, text, true) is .Some(r) { return .Some(r) }
+        if place_readout(b, v, a, taken, trace, true, text, .Context) is .Some(r) { return .Some(r) }
     }
     if hint is .Hint || hint is .Titled {
-        let pause = if a.paused { "   ·   Paused" } else { "" }
-        let text = if hint is .Hint { "Click to select" } else { titled_counts(g, a.hover, f) }
-        return place_readout(b, v, a, taken, trace, true, "$text$pause", false)
+        let text = marker_brief(g, a, f, hint, v)
+        return place_readout(b, v, a, taken, trace, true, text, .Compact)
     }
     let grouped = !g.groups.id.is_empty()
     let preview = group_preview(f, a, v)
@@ -735,30 +737,31 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
                  else if preview { group_status(g, a, f, false) }
                  else { scope_summary(g, a, f, false) }
     if counts != text {
-        let plate = place_readout(b, v, a, taken, trace, grouped, text, true)
+        let plate = place_readout(b, v, a, taken, trace, grouped, text, .Full)
         if plate.is_some() { return plate }
     }
     if hint is .Deferred(_) {
-        return place_readout(b, v, a, taken, trace, true, marker_name(g, a.hover), false)
+        return place_readout(b, v, a, taken, trace, true, marker_name(g, a.hover), .Compact)
     }
     if marker {
         LabelText.ellipsis(b.l, 3)
         let compact = "$counts   ·   ${g.names[a.hover]}"
-        let plate = place_readout(b, v, a, taken, trace, true, compact, false)
+        let plate = place_readout(b, v, a, taken, trace, true, compact, .Compact)
         if plate.is_some() { return plate }
     }
-    place_readout(b, v, a, taken, trace, grouped, counts, false)
+    place_readout(b, v, a, taken, trace, grouped, counts, .Compact)
 }
 
 priv fn place_readout(b: LabelBrush, v: View, a: Active, taken: Vec<LabelRect>, trace: Vec<LabelRect>,
-                      grouped: bool, text: str, expanded: bool) -> Option<LabelRect> needs { LabelText } {
+                      grouped: bool, text: str, fit: ReadoutFit) -> Option<LabelRect> needs { LabelText } {
     let c = b.c
     let l = b.l
     LabelText.select(l, b.strong)
     let key = (a.browsing != NONE || a.selected != NONE || a.depth != 0) && text.starts_with("0 Overview")
     let pad = if key { 24i32 } else { 0i32 }
     let cut: u64 = if key { 2 } else { 0 }
-    let limit = v.w.to_i32() - 80 - pad
+    let expanded = !(fit is .Compact)
+    let limit = if fit is .Context { v.w.to_i32() / 2 - 36 } else { v.w.to_i32() - 80 - pad }
     // Do not truncate the counts after a long title.
     if expanded && text.len() - cut > 1024 { return .None }
     let ink = label_shape(l, text[cut..], if expanded { limit + 16 } else { limit })
@@ -767,7 +770,10 @@ priv fn place_readout(b: LabelBrush, v: View, a: Active, taken: Vec<LabelRect>, 
     for x in [16i32, v.w.to_i32() - ink.w - 52] {
         for y in [v.h.to_i32() - 48, 16i32] {
             let r = LabelRect { x, y, w: ink.w + 36, h: 32 }
-            if !label_clear(r, taken) || !label_clear(r, trace) { continue }
+            if !label_clear(r, taken) || !label_clear(r, trace) {
+                if fit is .Context { return .None }
+                continue
+            }
             if !grouped { label_plate(c, r, false, 0) }
             else {
                 LabelText.color(c, 0.065, 0.12, 0.18, 0.93)
