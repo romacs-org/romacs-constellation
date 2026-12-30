@@ -588,3 +588,25 @@ test "long titles use compact counts in group detail even when all corners are c
     assert title_ink(p, v, 16, 306, 250, 32) > 60
     assert title_ink(p, v, 384, 306, 180, 32) == 0
 }
+
+test "the selected group representative reports its own links separately from group size" {
+    let c = shared_hubs()
+    let a = Active { selected: 240 }
+    let status = scope_text(c.g, a, project(c.g, a))
+    assert status.contains("80 items")
+    assert status.contains("81 links on this note")
+}
+
+test "the persistent group ring leaves room for a short incoming arrow during hover" {
+    let c = shared_hubs()
+    let v = View { w: 200, h: 160, zoom: 1.0 }
+    let a = Active { browsing: 240, hover: 241, paused: true }
+    let at = Vec.filled(c.g.names.len(), Point { x: 500.0 })
+    at[241] = Point {}
+    at[240] = Point { x: 29.0 }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut pixels, c.g, at, v, a, project(c.g, a), 0.0)
+    for y in [78u64, 82] {
+        assert pixels[4 * (y * v.w + 110) + 1] > 140
+    }
+}

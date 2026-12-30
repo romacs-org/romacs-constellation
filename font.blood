@@ -822,7 +822,7 @@ priv fn scope_summary(g: Catalog, a: Active, f: Filter, show_group: bool) -> str
             let group = g.names[area.leader]
             let name = g.names[target]
             let size = if n == 1 { "1 item" } else { "$n items" }
-            let subject = if target == area.leader { links } else { "$name   ·   $links" }
+            let subject = if target == area.leader { item_links(links, g.books[target]) } else { "$name   ·   $links" }
             status = "$group   ·   $size     /     $subject$hint"
         }
     }

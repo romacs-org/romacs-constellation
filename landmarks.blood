@@ -99,8 +99,8 @@ priv fn landmark_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filte
 }
 
 priv fn landmark_line(b: LabelBrush, item: LabelCandidate, line: LabelRect) needs { LabelText } {
-    label_color(b.c, item.tone, 0.82)
-    LabelText.weight(b.c, 1.5)
+    label_color(b.c, item.tone, 1.0)
+    LabelText.weight(b.c, 2.0)
     LabelText.at(b.c, line.x.to_f64(), line.y.to_f64())
     LabelText.line(b.c, (line.x + line.w).to_f64(), (line.y + line.h).to_f64())
     LabelText.stroke(b.c)
@@ -135,6 +135,10 @@ priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLan
     }
 }
 
+priv fn item_links(links: str, book: bool) -> str {
+    if book { "$links on this source" } else { "$links on this note" }
+}
+
 priv fn group_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
     let area = g.groups.regions[g.groups.id[a.hover]]
     let count = 0u64
@@ -145,9 +149,9 @@ priv fn group_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
     if full {
         let n = f.degree[a.hover]
         let links = if n == 1 { "1 link" } else { "$n links" }
-        let kind = if g.books[a.hover] { "source" } else { "note" }
+        let subject = item_links(links, g.books[a.hover])
         let size = if area.size == 1 { "1 item" } else { "${area.size} items" }
-        status = "${g.names[area.leader]}   ·   $size   ·   $groups     /     $links on this $kind   ·   Scroll to zoom"
+        status = "${g.names[area.leader]}   ·   $size   ·   $groups     /     $subject   ·   Scroll to zoom"
     }
     if a.paused { "$status   ·   Paused" } else { status }
 }
