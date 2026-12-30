@@ -368,13 +368,17 @@ priv fn label_positions(titles: Vec<LabelTitle>, v: View, markers: Vec<LabelRect
         positions.push(baseline)
         if baseline is .Some(r) { taken.push(r) }
     }
-    for i in 0..titles.len() {
+    // A move by the second pin can free an anchor for the first.
+    let both = titles.len() == 2
+    let tries = if both { 3u64 } else { titles.len() }
+    for turn in 0..tries {
+        let i = turn % 2
         let .Some(r) = positions[i] else { continue }
         let inside = r.x >= inset && r.y >= inset &&
             r.x + r.w <= v.w.to_i32() - inset && r.y + r.h <= v.h.to_i32() - inset
         if inside && label_clear(r, avoid) { continue }
         let reserved = markers.clone()
-        if titles.len() == 2 {
+        if both {
             if positions[1 - i] is .Some(other) { reserved.push(other) }
         }
         let t = titles[i]
@@ -435,7 +439,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     let hub_start = taken.len()
     let ordinary_start = hub_start + hubs.len()
     // Keep both titles if there is no placement clear of hubs and trace arrows.
-    let inset = if f.path.is_empty() { 2i32 } else { 10i32 }
+    let inset = if f.path.len() < 2 { 2i32 } else { 10i32 }
     let avoid = selection.active_obstacles
     for rect in trace { avoid.push(rect) }
     let placed = label_active(brush, g, v, items, gaps, taken, avoid, f, inset)

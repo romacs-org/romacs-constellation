@@ -431,7 +431,11 @@ test "active titles prefer open space above a neighboring Library hub" {
     let g = Catalog { names: ["Atlas", "Orion"], books: [false, true], edges: [] }
     let f = Filter { visible: [true, true], nearby: [true, true], degree: [1, 50], path: [] }
     let pos: Vec<Point> = [Point {}, Point { y: 26.0 }]
-    for a in [Active { selected: 0 }, Active { hover: 0 }] {
+    for a in [Active { selected: 0 }, Active { hover: 0 }, Active { selected: 0, start: 0 }] {
+        if a.start == 0 {
+            g.names[0] = "Atlas, the winter constellation of the northern sky"
+            f.path = [0]
+        }
         let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
         paint(mut sky, g, pos, v, a, f, 0.0)
         let p = sky.clone()
@@ -589,5 +593,25 @@ test "overview titles preserve trace arrows clipped to the edge of the sky" {
         assert sky[wing] == p[wing]
         assert title_ink(p, v, 720, 185, 70, 42) > title_ink(sky, v, 720, 185, 70, 42) + 30
         assert title_ink(p, v, 360, 212, 80, 48) > title_ink(sky, v, 360, 212, 80, 48) + 30
+    }
+}
+
+test "moving the hover title frees the selected title to clear a traced marker" {
+    let v = View { w: 120, h: 300 }
+    let g = Catalog {
+        names: Vec.filled(4, "Atlas"), books: Vec.filled(4, false),
+        edges: [Edge { a: 2, b: 1 }, Edge { a: 1, b: 0 }, Edge { a: 0, b: 3 }],
+    }
+    let pos: Vec<Point> = [Point { y: 30.0 }, Point { y: 60.0 }, Point { y: -42.0 }, Point { y: -54.0 }]
+    let a = Active { selected: 0, start: 2, hover: 3 }
+    let f = project(g, a)
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, a, f, 0.0)
+    let p = sky.clone()
+    provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+    let i = 4 * (210 * v.w + 60)
+    for k in 0..3 { assert p[i + k] == sky[i + k] }
+    for y in [46u64, 126] {
+        assert title_ink(p, v, 18, y, 84, 38) > title_ink(sky, v, 18, y, 84, 38) + 30
     }
 }
