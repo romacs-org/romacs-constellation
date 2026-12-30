@@ -37,13 +37,16 @@ priv fn legend_text(b: LabelBrush, text: str, x: i32, y: i32) needs { LabelText 
     LabelText.show(b.c, b.l)
 }
 
-priv fn legend_draw(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelRect>, trace: Vec<LabelRect>)
+priv fn legend_draw(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelRect>, trace: Vec<LabelRect>, grouped: bool)
     -> Option<LabelRect> needs { LabelText } {
     LabelText.select(b.l, b.strong)
-    let library = 31 + label_shape(b.l, "Note", 256).w + 22
+    let note = if grouped { "Note groups" } else { "Note" }
+    let key = if grouped { "Larger dots = more links" } else { LEGEND_SCALE }
+    let text_x: i32 = if grouped { 54 } else { 31 }
+    let library = text_x + label_shape(b.l, note, 256).w + 22
     let scale = library + 12 + label_shape(b.l, "Library", 256).w + 24
     LabelText.select(b.l, b.normal)
-    let width = scale + label_shape(b.l, LEGEND_SCALE, 256).w + 16
+    let width = scale + label_shape(b.l, key, 256).w + 16
     let .Some(r) = legend_place(v, status, width, taken, trace) else { return .None }
     let y = r.y + r.h / 2
     let c = b.c
@@ -51,7 +54,17 @@ priv fn legend_draw(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelR
     label_background(c, r)
     LabelText.select(b.l, b.strong)
     legend_key(c, (r.x + 19).to_f64(), y.to_f64(), false)
-    legend_text(b, "Note", r.x + 31, y)
+    if grouped {
+        for i in 1..3 {
+            label_color(c, i.to_u8(), 1.0)
+            let x = (r.x + 19).to_f64() + i.to_f64() * 12.0
+            LabelText.at(c, x, y.to_f64())
+            LabelText.line(c, x, y.to_f64())
+            LabelText.stroke(c)
+        }
+        LabelText.color(c, 0.88, 0.94, 1.0, 1.0)
+    }
+    legend_text(b, note, r.x + text_x, y)
     legend_key(c, (r.x + library).to_f64(), y.to_f64(), true)
     legend_text(b, "Library", r.x + library + 12, y)
     LabelText.color(c, 0.77, 0.89, 0.92, 0.35)
@@ -62,6 +75,6 @@ priv fn legend_draw(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelR
     LabelText.stroke(c)
     LabelText.select(b.l, b.normal)
     LabelText.color(c, 0.77, 0.89, 0.92, 0.97)
-    legend_text(b, LEGEND_SCALE, r.x + scale, y)
+    legend_text(b, key, r.x + scale, y)
     .Some(r)
 }

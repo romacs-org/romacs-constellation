@@ -6,6 +6,7 @@ priv struct Ink { r: f64, g: f64, b: f64 }
 @derive(Copy)
 priv struct Star {
     at: Point, radius: f64, degree: u64, book: bool, dim: bool, active: bool, selected: bool, path: u64,
+    group: u16 = std.u16.MAX, hue: u8 = 0,
     spokes: u64 = 0, incoming: u64 = 0,
 }
 
@@ -14,6 +15,20 @@ priv const MINT: Ink = Ink { r: 79.0, g: 235.0, b: 210.0 }
 priv const AMBER: Ink = Ink { r: 255.0, g: 184.0, b: 68.0 }
 priv const PEARL: Ink = Ink { r: 247.0, g: 254.0, b: 255.0 }
 priv const VIOLET: Ink = Ink { r: 185.0, g: 141.0, b: 255.0 }
+
+priv fn note_ink(hue: u8) -> Ink {
+    match hue {
+        1 => Ink { r: 136.0, g: 164.0, b: 255.0 },
+        2 => Ink { r: 245.0, g: 135.0, b: 172.0 },
+        3 => Ink { r: 159.0, g: 226.0, b: 116.0 },
+        4 => Ink { r: 200.0, g: 150.0, b: 255.0 },
+        5 => Ink { r: 93.0, g: 200.0, b: 255.0 },
+        6 => Ink { r: 238.0, g: 131.0, b: 134.0 },
+        7 => Ink { r: 94.0, g: 230.0, b: 157.0 },
+        8 => Ink { r: 134.0, g: 166.0, b: 196.0 },
+        _ => MINT,
+    }
+}
 
 pub fn star_radius(degree: u64, zoom: f64) -> f64 {
     let nominal = 2.0 + 2.0 * (1.0 + 0.5 * degree.to_f64()).ln().min(6.0)
@@ -227,13 +242,13 @@ priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, crowded:
 }
 
 priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
-                  shaft: f64, trail: bool) {
+                  shaft: f64, trail: bool, emphasis: f64) {
     let room = (shaft - HEAD_SPACE).max(0.0)
     // Each wing pair needs about six pixels of circumference at the tip.
     let crowded = !trail && b.incoming.to_f64() > end
     let offset = arrow_offset(v, b.at, u, end, room, crowded)
     let scale = (shaft / HEAD_LENGTH).min(if crowded { 0.75 } else { 1.0 })
-    let alpha = if crowded { 0.72 } else { 0.96 }
+    let alpha = emphasis * if crowded { 0.72 } else { 0.96 }
     let tip = Point { x: b.at.x - u.x * offset, y: b.at.y - u.y * offset }
     let back = Point { x: tip.x - HEAD_LENGTH * scale * u.x, y: tip.y - HEAD_LENGTH * scale * u.y }
     let wing = 2.5 * scale
@@ -257,7 +272,9 @@ priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, tra
     let inset_b = if shaft >= HEAD_SPACE && crowded_b { end_gap } else { 0.0 }
     let from = Point { x: a.at.x + ux * inset_a, y: a.at.y + uy * inset_a }
     let to = Point { x: b.at.x - ux * inset_b, y: b.at.y - uy * inset_b }
-    let alpha = if trail || !(crowded_a || crowded_b) { 0.96 } else { 0.58 }
+    let alpha = if trail || !(crowded_a || crowded_b) { 0.96 }
+                else if a.group != std.u16.MAX { (1.8 / std.num.max(a.spokes, b.spokes).to_f64().sqrt()).min(0.50) }
+                else { 0.58 }
     stroke(mut p, v, from, to, c, alpha)
     // Only the selection has an outer ring. Reclaim that space on short links.
     if shaft < HEAD_LENGTH {
@@ -265,7 +282,8 @@ priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, tra
         shaft = len - arrow_clearance(a, true) - end_gap
     }
     if shaft >= 2.5 {
-        arrowhead(mut p, v, b, Point { x: ux, y: uy }, c, end_gap, shaft, trail)
+        arrowhead(mut p, v, b, Point { x: ux, y: uy }, c, end_gap, shaft, trail,
+                  if a.group == std.u16.MAX { 1.0 } else { (alpha * 2.0).clamp(0.28, 1.0) })
     }
     let start = marker_extent(a.radius, a.book).max(inset_a)
     let stop = len - marker_extent(b.radius, b.book).max(inset_b)
@@ -273,7 +291,8 @@ priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, tra
     let t = phase - phase.floor()
     let dist = start.lerp(stop, t)
     let at = Point { x: a.at.x + ux * dist, y: a.at.y + uy * dist }
-    jewel(mut p, v, at, 1.85, false, tint(c, PEARL, 0.65), std.num.min(1.0, 6.0 * t * (1.0 - t)), 0.31, 0.0)
+    let pulse = if a.group == std.u16.MAX || trail { 1.0 } else { alpha }
+    jewel(mut p, v, at, 1.85, false, tint(c, PEARL, 0.65), pulse * (6.0 * t * (1.0 - t)).min(1.0), 0.31, 0.0)
 }
 
 priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, e: Edge, focus: bool, time: f64) {
@@ -282,9 +301,13 @@ priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, e: Edge, focus: bool,
     let trail = a.path != NONE && b.path != NONE && (a.path + 1 == b.path || b.path + 1 == a.path)
     let lit = trail || focus
     let c = if trail { VIOLET } else if focus { MINT }
+            else if a.group != b.group { Ink { r: 122.0, g: 169.0, b: 211.0 } }
+            else if a.group != std.u16.MAX { note_ink(a.hue) }
             else if a.book || b.book { Ink { r: 166.0, g: 145.0, b: 242.0 } }
             else { Ink { r: 62.0, g: 177.0, b: 194.0 } }
-    let alpha = if lit { 0.96 } else if a.dim || b.dim { 0.08 } else { 0.35 }
+    let alpha = if lit { 0.96 } else if a.group != b.group { if a.dim || b.dim { 0.041 } else { 0.135 } }
+                else if a.group != std.u16.MAX { if a.dim || b.dim { 0.036 } else { 0.084 } }
+                else if a.dim || b.dim { 0.08 } else { 0.35 }
     if e.a == e.b {
         let r = a.radius + 3.0
         ring(mut p, v, Point { x: a.at.x + r, y: a.at.y - r * 0.65 }, r, c, alpha)
@@ -311,7 +334,9 @@ priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u6
         // Lit links need both endpoints even when their markers are clipped.
         let needed = f.visible[i] && (on_screen(at, v, reach) || f.nearby[i] || !f.path.is_empty())
         let radius = if needed { marker_radius(star_radius(degree, v.zoom), book) } else { 0.0 }
-        stars.push(Star {
+        let group = if g.groups.id.is_empty() { NONE } else { g.groups.id[i] }
+        let hue = if group == NONE { 0 } else { g.groups.regions[group].hue }
+        stars.push(Star { group: if group == NONE { std.u16.MAX } else { group.to_u16() }, hue: hue.to_u8(),
             at, radius, degree, book, active: i == focus || i == selected, selected: i == selected,
             dim: focus != NONE && !f.nearby[i], path: NONE,
         })
@@ -336,9 +361,13 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star) {
     let degree = s.degree.to_f64()
     let bright = (degree / 11.0).min(1.0)
     let hub = ((degree - 34.0) / 24.0).clamp(0.0, 1.0)
-    let halo = 0.09 + 0.20 * bright + 0.32 * hub
-    let core = tint(if s.book { AMBER } else { MINT }, PEARL, 0.04 * bright + 0.14 * hub)
-    let alpha = if s.dim && !s.active { 0.25 } else { 1.0 }
+    let halo = if s.group == std.u16.MAX { 0.09 + 0.20 * bright + 0.32 * hub }
+               else { 0.018 + 0.068 * bright + 0.18 * hub }
+    let core = tint(if s.book { AMBER } else { note_ink(s.hue) }, PEARL, 0.04 * bright + 0.14 * hub)
+    let alpha = if s.dim && !s.active { if s.group == std.u16.MAX { 0.25 } else { 0.48 } }
+        else if s.group != std.u16.MAX && v.zoom < 0.45 && !s.book && !s.active && s.path == NONE {
+            0.64 + 0.36 * (degree / 30.0).min(1.0)
+        } else { 1.0 }
     let outline = if s.degree >= OVERVIEW_DEGREE { (2.0 - 2.0 * v.zoom).clamp(0.0, 1.25) } else { 0.0 }
     jewel(mut p, v, s.at, s.radius, s.book, core, alpha, halo, outline)
     if s.active || s.path != NONE {
@@ -354,10 +383,18 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     let selected = if active.selected < pos.len() && filter.visible[active.selected] { active.selected } else { NONE }
     let focus = if active.hover < pos.len() && filter.visible[active.hover] { active.hover } else { selected }
     let stars = constellation(pos, g, view, filter, focus, selected)
+    if active.browsing < pos.len() && focus == NONE {
+        let group = stars[active.browsing].group
+        for star in mut stars { star.dim = star.group != group }
+    }
+    if active.browsing < stars.len() { stars[active.browsing].active = true }
+    let bundle = active.depth == 0 && overview_scale(pos.len(), view) && !g.groups.id.is_empty()
+    if bundle { paint_bridges(mut pixels, view, g.groups, focus) }
     for layer in 0..2 {
         for e in g.edges {
             if !filter.visible[e.a] || !filter.visible[e.b] { continue }
             let incident = e.a == focus || e.b == focus
+            if layer == 0 && bundle && stars[e.a].group != stars[e.b].group { continue }
             if (incident || (stars[e.a].path != NONE && stars[e.b].path != NONE)) == (layer == 1) {
                 connect(mut pixels, view, stars, e, incident, time)
             }
@@ -370,10 +407,63 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
             if priority == layer { draw_star(mut pixels, view, s) }
         }
     }
+    if active.browsing < stars.len() && active.browsing != focus && active.browsing != selected {
+        draw_star(mut pixels, view, stars[active.browsing])
+    }
     if focus != NONE && focus != selected {
         draw_star(mut pixels, view, stars[focus])
     }
     if selected != NONE {
         draw_star(mut pixels, view, stars[selected])
+    }
+}
+
+// A pair of groups has one overview stroke. Directed and traced connections
+// are still painted individually on top of it.
+priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64) {
+    for link in g.bridges {
+        let a = g.regions[link.a]
+        let b = g.regions[link.b]
+        let dx = (b.center.x - a.center.x) * v.zoom
+        let dy = (b.center.y - a.center.y) * v.zoom
+        let length = (dx * dx + dy * dy).sqrt()
+        if length < 1.0 { continue }
+        let x = (a.center.x - v.center.x) * v.zoom + 0.5 * v.w.to_f64()
+        let y = (a.center.y - v.center.y) * v.zoom + 0.5 * v.h.to_f64()
+        let related = focus != NONE && (g.id[focus] == link.a || g.id[focus] == link.b)
+        let ink = tint(note_ink(a.hue.to_u8()), note_ink(b.hue.to_u8()), 0.5)
+        let gain = if related { 1.65 } else if focus == NONE { 0.70 } else { 0.36 }
+        let weight = (0.105 + 0.10 * link.weight.to_f64().ln()).min(0.52) * gain
+        let begin = (a.radius * v.zoom * 0.46 / length).min(0.4)
+        let end = 1.0 - (b.radius * v.zoom * 0.46 / length).min(0.4)
+        let steps = if link.weight > 1 { 12u64 } else { 1u64 }
+        let prev = Point {}
+        for j in 0..(steps + 1) {
+            let t = begin.lerp(end, j.to_f64() / steps.to_f64())
+            let arc = if steps == 1 { 0.0 } else { 0.18 * t * (1.0 - t) }
+            let at = Point { x: x + t * dx - arc * dy, y: y + t * dy + arc * dx }
+            if j > 0 { stroke(mut p, v, prev, at, ink, weight) }
+            prev = at
+        }
+    }
+}
+
+// Leave the native buffer visible around the inset sky. Romacs composites
+// premultiplied BGRA, so all four channels take the same coverage.
+priv fn round_sky(mut p: Vec<u8>, v: View) {
+    if v.w < 360 || v.h < 240 { return }
+    for y in 0..10 {
+        for x in 0..10 {
+            let dx = 9.5 - x.to_f64()
+            let dy = 9.5 - y.to_f64()
+            let coverage = (10.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0)
+            if coverage == 1.0 { continue }
+            for row in [y, v.h - y - 1] {
+                for col in [x, v.w - x - 1] {
+                    let i = (row * v.w + col) * 4
+                    for k in i..(i + 4) { p[k] = (p[k].to_f64() * coverage).to_u8() }
+                }
+            }
+        }
     }
 }

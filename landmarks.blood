@@ -1,0 +1,57 @@
+namespace stars
+
+// Test a few positions around each region against all shortlisted discs.
+// Include diagonals so two neighboring groups can use their outer sides.
+@derive(Copy)
+priv struct Caption {
+    rect: LabelRect, stem: LabelRect,
+}
+
+priv fn region_clear(rect: LabelRect, groups: Vec<LabelRect>, owner: LabelCandidate) -> bool {
+    for group in groups {
+        let x = group.x + group.w / 2
+        let y = group.y + group.h / 2
+        let dx = x - std.num.clamp(x, rect.x, rect.x + rect.w)
+        let dy = y - std.num.clamp(y, rect.y, rect.y + rect.h)
+        let foreign = x != owner.x || y != owner.y
+        let radius = group.w / 2 + if foreign && owner.cluster < 22 { 12 } else { 4 }
+        if dx*dx + dy*dy < radius*radius { return false }
+    }
+    true
+}
+
+priv fn region_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Vec<LabelRect>,
+                       avoid: LabelObstacles) -> Option<Caption> {
+    let best: Option<Caption> = .None
+    let low = std.u64.MAX
+    let radius = item.cluster
+    for extra in [9i32, 21, 33] {
+        let d = radius + extra
+        let side = d * 7 / 10
+        let directions = [(0i32, -d), (0, d), (-d, 0), (d, 0),
+                          (-side, -side), (side, -side), (-side, side), (side, side)]
+        for i in 0..12 {
+            let (dx, dy) = directions[if i < 8 { i } else { i % 2 }]
+            let x = item.x + dx - if dx == 0 { size.w/2 } else if dx < 0 { size.w } else { 0 }
+            if i >= 8 { x += if i < 10 { 12 - size.w/2 } else { size.w/2 - 12 } }
+            let y = item.y + dy - if dy == 0 { size.h/2 } else if dy < 0 { size.h } else { 0 }
+            let rect = LabelRect { x, y, w: size.w, h: size.h }
+            if !label_inside(rect, v, avoid.inset) || !label_clear(rect, taken) ||
+               !label_clear(rect, avoid.markers) || !region_clear(rect, avoid.groups, item) { continue }
+            let stem = LabelRect { x: item.x + dx * radius / d, y: item.y + dy * radius / d,
+                                   w: dx * extra / d, h: dy * extra / d }
+            let bounds = LabelRect { x: stem.x + std.num.min(stem.w, 0), y: stem.y + std.num.min(stem.h, 0),
+                                     w: stem.w.abs() + 1, h: stem.h.abs() + 1 }
+            if !label_inside(bounds, v, avoid.inset) || !label_clear(bounds, taken) ||
+               !label_clear(bounds, avoid.markers) { continue }
+            if label_crowding(rect, v, avoid.occupied) != 0 { continue }
+            let score = i + extra.to_u64()
+            if score < low {
+                low = score
+                best = .Some(Caption { rect, stem })
+            }
+        }
+        if low < 26 { break }
+    }
+    best
+}

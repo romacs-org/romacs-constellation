@@ -44,25 +44,42 @@ again to read a fresh snapshot. Constellation never rebuilds the index on startu
 
 ## Explore
 
-Turquoise circles are notes and amber diamonds are Library items.
+Circles are notes and amber diamonds are Library items.
 Larger stars have more links. Constellation counts incoming and outgoing
 links across the whole graph, even in a local view. Size grows logarithmically
 so a very popular note still leaves room for its neighbors.
 
-The glow gets brighter as links accumulate. At 50 links, a star’s title
-gets priority even when you zoom out. Smaller clusters get a title where
-there’s room. Hover to reveal any title.
+With more than 350 items, Constellation groups notes and sources by the
+links between them. Notes in the same group share a color. Distant groups
+can reuse colors. The groups reflect connections in this snapshot and can
+change when you add links. No tags or note contents are needed.
+
+Zoom out to see the names of well-connected notes that represent the larger
+groups. Click a title with a chevron to zoom into its group. The map
+keeps the representative note highlighted and gives prominent notes and
+Library sources priority for labels. Hover over any marker to read its
+own title. Press `0` to return to the whole map.
+The status shows its link count and the size of its group. A line between
+two groups summarizes their connections. More shared links make the line
+brighter. Zoom in or select a note to see individual connections.
+
+On smaller maps notes stay turquoise. At closer zoom levels, titles of
+items with 50 or more links get priority. The zoom level and grouping
+never remove links from the graph.
 
 Arrowheads and travelling lights show the direction of highlighted links. At busy
 hubs, crowded arrows move farther out along their links to keep the center clear.
-Local views and paths follow links in either direction.
+Local views and paths follow links in either direction. On a grouped map,
+the one-hop and two-hop views spread neighbors around the selection. You
+can drag them there without moving anything on the overview.
 
 | Action | Result |
 | --- | --- |
 | Hover or click | Inspect a node or keep it selected |
-| Click empty space | Clear the selection and trace while keeping the camera in place |
+| Click empty space | Clear the selection and trace. In a local view, return to the whole map |
 | Drag a node or the background | Move a node or pan the view |
 | Mouse wheel | Zoom around the pointer |
+| Click a group title marked `›` | Zoom to that group and keep the surrounding links visible |
 | `/` | Find a title with Romacs completion and fly to it |
 | `1`, `2` | Limit the view to one or two links from the selection |
 | `0` | Clear the selection and trace, then fit the whole graph |

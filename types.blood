@@ -4,6 +4,7 @@ pub struct Catalog {
     pub names: Vec<str>,
     pub books: Vec<bool>,
     pub edges: Vec<Edge>,
+    priv groups: Grouping = Grouping {},
 }
 
 @derive(Copy)
@@ -14,6 +15,7 @@ pub struct Point { pub x: f64 = 0.0, pub y: f64 = 0.0 }
 
 @derive(Copy)
 pub struct View {
+    priv traveling: bool = false,
     pub w: u64 = 1000, pub h: u64 = 680,
     pub center: Point = Point {}, pub zoom: f64 = 1.0,
 }
@@ -33,6 +35,7 @@ pub struct Input {
 
 @derive(Copy)
 pub struct Active {
+    priv browsing: u64 = NONE,
     pub selected: u64 = NONE, pub hover: u64 = NONE,
     pub depth: u64 = 0, pub start: u64 = NONE, pub paused: bool = false,
 }

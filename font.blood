@@ -14,6 +14,8 @@ priv struct LabelCandidate {
     cluster: i32 = 0,
     dim: bool = false,
     on_path: bool = false,
+    tone: u8 = 0,
+    landmark: bool = false,
 }
 
 priv struct LabelCell {
@@ -26,6 +28,14 @@ priv struct LabelCell {
 priv struct LabelRect {
     x: i32 = 0, y: i32 = 0,
     w: i32 = 0, h: i32 = 0,
+}
+
+@derive(Copy)
+pub struct Landmark {
+    priv index: u64,
+    priv rect: LabelRect,
+    priv center: Point,
+    priv radius: f64,
 }
 
 priv struct LabelSelection {
@@ -41,7 +51,7 @@ priv fn label_intersects(x: f64, y: f64, v: View, radius: f64) -> bool {
 }
 
 priv fn label_rank(i: u64, a: Active, f: Filter) -> u64 {
-    let tier: u64 = if i == a.selected { 4 } else if i == a.hover { 3 }
+    let tier: u64 = if i == a.selected || i == a.browsing { 4 } else if i == a.hover { 3 }
         else if f.degree[i] >= 50 { 2 } else if f.nearby[i] { 1 } else { 0 }
     (tier << 18) + f.degree[i]
 }
@@ -101,10 +111,17 @@ priv fn label_nominate(mut cell: LabelCell, item: LabelCandidate, overview: bool
 }
 
 priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> LabelSelection {
-    let overview = pos.len() > 350 && v.zoom < 0.45
+    let mapped = !g.groups.id.is_empty()
+    let overview = overview_scale(pos.len(), v) && (!mapped || a.depth == 0)
+    let regional = overview && !g.groups.id.is_empty() && a.depth == 0
+    let budget = std.num.clamp(v.w * v.h / 30000, 4, 48)
     let pitch = (v.w + 7) / 8
-    let occupied = if overview { Vec.filled(pitch * ((v.h + 7) / 8), false) } else { [] }
-    let (columns, rows) = label_grid(v, overview)
+    let occupied = if overview || !g.groups.id.is_empty() { Vec.filled(pitch * ((v.h + 7) / 8), false) } else { [] }
+    let (columns, rows) = if mapped && a.selected != NONE && !regional && a.depth == 0 {
+        (std.num.clamp(v.w / 210, 1, 16), std.num.clamp(v.h / 115, 1, 10))
+    } else if mapped && !regional && a.depth != 0 {
+        (std.num.clamp(v.w / 142, 1, 16), std.num.clamp(v.h / 134, 1, 10))
+    } else { label_grid(v, overview) }
     let cells = Vec.from_fn(columns * rows) { _ => LabelCell {} }
     let result: Vec<LabelCandidate> = []
     let hubs: Vec<LabelRect> = []
@@ -117,16 +134,27 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         if !f.visible[i] { continue }
         let x = (pos[i].x - v.center.x) * v.zoom + v.w.to_f64() * 0.5
         let y = (pos[i].y - v.center.y) * v.zoom + v.h.to_f64() * 0.5
-        let pinned = i == a.selected || i == a.hover
+        let pinned = i == a.selected || i == a.hover || (i == a.browsing && a.selected == NONE)
+        if !occupied.is_empty() && x >= 0.0 && y >= 0.0 && x < v.w.to_f64() && y < v.h.to_f64() {
+            occupied[y.to_u64() / 8 * pitch + x.to_u64() / 8] = true
+        }
         let rank = label_rank(i, a, f)
-        // Only the two active titles check every hub (at most 200,000 edge ends / 50).
-        if active && !pinned && rank >= HUB_RANK {
+        let area = if g.groups.id.is_empty() { Region {} } else { g.groups.regions[g.groups.id[i]] }
+        let landmark = regional && !pinned && i == area.leader && area.size >= 8
+        if landmark { rank = HUB_RANK + area.size }
+        if mapped && !regional && g.books[i] && rank < HUB_RANK { rank = HUB_RANK - 1 }
+        if mapped && v.traveling && regional && !pinned { continue }
+        // Active titles clear every hub, including those omitted at this zoom.
+        if (active || a.browsing != NONE) && !pinned && (rank >= HUB_RANK || (mapped && g.books[i])) {
             let gap = label_gap(LabelCandidate { index: i }, g, v, f)
             if label_intersects(x, y, v, gap.to_f64()) {
                 let at = LabelCandidate { x: x.round().to_i32(), y: y.round().to_i32() }
                 hubs.push(label_marker(at, gap))
             }
         }
+        if mapped && a.browsing < pos.len() && !pinned && !regional &&
+           g.groups.id[a.browsing] != g.groups.id[i] && !f.nearby[i] { continue }
+        if regional && !pinned && !landmark { continue }
         if !label_in_view(x, y, v, i, a, g.books[i], f.degree[i]) { continue }
         let slot = 0u64
         if !pinned {
@@ -134,20 +162,36 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
             let px = x.floor().to_u64()
             let py = y.floor().to_u64()
             slot = py * rows / v.h * columns + px * columns / v.w
-            if overview { occupied[py / 8 * pitch + px / 8] = true }
             cells[slot].count += 1
-            if (overview && f.degree[i] < OVERVIEW_DEGREE) || g.names[i].is_empty() { continue }
+            if (overview && !regional && f.degree[i] < OVERVIEW_DEGREE) || g.names[i].is_empty() { continue }
         }
         let on_path = !traced.is_empty() && traced[i]
         let dim = active && !pinned && !f.nearby[i] && !on_path
+        if mapped && !regional && !active && !pinned && !g.books[i] {
+            if a.browsing == NONE && v.zoom < 1.1 && f.degree[i] < 3 { continue }
+        }
+        if mapped && dim && !regional && a.depth == 0 { continue }
         let item = LabelCandidate { index: i, x: x.round().to_i32(), y: y.round().to_i32(),
-                                    rank, pinned, dim, on_path, backed: overview || rank >= HUB_RANK }
+                                    rank, pinned, dim, on_path, tone: area.hue.to_u8(), landmark,
+                                    backed: mapped || overview || rank >= HUB_RANK }
         if rank >= HUB_RANK { result.push(item) }
         if pinned { pins += 1; continue }
+        // Hub titles are already guaranteed a slot. In detail the cell
+        // still needs to nominate a nearby source, even during the zoom.
+        if mapped && !regional && rank >= HUB_RANK { continue }
         label_nominate(mut cells[slot], item, overview, f)
     }
     let titles = label_shortlist(move result, cells, f, label_density(v, overview, visible), pins)
-    if overview { label_clusters(mut titles, g.edges, pos, v, f) }
+    if regional {
+        if titles.len() > budget + pins { titles = Vec.from_fn(budget + pins) { i => titles[i] } }
+        for item in mut titles {
+            if item.pinned { continue }
+            let area = g.groups.regions[g.groups.id[item.index]]
+            item.x = ((area.center.x - v.center.x) * v.zoom + v.w.to_f64() * 0.5).round().to_i32()
+            item.y = ((area.center.y - v.center.y) * v.zoom + v.h.to_f64() * 0.5).round().to_i32()
+            item.cluster = (area.radius * v.zoom * 0.90).to_i32()
+        }
+    } else if overview { label_clusters(mut titles, g.edges, pos, v, f) }
     LabelSelection { titles, active_obstacles: hubs, occupied }
 }
 
@@ -227,17 +271,19 @@ priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
     let best: Option<LabelRect> = .None
     let fewest = std.u64.MAX
     for i in 0..count {
-        let (left, top) = anchors[i]
+        let at = i
+        let (left, top) = anchors[at]
         if left < inset || left > right || top < inset || top > bottom { continue }
         let rect = LabelRect { x: left, y: top, w: size.w, h: size.h }
         if !label_clear(rect, taken) || !label_clear(rect, hubs) { continue }
-        if !occupied.is_empty() && gap == item.cluster + LEADER {
+        if !occupied.is_empty() && item.cluster > 0 && gap == item.cluster + LEADER {
             let stem = label_leader(item, rect)
             if !label_inside(stem, v, inset) || !label_clear(stem, taken) || !label_clear(stem, hubs) { continue }
         }
         let score = label_crowding(rect, v, occupied)
         // A single occupied cell may contain the outer leaf itself.
-        if score <= 1 { return .Some(rect) }
+        let secondary = item.rank < HUB_RANK && item.cluster > 0 && gap == item.cluster + LEADER
+        if score == 0 || (score == 1 && !secondary) { return .Some(rect) }
         if score < fewest { best = .Some(rect); fewest = score }
     }
     best
@@ -319,6 +365,11 @@ priv fn label_shape(l: LabelLayout, name: str, width: i32) -> LabelRect needs { 
     }
 }
 
+priv fn label_color(c: LabelContext, hue: u8, alpha: f64) needs { LabelText } {
+    let ink = tint(note_ink(hue), PEARL, 0.34)
+    LabelText.color(c, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
+}
+
 priv fn label_accent(c: LabelContext, book: bool, alpha: f64) needs { LabelText } {
     if book { LabelText.color(c, 1.0, 0.77, 0.42, alpha) }
     else { LabelText.color(c, 0.43, 0.95, 0.83, alpha) }
@@ -356,14 +407,23 @@ priv fn label_draw(c: LabelContext, l: LabelLayout, item: LabelCandidate, box_re
         LabelText.color(c, 0.96, 0.99, 1.0, 1.0)
     } else {
         if item.backed {
-            LabelText.color(c, 0.01, 0.035, 0.07, 0.78)
+            LabelText.color(c, 0.01, 0.035, 0.07, if item.landmark { 0.95 } else { 0.78 })
             label_background(c, box_rect)
         }
         LabelText.at(c, x, y + 1.0)
         LabelText.color(c, 0.01, 0.035, 0.07, 0.94)
         LabelText.show(c, l)
         let alpha = if item.dim { 0.38 } else { 1.0 }
-        if book { LabelText.color(c, 0.95, 0.81, 0.59, 0.91 * alpha) }
+        if item.landmark {
+            label_color(c, item.tone, if item.dim { 0.86 } else { 1.0 })
+            let tip = (box_rect.x + box_rect.w - 10).to_f64()
+            let middle = (box_rect.y + box_rect.h / 2).to_f64()
+            LabelText.weight(c, 1.5)
+            LabelText.at(c, tip - 3.0, middle - 3.0)
+            LabelText.line(c, tip, middle)
+            LabelText.line(c, tip - 3.0, middle + 3.0)
+            LabelText.stroke(c)
+        } else if book { LabelText.color(c, 0.95, 0.81, 0.59, 0.91 * alpha) }
         else if item.rank >= 4 { LabelText.color(c, 0.78, 0.91, 0.93, 0.96 * alpha) }
         else { LabelText.color(c, 0.64, 0.76, 0.82, 0.87 * alpha) }
     }
@@ -417,13 +477,14 @@ priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
                       gap: i32) -> Option<LabelTitle> needs { LabelText } {
     let i = item.index
     if g.names[i].is_empty() { return .None }
-    LabelText.select(b.l, if item.rank >= 4 && !item.dim { b.strong } else { b.normal })
-    let pad: i32 = if item.pinned { 28 } else if item.backed { 16 } else { 8 }
-    let limit: i32 = if item.pinned { 400 } else if v.zoom > 1.1 { 220 } else { 146 }
+    LabelText.select(b.l, if item.landmark || (item.rank >= 4 && !item.dim && (g.groups.id.is_empty() || item.pinned || item.rank >= HUB_RANK)) { b.strong } else { b.normal })
+    let pad: i32 = if item.pinned { 28 } else if item.landmark { 32 } else if item.backed { 16 } else { 8 }
+    let limit: i32 = if item.pinned { 400 } else if item.landmark { 126 } else if !g.groups.id.is_empty() && (g.books[i] || item.rank >= HUB_RANK) { 258 } else if v.zoom > 1.1 { 220 } else { 146 }
     let width = std.num.min(limit, v.w.to_i32() - pad - 8)
     if width < 16 { return .None }
+    if !g.groups.id.is_empty() { LabelText.ellipsis(b.l, 2) }
     let ink = label_shape(b.l, g.names[i], width)
-    let padding: i32 = if item.pinned { 10 } else { 4 }
+    let padding: i32 = if item.pinned { 10 } else if item.landmark { 8 } else { 4 }
     if item.pinned {
         let vertical = std.num.max(item.y, v.h.to_i32() - item.y) - gap - 2
         let side = std.num.max(item.x, v.w.to_i32() - item.x) - gap - 2 - pad
@@ -444,14 +505,11 @@ priv struct LabelObstacles {
 
 priv fn label_obstacles(items: Vec<LabelCandidate>, gaps: Vec<i32>, trace: Vec<LabelRect>,
                         inset: i32, move occupied: Vec<bool>) -> LabelObstacles {
-    // Smaller landmarks protect their marker from titles, without reserving
-    // extra padding around all four corners for the status and legend.
     let markers = trace.clone()
     let groups: Vec<LabelRect> = []
     for i in 0..items.len() {
         let item = items[i]
         if !item.backed { continue }
-        if item.rank < HUB_RANK { markers.push(label_marker(item, gaps[i])) }
         groups.push(label_marker(item, std.num.max(item.cluster, gaps[i])))
     }
     if !groups.is_empty() {
@@ -475,9 +533,10 @@ priv fn label_leader(item: LabelCandidate, r: LabelRect) -> LabelRect {
     LabelRect { x, y: r.y + r.h / 2 - 1, w: LEADER + 1, h: 2 }
 }
 
-priv fn label_connect(c: LabelContext, stem: LabelRect, book: bool, dim: bool) needs { LabelText } {
-    let alpha = if dim { 0.26 } else { 0.86 }
-    label_accent(c, book, alpha)
+priv fn label_connect(c: LabelContext, stem: LabelRect, book: bool, item: LabelCandidate) needs { LabelText } {
+    let alpha = if item.dim { 0.26 } else { 0.86 }
+    if !book && item.cluster > 0 && item.rank < HUB_RANK { label_color(c, item.tone, 0.8) }
+    else { label_accent(c, book, alpha) }
     LabelText.cap(c, 1)
     LabelText.weight(c, 2.0)
     LabelText.at(c, (stem.x + 1).to_f64(), (stem.y + 1).to_f64())
@@ -485,27 +544,58 @@ priv fn label_connect(c: LabelContext, stem: LabelRect, book: bool, dim: bool) n
     LabelText.stroke(c)
 }
 
+priv fn label_landmark(b: LabelBrush, g: Catalog, item: LabelCandidate, rect: LabelRect,
+                       ink: LabelRect, mut map: Vec<Landmark>) needs { LabelText } {
+    label_draw(b.c, b.l, item, rect, ink, g.books[item.index])
+    if item.landmark {
+        let area = g.groups.regions[g.groups.id[item.index]]
+        map.push(Landmark { index: item.index, rect, center: area.center, radius: area.radius })
+    }
+}
+
 priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
-                    mut taken: Vec<LabelRect>, avoid: LabelObstacles) needs { LabelText } {
+                    mut taken: Vec<LabelRect>, avoid: LabelObstacles, mut map: Vec<Landmark>) needs { LabelText } {
     let .Some(t) = label_measure(b, g, v, item, gap) else { return }
     let book = g.books[item.index]
+    if item.landmark {
+        let .Some(caption) = region_caption(item, t.size, v, taken, avoid) else { return }
+        let line = caption.stem
+        label_color(b.c, item.tone, 0.82)
+        LabelText.weight(b.c, 1.5)
+        LabelText.at(b.c, line.x.to_f64(), line.y.to_f64())
+        LabelText.line(b.c, (line.x + line.w).to_f64(), (line.y + line.h).to_f64())
+        LabelText.stroke(b.c)
+        label_landmark(b, g, item, caption.rect, t.ink, mut map)
+        taken.push(caption.rect)
+        return
+    }
     if item.cluster > gap {
         for offset in [item.cluster + LEADER, item.cluster] {
             let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset, avoid.occupied) else { continue }
-            // Optional landmarks should not name a neighbouring cloud.
-            if item.rank < HUB_RANK && !item.on_path && label_crowding(r, v, avoid.occupied) >= 4 { return }
+            let covered = label_crowding(r, v, avoid.occupied)
+            if item.rank < HUB_RANK && !item.on_path && covered >= 4 { return }
             if offset > item.cluster {
                 let stem = label_leader(item, r)
-                label_connect(b.c, stem, book, item.dim)
+                label_connect(b.c, stem, book, item)
                 taken.push(stem)
             }
-            label_draw(b.c, b.l, item, r, t.ink, book)
+            label_landmark(b, g, item, r, t.ink, mut map)
             taken.push(r)
             return
         }
     }
-    if label_anchors(item, t.size, gap, v, taken, avoid.markers, avoid.inset, []) is .Some(r) {
-        label_draw(b.c, b.l, item, r, t.ink, book)
+    let minor = !g.groups.id.is_empty() && item.rank < HUB_RANK && !item.on_path
+    let anchor = item
+    if minor { anchor.cluster = std.num.max(8i32, gap) }
+    let clearance = if minor { anchor.cluster + LEADER } else { gap }
+    if label_anchors(anchor, t.size, clearance, v, taken, avoid.markers, avoid.inset, avoid.occupied) is .Some(r) {
+        if minor {
+            if label_crowding(r, v, avoid.occupied) > 0 { return }
+            let stem = label_leader(anchor, r)
+            label_connect(b.c, stem, book, anchor)
+            taken.push(stem)
+        }
+        label_landmark(b, g, item, r, t.ink, mut map)
         taken.push(r)
     }
 }
@@ -574,8 +664,14 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandida
     placed
 }
 
+priv fn reserve_minor(mut avoid: LabelObstacles, items: Vec<LabelCandidate>, gaps: Vec<i32>, start: u64) {
+    for i in start..items.len() {
+        if items[i].backed { avoid.markers.push(label_marker(items[i], gaps[i])) }
+    }
+}
+
 priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: Active,
-                     move selection: LabelSelection, move trace: Vec<LabelRect>) needs { LabelText } {
+                     move selection: LabelSelection, move trace: Vec<LabelRect>, mut map: Vec<Landmark>) needs { LabelText } {
     let items = selection.titles
     let gaps = Vec.from_fn(items.len()) { i => label_gap(items[i], g, v, f) }
     let taken: Vec<LabelRect> = []
@@ -592,45 +688,71 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     let avoid = selection.active_obstacles
     for rect in trace { avoid.push(rect) }
     let placed = label_active(brush, g, v, items, gaps, taken, avoid, f, inset)
-    for r in placed { taken.push(r) }
-    for marker in hubs { taken.push(marker) }
+    for r in placed {
+        if !g.groups.id.is_empty() {
+            taken.push(LabelRect { x: r.x - 6, y: r.y - 7, w: r.w + 12, h: r.h + 14 })
+        } else { taken.push(r) }
+    }
+    if active.browsing == NONE { for marker in hubs { taken.push(marker) } }
     let status = label_readout(brush, g, v, active, f, taken, trace)
     if status is .Some(r) { taken.push(r) }
-    let obstacles = label_obstacles(items, gaps, trace, inset, selection.occupied)
-    for i in hub_start..ordinary_start {
-        label_title(brush, g, v, items[i], gaps[i], mut taken, obstacles)
+    if active.browsing != NONE {
+        if status is .Some(plate) {
+            if legend_draw(brush, v, plate, taken, trace, true) is .Some(r) { taken.push(r) }
+        }
+        for marker in hubs { taken.push(marker) }
     }
-    if status is .Some(plate) {
-        if legend_draw(brush, v, plate, taken, trace) is .Some(r) { taken.push(r) }
+    let obstacles = label_obstacles(items, gaps, trace, inset, selection.occupied)
+    // In a group, reserve room for the main titles before adding margins
+    // for lesser markers. Their positions still contribute to crowding.
+    let detail = active.browsing != NONE && !overview_scale(g.names.len(), v)
+    if detail {
+        for i in ordinary_start..items.len() {
+            if g.books[items[i].index] { obstacles.markers.push(label_marker(items[i], gaps[i])) }
+        }
+    } else { reserve_minor(mut obstacles, items, gaps, ordinary_start) }
+    for i in hub_start..ordinary_start {
+        label_title(brush, g, v, items[i], gaps[i], mut taken, obstacles, mut map)
+    }
+    if active.browsing == NONE && status is .Some(plate) {
+        if legend_draw(brush, v, plate, taken, trace, !g.groups.id.is_empty()) is .Some(r) { taken.push(r) }
+    }
+    if !g.groups.id.is_empty() && v.traveling { return }
+    if detail {
+        obstacles.markers = trace
+        reserve_minor(mut obstacles, items, gaps, ordinary_start)
     }
     for i in ordinary_start..items.len() {
-        label_title(brush, g, v, items[i], gaps[i], mut taken, obstacles)
+        label_title(brush, g, v, items[i], gaps[i], mut taken, obstacles, mut map)
     }
 }
 
-priv fn label_render(c: LabelContext, g: Catalog, v: View, f: Filter, active: Active, pos: Vec<Point>) needs { LabelText } {
+priv fn label_render(c: LabelContext, g: Catalog, v: View, f: Filter, active: Active, pos: Vec<Point>, mut map: Vec<Landmark>) needs { LabelText } {
     let l = label_layout(c)
     defer LabelText.unref(l)
     let normal = LabelText.font(c"Noto Sans 12px")
     defer LabelText.free(normal)
-    let strong = LabelText.font(c"Noto Sans Semi-Bold 13px")
+    let strong = if !g.groups.id.is_empty() && v.w >= 900 && v.zoom >= 0.45 { LabelText.font(c"Noto Sans Semi-Bold 14px") }
+        else { LabelText.font(c"Noto Sans Semi-Bold 13px") }
     defer LabelText.free(strong)
     let brush = LabelBrush { c, l, normal, strong }
     let selection = label_scan(g, pos, v, active, f)
-    label_layers(brush, g, v, f, active, selection, label_trace(g, pos, v, f))
+    label_layers(brush, g, v, f, active, selection, label_trace(g, pos, v, f), mut map)
 }
 
-pub fn labels(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, active: Active, filter: Filter) needs { LabelText } {
+pub fn labels(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, active: Active, filter: Filter) -> Vec<Landmark> needs { LabelText } {
     assert pixels.len() == view.w * view.h * 4
     let w = view.w.to_i32()
     let s = LabelText.image(mut pixels, 0, w, view.h.to_i32(), w * 4)
     defer LabelText.drop_surface(s)
-    if LabelText.status(s) != 0 { return }
+    if LabelText.status(s) != 0 { return [] }
     let c = LabelText.create(s)
     defer LabelText.destroy(c)
-    if LabelText.error(c) != 0 { return }
-    label_render(c, g, view, filter, active, pos)
+    if LabelText.error(c) != 0 { return [] }
+    let map: Vec<Landmark> = []
+    label_render(c, g, view, filter, active, pos, mut map)
     LabelText.flush(s)
+    map
 }
 
 priv fn scope_text(g: Catalog, a: Active, f: Filter) -> str {
@@ -644,12 +766,30 @@ priv fn scope_text(g: Catalog, a: Active, f: Filter) -> str {
         let area = if a.depth == 1 { "1 hop" } else { "2 hops" }
         "$area   ·   $visible of $count nodes"
     }
+    if !g.groups.id.is_empty() && a.depth == 0 {
+        let groups = g.groups.regions.len()
+        status = "$count nodes   ·   $groups groups   ·   $edges links"
+    }
+    let target = if a.hover != NONE { a.hover } else { a.selected }
+    if !g.groups.id.is_empty() && target < count && a.start == NONE && a.depth == 0 {
+        let n = g.groups.regions[g.groups.id[target]].size
+        let degree = f.degree[target]
+        let links = if degree == 1 { "1 link" } else { "$degree links" }
+        status = "$links   ·   $n in group"
+    }
+    if !g.groups.id.is_empty() && a.browsing < count && a.hover == NONE && a.start == NONE {
+        let n = g.groups.regions[g.groups.id[a.browsing]].size
+        status = "${g.names[a.browsing]}   ·   $n in group"
+    }
     if a.start != NONE {
-        let path = if a.start == a.selected { "Pick a destination" }
+        let path = if a.start == a.selected || a.selected == NONE { "Pick a destination" }
             else if f.path.is_empty() { "No path in view" }
             else if f.path.len() == 2 { "1 link" }
             else { "${f.path.len() - 1} links" }
         status = "Trace   ·   $path     /     $status"
+    }
+    if !g.groups.id.is_empty() && (a.browsing != NONE || a.selected != NONE || a.depth != 0) {
+        status = "0 Overview    /    $status"
     }
     if a.paused { "$status   ·   Paused" } else { status }
 }
@@ -660,16 +800,34 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
     let c = b.c
     let l = b.l
     LabelText.select(l, b.strong)
-    let ink = label_shape(l, scope_text(g, a, f), v.w.to_i32() - 80)
+    let text = scope_text(g, a, f)
+    let key = text.starts_with("0 Overview")
+    let pad = if key { 24i32 } else { 0i32 }
+    let cut: u64 = if key { 2 } else { 0 }
+    let ink = label_shape(l, text[cut..], v.w.to_i32() - 80 - pad)
+    ink.w += pad
     for x in [16i32, v.w.to_i32() - ink.w - 52] {
         for y in [v.h.to_i32() - 48, 16i32] {
             let r = LabelRect { x, y, w: ink.w + 36, h: 32 }
             if !label_clear(r, taken) || !label_clear(r, trace) { continue }
-            label_plate(c, r, false)
+            if g.groups.id.is_empty() { label_plate(c, r, false) }
+            else {
+                LabelText.color(c, 0.065, 0.12, 0.18, 0.93)
+                label_background(c, r)
+            }
             if a.start != NONE { LabelText.color(c, 0.84, 0.75, 1.0, 1.0) }
             else { LabelText.color(c, 0.77, 0.89, 0.92, 0.97) }
-            LabelText.at(c, (x + 20).to_f64(), (y + (r.h - ink.h) / 2 - ink.y).to_f64())
+            let left = if g.groups.id.is_empty() { 20i32 } else { 18i32 + pad }
+            LabelText.at(c, (x + left).to_f64(), (y + (r.h - ink.h) / 2 - ink.y).to_f64())
             LabelText.show(c, l)
+            if key {
+                LabelText.color(c, 0.41, 0.79, 1.0, 0.96)
+                label_background(c, LabelRect { x: x + 7, y: y + 4, w: 24, h: 24 })
+                let zero = label_shape(l, "0", 22)
+                LabelText.color(c, 0.035, 0.09, 0.16, 1.0)
+                LabelText.at(c, (x + 19 - zero.w / 2 - zero.x).to_f64(), (y + 16 - zero.h / 2 - zero.y).to_f64())
+                LabelText.show(c, l)
+            }
             return .Some(r)
         }
     }

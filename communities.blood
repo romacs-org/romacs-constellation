@@ -1,0 +1,367 @@
+namespace stars
+
+priv const LARGE_GRAPH: u64 = 350
+priv const PACK_LIMIT: u64 = 160
+
+priv fn overview_scale(n: u64, v: View) -> bool {
+    n > LARGE_GRAPH && v.zoom < 0.45
+}
+
+// Compare the modularity gained by adding a vertex to each adjacent group.
+// A directed edge counts once, in either direction. A loop adds volume but
+// cannot make its vertex prefer one destination over another.
+priv fn partition(edges: Vec<Edge>, n: u64) -> Vec<u64> {
+    let degree = Vec.filled<u64>(n, 0)
+    for edge in edges {
+        degree[edge.a] += 1
+        degree[edge.b] += 1
+    }
+    let links = lens_links(edges, degree)
+    let group = Vec.from_fn(n) { i => i }
+    let volume = degree.clone()
+    let weights = Vec.filled<u64>(n, 0)
+    for pass in 0..8 {
+        let changed = false
+        for step in 0..n {
+            let i = if pass % 2 == 0 { step } else { n - 1 - step }
+            let old = group[i]
+            volume[old] -= degree[i]
+            let begin = links.offsets[i]
+            let end = links.offsets[i + 1]
+            for j in begin..end {
+                let other = links.targets[j]
+                if i != other { weights[group[other]] += 1 }
+            }
+            let best = old
+            let scale = (2 * edges.len()).to_i64()
+            let mass = degree[i].to_i64()
+            let gain = weights[old].to_i64() * scale - mass * volume[old].to_i64()
+            for j in begin..end {
+                let next = group[links.targets[j]]
+                if weights[next] == 0 { continue }
+                let score = weights[next].to_i64() * scale - mass * volume[next].to_i64()
+                if score > gain {
+                    best = next
+                    gain = score
+                }
+                weights[next] = 0
+            }
+            if best != old { changed = true }
+            volume[best] += degree[i]
+            group[i] = best
+        }
+        if !changed { break }
+    }
+    group
+}
+
+// Collapse each level only for the next grouping pass. The original directed
+// links remain intact for navigation, degree, path tracing and painting.
+priv fn communities(g: Catalog) -> Vec<u64> {
+    let n = g.names.len()
+    let membership = Vec.from_fn(n) { i => i }
+    let edges = g.edges.clone()
+    for _ in 0..5 {
+        let group = partition(edges, n)
+        let ids = Vec.filled(n, NONE)
+        let count = 0u64
+        for i in 0..n {
+            let root = group[i]
+            if ids[root] == NONE {
+                ids[root] = count
+                count += 1
+            }
+            group[i] = ids[root]
+        }
+        if count == n { break }
+        for i in mut membership { i = group[i] }
+        for e in mut edges {
+            e.a = group[e.a]
+            e.b = group[e.b]
+        }
+        n = count
+    }
+    membership
+}
+
+@derive(Copy)
+priv struct Region {
+    size: u64 = 0,
+    center: Point = Point {},
+    radius: f64 = 0.0,
+    leader: u64 = NONE,
+    hue: u64 = 0,
+}
+
+priv struct Grouping {
+    id: Vec<u64> = [],
+    regions: Vec<Region> = [],
+    clearance: Vec<f64> = [],
+    bridges: Vec<Bridge> = [],
+}
+
+priv fn region_order(regions: Vec<Region>) -> Vec<u64> {
+    let order = Vec.from_fn(regions.len()) { i => i }
+    order.sort_by { a, b =>
+        if regions[a].size == regions[b].size { a.cmp(b) }
+        else { regions[b].size.cmp(regions[a].size) }
+    }
+    order
+}
+
+priv fn pack_regions(mut regions: Vec<Region>, order: Vec<u64>) {
+    let ring: f64 = 0.0
+    let extent: f64 = 0.0
+    let angle: f64 = 0.0
+    let prev: f64 = 0.0
+    for i in 0..order.len() {
+        let r = order[i]
+        let radius = regions[r].radius
+        if i > 0 && (ring == 0.0 || angle + (prev + radius * 2.0) / ring > 6.28) {
+            ring = extent + radius
+            angle = 0.0
+            prev = 0.0
+        }
+        if ring > 0.0 { angle += (prev + radius) / ring }
+        let a = angle + ring * 0.003
+        regions[r].center = Point { x: ring * a.cos(), y: ring * a.sin() }
+        extent = extent.max(ring + radius)
+        prev = radius
+    }
+}
+
+priv fn group_map(g: Catalog, degree: Vec<u64>, w: u64, h: u64) -> Grouping {
+    if g.names.len() <= LARGE_GRAPH { return Grouping {} }
+    let id = communities(g)
+    let regions: Vec<Region> = []
+    for i in 0..id.len() {
+        let r = id[i]
+        if r == regions.len() { regions.push(Region {}) }
+        let old = regions[r].leader
+        if old == NONE || (g.books[old] && !g.books[i]) ||
+           (g.books[old] == g.books[i] && degree[i] > degree[old]) { regions[r].leader = i }
+        regions[r].size += 1
+    }
+    let order = region_order(regions)
+    for i in 0..order.len() {
+        let r = order[i]
+        regions[r].radius = 28.0 * regions[r].size.to_f64().sqrt() + 43.0
+    }
+    pack_regions(mut regions, order)
+    let aspect = (w.to_f64() / h.to_f64().max(1.0)).clamp(0.5, 2.2)
+    place_neighbors(mut regions, order, id, g.edges, aspect)
+    // Size collisions in world units once. Zooming must not reorganize the map.
+    let scale = space_regions(mut regions, w, h)
+    region_colors(mut regions, order)
+    let clearance = Vec.from_fn(id.len()) { i =>
+        let body = marker_radius(star_radius(degree[i], 0.25), g.books[i])
+        (scale * marker_extent(body, g.books[i]) + 3.0).min(CELL_WIDTH / 2.0)
+    }
+    let bridges = group_bridges(g.edges, id)
+    Grouping { id, regions, clearance, bridges }
+}
+
+priv fn space_regions(mut regions: Vec<Region>, w: u64, h: u64) -> f64 {
+    let lo = Point {}
+    let hi = Point {}
+    for area in regions {
+        lo.x = lo.x.min(area.center.x - area.radius)
+        lo.y = lo.y.min(area.center.y - area.radius)
+        hi.x = hi.x.max(area.center.x + area.radius)
+        hi.y = hi.y.max(area.center.y + area.radius)
+    }
+    let sx = (hi.x - lo.x) / w.to_f64().max(1.0)
+    let sy = (hi.y - lo.y) / h.to_f64().max(1.0)
+    // Use spare room for labels without stretching the clusters themselves.
+    let extent = sx.max(sy)
+    let horizontal = (extent / sx.max(0.01)).clamp(1.0, 1.65)
+    let vertical = (extent / sy.max(0.01)).clamp(1.0, 1.65)
+    for area in mut regions {
+        area.center.x *= horizontal
+        area.center.y *= vertical
+    }
+    (extent / 0.82).clamp(4.5, 8.0)
+}
+
+priv fn region_seed(map: Grouping) -> Vec<Point> {
+    let counts = Vec.filled<u64>(map.regions.len(), 0)
+    let points: Vec<Point> = Vec.with_capacity(map.id.len())
+    for i in 0..map.id.len() {
+        let r = map.id[i]
+        let area = map.regions[r]
+        let p = area.center
+        if i != area.leader {
+            counts[r] += 1
+            let offset = spiral_offset(22.0 * counts[r].to_f64().sqrt(), counts[r] + r)
+            p.x += offset.x
+            p.y += offset.y
+        }
+        points.push(p)
+    }
+    points
+}
+
+priv fn region_force(mut force: Vec<Point>, map: Grouping, pos: Vec<Point>) {
+    for i in 0..map.id.len() {
+        let area = map.regions[map.id[i]]
+        let dx = pos[i].x - area.center.x
+        let dy = pos[i].y - area.center.y
+        let d = (dx * dx + dy * dy + 0.01).sqrt()
+        let pull = 0.00018 + 0.083 * (1.0 - (area.radius - 42.0) / d).max(0.0)
+        force[i].x -= pull * dx
+        force[i].y -= pull * dy
+    }
+}
+
+// Relax a bounded set of the largest groups once, before the interactive
+// layout. Shared links pull their centers together but the two footprints
+// must remain disjoint. A graph of isolated notes stays linear after sorting.
+priv fn place_neighbors(mut areas: Vec<Region>, order: Vec<u64>, ids: Vec<u64>, edges: Vec<Edge>, aspect: f64) {
+    let count = std.num.min(order.len(), PACK_LIMIT)
+    let index = Vec.filled(areas.len(), NONE)
+    let centers: Vec<Point> = Vec.with_capacity(count)
+    for i in 0..count {
+        index[order[i]] = i
+        let p = areas[order[i]].center
+        centers.push(Point { x: p.x * aspect.sqrt(), y: p.y / aspect.sqrt() })
+    }
+    let links: Vec<Edge> = []
+    let mass = Vec.filled<f64>(count, 0.0)
+    for e in edges {
+        let a = index[ids[e.a]]
+        let b = index[ids[e.b]]
+        if a == b || a == NONE || b == NONE { continue }
+        links.push(Edge { a, b })
+        mass[a] += 1.0
+        mass[b] += 1.0
+    }
+    for i in 0..count { mass[i] = mass[i].max(1.0).sqrt().max(0.07 * mass[i]) }
+    for step in 0..96 {
+        let heat = (1.0 - step.to_f64() / 72.0).max(0.0)
+        if heat > 0.0 {
+            let force = Vec.filled(count, Point {})
+            for e in links {
+                let x = centers[e.b].x - centers[e.a].x
+                let y = centers[e.b].y - centers[e.a].y
+                pair_force(mut force, e.a, e.b, x * 0.025, y * 0.025)
+            }
+            for i in 0..count {
+                centers[i].x += (force[i].x / mass[i] - centers[i].x * 0.015 / aspect) * heat
+                centers[i].y += (force[i].y / mass[i] - centers[i].y * 0.019 * aspect) * heat
+            }
+        }
+        separate_regions(mut centers, areas, order)
+    }
+    for i in 0..count { areas[order[i]].center = centers[i] }
+}
+
+priv fn region_space(area: Region) -> f64 {
+    area.radius + if area.size >= 25 { 141.0 } else { 0.0 }
+}
+
+priv fn separate_regions(mut centers: Vec<Point>, areas: Vec<Region>, order: Vec<u64>) {
+    for i in 0..centers.len() {
+        let ri = region_space(areas[order[i]])
+        for j in 0..i {
+            let rj = region_space(areas[order[j]])
+            let x = centers[i].x - centers[j].x
+            let y = centers[i].y - centers[j].y
+            let d2 = x * x + y * y
+            if d2 >= (ri + rj) * (ri + rj) { continue }
+            let d = (d2 + 0.00001).sqrt()
+            let push = (ri + rj - d) / (d * (ri + rj))
+            centers[i].x += x * push * rj
+            centers[i].y += y * push * rj
+            centers[j].x -= x * push * ri
+            centers[j].y -= y * push * ri
+        }
+    }
+}
+
+// Reuse a color as far as possible from the next matching patch. Tiny
+// disconnected pairs have no representative title and stay in the background.
+priv fn region_colors(mut regions: Vec<Region>, order: Vec<u64>) {
+    for i in 0..order.len() {
+        let r = order[i]
+        if regions[r].size <= 2 { regions[r].hue = 8; continue }
+        if i >= PACK_LIMIT { regions[r].hue = i % 8; continue }
+        let nearest = Vec.filled(8, std.f64.MAX)
+        for j in 0..i {
+            let other = regions[order[j]]
+            let dx = other.center.x - regions[r].center.x
+            let dy = other.center.y - regions[r].center.y
+            nearest[other.hue] = nearest[other.hue].min(dx * dx + dy * dy)
+        }
+        let hue = i % 8
+        for color in 0..8 {
+            if nearest[color] > nearest[hue] { hue = color }
+        }
+        regions[r].hue = hue
+    }
+}
+
+// A single remote reference should never determine the scale of a neighborhood.
+// Order by group around the focus and spread the spokes through a broad annulus.
+priv fn local_band(mut positions: Vec<Point>, move members: Vec<u64>, ids: Vec<u64>,
+                   inner: f64, outer: f64, aspect: f64) {
+    if members.is_empty() { return }
+    members.sort_by { a, b =>
+        if ids[a] == ids[b] { a.cmp(b) } else { ids[a].cmp(ids[b]) }
+    }
+    let count = members.len().to_f64()
+    for i in 0..members.len() {
+        let angle = 6.28318530718 * i.to_f64() / count
+        let cycle = i.to_f64() * 0.61803398875
+        let t = if count < 10.0 { 1.0 } else { cycle - cycle.floor() }
+        let radius = (inner * inner + t * (outer * outer - inner * inner)).sqrt()
+        positions[members[i]] = Point { x: radius * angle.cos() * aspect, y: radius * angle.sin() }
+    }
+}
+
+priv fn neighborhood(g: Catalog, f: Filter, root: u64, v: View) -> Vec<Point> {
+    let n = g.names.len()
+    let direct = Vec.filled(n, false)
+    for e in g.edges {
+        if e.a == root { direct[e.b] = true }
+        if e.b == root { direct[e.a] = true }
+    }
+    let near: Vec<u64> = []
+    let far: Vec<u64> = []
+    for i in 0..n {
+        if !f.visible[i] || i == root { continue }
+        if direct[i] { near.push(i) } else { far.push(i) }
+    }
+    let aspect = (v.w.to_f64() / v.h.to_f64().max(1.0)).clamp(0.65, 1.75)
+    let r = 65.0 + 26.0 * near.len().to_f64().sqrt()
+    let outer = r + 60.0 + 22.0 * far.len().to_f64().sqrt()
+    let pos = Vec.filled(n, Point {})
+    local_band(mut pos, move near, g.groups.id, r * 0.31, r, aspect)
+    local_band(mut pos, move far, g.groups.id, r + 50.0, outer, aspect)
+    pos
+}
+
+@derive(Copy)
+priv struct Bridge { a: u64, b: u64, weight: u64 }
+
+priv fn group_bridges(edges: Vec<Edge>, ids: Vec<u64>) -> Vec<Bridge> {
+    let keys: Vec<u64> = []
+    let n = ids.len()
+    for e in edges {
+        let a = ids[e.a]
+        let b = ids[e.b]
+        if a != b { keys.push(std.num.min(a, b) * n + std.num.max(a, b)) }
+    }
+    keys.sort_by { a, b => a.cmp(b) }
+    let links: Vec<Bridge> = []
+    let last = NONE
+    for key in keys {
+        if last == key {
+            let i = links.len() - 1
+            links[i].weight += 1
+        } else {
+            links.push(Bridge { a: key / n, b: key % n, weight: 1 })
+            last = key
+        }
+    }
+    links
+}

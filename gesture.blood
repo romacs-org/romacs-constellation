@@ -7,15 +7,16 @@ priv enum GestureCamera {
     DelayedRefit(f64),
     Fixed,
     Focus(u64),
+    Explore(Point, f64),
     Zoom(Point, f64),
 }
 
-@derive(Copy)
 priv struct GesturePress {
     priv at: Point,
     priv node: u64,
     priv origin: Point,
     priv dragging: bool = false,
+    priv target: Option<Landmark> = .None,
 }
 
 pub struct Controls {
@@ -25,6 +26,7 @@ pub struct Controls {
     // A release can carry the final movement after the held pin is gone.
     pub moved: u64 = NONE,
     priv pointer: Option<Point> = .None,
+    priv captions: Vec<Landmark> = [],
     priv press: Option<GesturePress> = .None,
     priv clicked: u64 = NONE,
     priv clicked_at: f64 = 0.0,
@@ -53,11 +55,24 @@ priv fn gesture_offset(v: View, p: Point) -> Point {
     Point { x: (p.x - 0.5) * v.w.to_f64(), y: (p.y - 0.5) * v.h.to_f64() }
 }
 
+priv fn caption_at(c: Controls, p: Point) -> Option<Landmark> {
+    let x = (p.x * c.view.w.to_f64()).to_i32()
+    let y = (p.y * c.view.h.to_f64()).to_i32()
+    for title in c.captions {
+        let r = title.rect
+        if x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h { return .Some(title) }
+    }
+    .None
+}
+
 priv fn gesture_pick(v: View, p: Point, pos: Vec<Point>, books: [bool], filter: Filter) -> u64 {
+    // Keep room for panning between dots. A painted body still wins over
+    // the nearest forgiving hit, and hover and click use the very same rule.
+    let radius = if overview_scale(pos.len(), v) { 4.0 } else { PICK_RADIUS }
     let offset = gesture_offset(v, p)
     let best = NONE
     let fallback = NONE
-    let nearest = PICK_RADIUS * PICK_RADIUS
+    let nearest = radius * radius
     let reach = pick_reach(marker_radius(star_radius(std.u64.MAX, v.zoom), true), true)
     let limit = reach * reach
     for i in 0..pos.len() {
@@ -93,21 +108,24 @@ priv fn gesture_drag(mut c: Controls, mut pos: Vec<Point>, p: Point, filter: Fil
     let dx = (p.x - press.at.x) * c.view.w.to_f64()
     let dy = (p.y - press.at.y) * c.view.h.to_f64()
     if !press.dragging && dx * dx + dy * dy < 16.0 { return }
+    c.active.browsing = NONE
     press.dragging = true
+    let node = press.node
+    let origin = press.origin
     c.press = .Some(press)
     c.clicked = NONE
     c.camera = .Fixed
-    if press.node == NONE {
+    if node == NONE {
         c.view.center = Point {
-            x: press.origin.x - dx / c.view.zoom,
-            y: press.origin.y - dy / c.view.zoom,
+            x: origin.x - dx / c.view.zoom,
+            y: origin.y - dy / c.view.zoom,
         }
-    } else if press.node < pos.len() && gesture_visible(filter, press.node) {
-        c.pin = press.node
-        c.moved = press.node
-        pos[press.node] = Point {
-            x: press.origin.x + dx / c.view.zoom,
-            y: press.origin.y + dy / c.view.zoom,
+    } else if node < pos.len() && gesture_visible(filter, node) {
+        c.pin = node
+        c.moved = node
+        pos[node] = Point {
+            x: origin.x + dx / c.view.zoom,
+            y: origin.y + dy / c.view.zoom,
         }
     } else {
         gesture_clear(mut c)
@@ -124,9 +142,20 @@ priv fn gesture_release(mut c: Controls, hit: u64, now: f64) -> u64 {
     let held = c.press
     gesture_clear(mut c)
     let .Some(press) = held else { return NONE }
-    if press.dragging || press.node != hit { return NONE }
+    if press.dragging { return NONE }
+    if press.target is .Some(title) {
+        c.pointer = .None
+        c.active.hover = NONE
+        c.active.selected = NONE
+        c.active.browsing = title.index
+        c.camera = .Explore(title.center, title.radius)
+        c.frame = .Some(now)
+        return NONE
+    }
+    c.active.browsing = NONE
+    if press.node != hit { return NONE }
     if hit == NONE {
-        if c.active.selected != NONE {
+        if c.active.selected != NONE || c.active.start != NONE {
             gesture_deselect(mut c)
             c.camera = .Fixed
         }
@@ -148,6 +177,7 @@ priv fn gesture_release(mut c: Controls, hit: u64, now: f64) -> u64 {
 priv fn gesture_wheel(mut c: Controls, p: Point, delta: f64, now: f64) {
     if !delta.is_finite() || delta == 0.0 { return }
     gesture_clear(mut c)
+    c.active.browsing = NONE
     let base = match c.camera {
         .Zoom(_, target) => target,
         _ => c.view.zoom,
@@ -169,10 +199,11 @@ priv fn gesture_pointer(mut c: Controls, mut pos: Vec<Point>, books: [bool], fil
     c.pointer = .Some(p)
     if kind == "down" {
         if c.press.is_some() { gesture_clear(mut c) }
-        if c.camera is .Zoom(_, _) { c.camera = .Fixed }
-        let node = gesture_pick(c.view, p, pos, books, filter)
+        if c.camera is .Zoom(_, _) || c.camera is .Explore(_, _) { c.camera = .Fixed }
+        let target = caption_at(c, p)
+        let node = if target.is_some() { NONE } else { gesture_pick(c.view, p, pos, books, filter) }
         let origin = if node == NONE { c.view.center } else { pos[node] }
-        c.press = .Some(GesturePress { at: p, node, origin })
+        c.press = .Some(GesturePress { at: p, node, origin, target })
     } else if kind == "wheel" {
         gesture_wheel(mut c, p, data.delta, now)
     } else {
@@ -189,6 +220,7 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
     c.moved = NONE
     if kind == "resize" {
         if !gesture_size(data.w, data.h) { return NONE }
+        c.captions = []
         c.view.w = data.w
         c.view.h = data.h
     }
@@ -196,8 +228,12 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
     if kind == "down" || kind == "move" || kind == "up" || kind == "wheel" {
         return gesture_pointer(mut c, mut pos, books, filter, kind, data, now)
     }
+    if kind == "global" || kind == "fit" || kind == "focus" || kind == "one" || kind == "two" {
+        c.active.browsing = NONE
+    }
     let selected = c.active.selected
     gesture_clear(mut c)
+    if kind != "leave" && kind != "cancel" && kind != "pause" { c.captions = [] }
     if kind == "leave" || kind == "cancel" || kind == "resize" {
         c.pointer = .None
         c.active.hover = NONE
@@ -250,6 +286,10 @@ priv fn gesture_goal(c: Controls, pos: Vec<Point>, filter: Filter) -> View {
             v.center = pos[i]
             v.zoom = v.zoom.max(1.5)
         },
+        .Explore(center, radius) => {
+            v.center = center
+            v.zoom = (0.49 * std.num.min(v.w, v.h).to_f64() / radius).clamp(0.55, 5.0)
+        },
         .Zoom(_, target) => v.zoom = target,
         _ => (),
     }
@@ -286,6 +326,7 @@ priv fn gesture_ease(mut c: Controls, goal: View, elapsed: f64) -> bool {
     if !scaling && error * c.view.zoom <= 0.1 {
         c.view = goal
         if c.camera is .Refit { c.camera = .Fit }
+        if c.camera is .Explore(_, _) { c.camera = .Fixed }
         return false
     }
     c.view.center = Point { x, y }
@@ -311,6 +352,7 @@ pub fn follow(mut c: Controls, pos: Vec<Point>, books: [bool], filter: Filter, n
     let animating = gesture_advance(mut c, pos, filter, now)
     c.frame = .Some(now)
     c.active.hover = match c.pointer {
+        .Some(p) if caption_at(c, p).is_some() => NONE,
         .Some(p) => gesture_pick(c.view, p, pos, books, filter),
         .None => NONE,
     }

@@ -3,6 +3,9 @@ namespace stars
 priv struct Chart {
     g: Catalog = Catalog { names: [], books: [], edges: [] },
     positions: Vec<Point> = [],
+    overview: Vec<Point> = [],
+    local_root: u64 = NONE,
+    local_depth: u64 = 0,
     velocity: Vec<Point> = [],
     pixels: Vec<u8> = [],
     lens: Filter = Filter { visible: [], path: [], nearby: [], degree: [] },
@@ -17,10 +20,11 @@ priv struct Chart {
 }
 
 priv fn chart_init(mut chart: Chart, move g: Catalog, w: u64, h: u64) {
+    chart.lens = project(g, chart.camera.active)
+    g.groups = group_map(g, chart.lens.degree, w, h)
     chart.positions = seed(g)
     chart.velocity = Vec.filled<Point>(g.names.len(), Point {})
     chart.camera.view = View { w: w, h: h }
-    chart.lens = project(g, chart.camera.active)
     chart.g = move g
     chart.heat = 1.65
     chart.dirty = true
@@ -30,7 +34,14 @@ priv fn refilter(mut chart: Chart, old: Active, now: f64) {
     let a = chart.camera.active
     if old.paused != a.paused { chart.pulse_at = now }
     if old.selected != a.selected || old.hover != a.hover || old.start != a.start || old.depth != a.depth {
-        chart.lens = project(chart.g, a)
+        let next = project(chart.g, a)
+        // The visible set and its positions must change together. The old
+        // layout is still on screen during a double-click or held press.
+        if !chart.g.groups.id.is_empty() && (chart.local_depth != a.depth ||
+           (a.depth != 0 && chart.local_root != a.selected)) {
+            next.visible = chart.lens.visible
+        }
+        chart.lens = next
         chart.pulse_left = 3.0
         chart.pulse_at = now
     }
@@ -50,7 +61,7 @@ priv fn interact(mut chart: Chart, kind: str, data: Input, now: f64) -> u64 {
     let open = control(mut chart.camera, mut chart.positions, chart.g.books, chart.lens, kind, data, now)
     refilter(mut chart, old, now)
     let moved = chart.camera.moved
-    if moved != NONE {
+    if moved != NONE && chart.overview.is_empty() {
         chart.velocity[moved] = Point {}
         if chart.heat < 0.35 { chart.heat = 0.35 }
     }
@@ -58,8 +69,41 @@ priv fn interact(mut chart: Chart, kind: str, data: Input, now: f64) -> u64 {
     open
 }
 
+// Only switch layouts between gestures. A local double click must still hit
+// the same star when the first release has already changed the selection.
+priv fn update_neighborhood(mut chart: Chart, now: f64) {
+    if chart.g.groups.id.is_empty() || chart.camera.press.is_some() { return }
+    let a = chart.camera.active
+    if a.depth == 0 {
+        if !chart.overview.is_empty() {
+            chart.positions = chart.overview
+            chart.overview = []
+            chart.lens = project(chart.g, a)
+            chart.local_root = NONE
+            chart.local_depth = 0
+            if chart.camera.camera is .Fixed { chart.camera.camera = .Refit }
+        }
+        return
+    }
+    if chart.local_root == a.selected && chart.local_depth == a.depth { return }
+    if chart.camera.camera is .DelayedRefit(t) && now <= t { return }
+    let anchor = chart.positions[a.selected]
+    if chart.overview.is_empty() { chart.overview = chart.positions }
+    chart.lens = project(chart.g, a)
+    let layout = neighborhood(chart.g, chart.lens, a.selected, chart.camera.view)
+    if chart.camera.camera is .Fixed || chart.camera.camera is .Zoom(_, _) {
+        for p in mut layout { p.x += anchor.x; p.y += anchor.y }
+    } else {
+        chart.camera.camera = .Fit
+        chart.camera.frame = .None
+    }
+    chart.positions = move layout
+    chart.local_root = a.selected
+    chart.local_depth = a.depth
+}
+
 priv fn warming(chart: Chart) -> bool {
-    chart.heat > 0.0 && !chart.camera.active.paused
+    chart.heat > 0.0 && !chart.camera.active.paused && chart.overview.is_empty()
 }
 
 priv fn wait_ms(chart: Chart, ready: bool, now: f64) -> i32 {
@@ -72,6 +116,7 @@ priv fn wait_ms(chart: Chart, ready: bool, now: f64) -> i32 {
 }
 
 priv fn advance(mut chart: Chart, now: f64) {
+    update_neighborhood(mut chart, now)
     if warming(chart) {
         let power = if chart.heat > 1.0 { 1.0 } else { chart.heat }
         relax(chart.g, mut chart.positions, mut chart.velocity, chart.camera.pin, power)
@@ -91,8 +136,11 @@ priv fn advance(mut chart: Chart, now: f64) {
 
 priv fn draw_chart(mut chart: Chart) needs { LabelText } {
     let v = chart.camera.view
+    let motion = chart.camera.camera
+    v.traveling = chart.dirty && (motion is .Explore(_, _) || motion is .Focus(_) || motion is .Refit)
     let n = 4 * v.w * v.h
     if chart.pixels.len() != n { chart.pixels = Vec.filled<u8>(n, 0) }
     paint(mut chart.pixels, chart.g, chart.positions, v, chart.camera.active, chart.lens, chart.phase)
-    labels(mut chart.pixels, chart.g, chart.positions, v, chart.camera.active, chart.lens)
+    chart.camera.captions = labels(mut chart.pixels, chart.g, chart.positions, v, chart.camera.active, chart.lens)
+    if !chart.g.groups.id.is_empty() { round_sky(mut chart.pixels, v) }
 }
