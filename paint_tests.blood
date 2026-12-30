@@ -118,6 +118,17 @@ test "degree glow separates quiet stars and hubs at overview without a selection
         assert p[center + 4 * 2 + 1] > last
         last = p[center + 4 * 2 + 1]
     }
+    // Four pixels along each axis clears both bodies through degree 50.
+    for book in [false, true] {
+        let channel = if book { 2u64 } else { 1u64 }
+        let sample = center + 4 * (4 * 128 + 4) + channel
+        let eight = degree_pixels(8, 0.1, book, Active {})[sample]
+        let eleven = degree_pixels(11, 0.1, book, Active {})[sample]
+        let thirty_six = degree_pixels(36, 0.1, book, Active {})[sample]
+        let fifty = degree_pixels(50, 0.1, book, Active {})[sample]
+        assert eight < eleven && eleven < thirty_six
+        assert fifty > thirty_six + 15
+    }
     let small = degree_pixels(36, 0.1, false, Active {})
     let medium = degree_pixels(50, 0.1, false, Active {})
     let large = degree_pixels(283, 0.1, false, Active {})
