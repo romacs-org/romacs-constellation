@@ -42,6 +42,18 @@ pub struct Landmark {
     priv radius: f64,
 }
 
+@derive(Copy)
+priv struct LinkTitle {
+    source: u64,
+    index: u64,
+    rect: LabelRect,
+}
+
+pub struct LabelHits {
+    priv landmarks: Vec<Landmark> = [],
+    priv links: Vec<LinkTitle> = [],
+}
+
 priv struct LabelSelection {
     titles: Vec<LabelCandidate> = [],
     endpoints: Vec<LabelCandidate> = [],

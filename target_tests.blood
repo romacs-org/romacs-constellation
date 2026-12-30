@@ -3,7 +3,7 @@ namespace stars
 priv fn target_map(c: Chart, a: Active) -> Vec<Landmark> needs { LabelText } {
     let v = c.camera.view
     let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
-    labels(mut pixels, c.g, c.positions, v, a, project(c.g, a))
+    labels(mut pixels, c.g, c.positions, v, a, project(c.g, a)).landmarks
 }
 
 priv fn check_targets(rest: Vec<Landmark>, actual: Vec<Landmark>) {
@@ -33,7 +33,7 @@ test "a pin touching only a stem leaves the landmark clickable and the ring unob
     assert rest.len() == 1 && rest[0].rect.y + rest[0].rect.h == 255
     let v = c.camera.view
     let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
-    let hover = provide { LabelText } { labels(mut pixels, c.g, c.positions, v, c.camera.active, c.lens) }
+    let hover = provide { LabelText } { labels(mut pixels, c.g, c.positions, v, c.camera.active, c.lens).landmarks }
     check_targets(rest, hover)
     assert pixels[4 * (v.w * 262 + 550) + 3] == 0
 }
@@ -68,7 +68,7 @@ test "a cramped hover uses the footer without covering nearby landmark plates" {
     assert rest.len() == 4
     let v = c.camera.view
     let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
-    let hover = provide { LabelText } { labels(mut pixels, c.g, c.positions, v, c.camera.active, c.lens) }
+    let hover = provide { LabelText } { labels(mut pixels, c.g, c.positions, v, c.camera.active, c.lens).landmarks }
     check_targets(rest, hover)
     assert title_ink(pixels, v, 16, 192, 380, 32) + title_ink(pixels, v, 16, 16, 380, 32) > 80
     c.g.names[241] = "When the rising of the Pleiades marks a season"
