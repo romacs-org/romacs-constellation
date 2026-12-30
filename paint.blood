@@ -123,7 +123,8 @@ priv fn ring(mut p: Vec<u8>, v: View, at: Point, r: f64, c: Ink, alpha: f64) {
 }
 
 priv fn jewel(mut p: Vec<u8>, v: View, at: Point, r: f64, book: bool, c: Ink, alpha: f64, halo: f64, outline: f64) {
-    let reach = halo_reach(r)
+    // Taper faint glows. At full brightness retain the entire halo.
+    let reach = halo_reach(r * (0.50 + 1.65 * halo).min(1.0))
     if !on_screen(at, v, reach) { return }
     let extent = marker_extent(r + outline, book)
     let scale = 1.0 / (reach * reach)

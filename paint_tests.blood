@@ -380,3 +380,18 @@ test "the last antialiased row retains a clipped outward trace wing" {
         assert peak > 110
     }
 }
+
+test "single-link halos leave room for nearby stars at normal zoom" {
+    let v = View { w: 128, h: 128 }
+    let empty = Vec.filled<u8>(v.w * v.h * 4, 0)
+    sky(mut empty, v)
+    for book in [false, true] {
+        let c = if book { 2u64 } else { 1u64 }
+        let near = 4 * (64 * v.w + 67) + c
+        let far = 4 * (64 * v.w + 70) + c
+        let quiet = degree_pixels(1, 1.0, book, Active {})
+        assert quiet[near] > empty[near] + 30
+        assert quiet[far] == empty[far]
+        assert degree_pixels(8, 1.0, book, Active {})[far] > empty[far] + 10
+    }
+}
