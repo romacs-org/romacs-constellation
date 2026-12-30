@@ -28,7 +28,7 @@ priv fn marker_radius(radius: f64, book: bool) -> f64 {
 priv const DIAMOND_AXIS: f64 = 0.7071
 priv const SELECTED_RING_GAP: f64 = 3.5
 priv const EDGE_PAD: f64 = 0.6
-priv const HUB_DEGREE: u64 = 8
+priv const OVERVIEW_DEGREE: u64 = 8
 priv const PICK_RADIUS: f64 = 12.0
 
 priv fn diamond_distance(dx: f64, dy: f64) -> f64 {
@@ -323,7 +323,7 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, selected: bool) {
     let halo = 0.09 + 0.20 * bright + 0.32 * hub
     let core = tint(if s.book { AMBER } else { MINT }, PEARL, 0.04 * bright + 0.14 * hub)
     let alpha = if s.dim && !s.active { 0.25 } else { 1.0 }
-    let outline = if s.degree >= HUB_DEGREE { (2.0 - 2.0 * v.zoom).clamp(0.0, 1.25) } else { 0.0 }
+    let outline = if s.degree >= OVERVIEW_DEGREE { (2.0 - 2.0 * v.zoom).clamp(0.0, 1.25) } else { 0.0 }
     jewel(mut p, v, s.at, s.radius, s.book, core, alpha, halo, outline)
     if s.active || s.path != NONE {
         let c = if selected { PEARL } else if s.active { core } else { VIOLET }
@@ -350,7 +350,7 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     for layer in 0..3 {
         for s in stars {
             if s.active { continue }
-            let priority = if s.path != NONE { 2u64 } else if s.degree >= HUB_DEGREE { 1u64 } else { 0u64 }
+            let priority = if s.path != NONE { 2u64 } else if s.degree >= OVERVIEW_DEGREE { 1u64 } else { 0u64 }
             if priority == layer { draw_star(mut pixels, view, s, false) }
         }
     }

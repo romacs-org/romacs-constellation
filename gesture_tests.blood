@@ -262,10 +262,10 @@ test "degree picking follows the nearest solid circle and diamond beyond twelve 
     assert gesture_pick(v, p, pos, [true, false], f) == 1
     f.visible[1] = false
     assert gesture_pick(v, p, pos, [false, false], f) == 0
-    assert gesture_pick(v, Point { x: 0.5, y: 0.61 }, pos, [true, false], f) == 0
+    assert gesture_pick(v, Point { x: 0.5, y: 0.5 + 25.0 / 256.0 }, pos, [true, false], f) == 0
     assert gesture_pick(v, Point { x: 0.59, y: 0.5 }, pos, [false, false], f) == NONE
     assert gesture_pick(v, Point { x: 0.56, y: 0.56 }, pos, [true, false], f) == NONE
-    assert gesture_pick(v, Point { x: 0.5, y: 0.62 }, pos, [true, false], f) == NONE
+    assert gesture_pick(v, Point { x: 0.5, y: 0.5 + 27.0 / 256.0 }, pos, [true, false], f) == NONE
 }
 
 test "degree picking respects the minimum and the extreme marker bound" {

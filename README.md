@@ -50,8 +50,11 @@ links across the whole graph, even in a local view. Size grows logarithmically
 so a very popular note still leaves room for its neighbors.
 
 The glow gets brighter as links accumulate. At 50 links, a star’s title
-stays visible even when you zoom out, space permitting. Hover to reveal any title.
-Arrowheads and travelling lights show the direction of highlighted links.
+gets priority even when you zoom out. Smaller clusters get a title where
+there’s room. Hover to reveal any title.
+
+Arrowheads and travelling lights show the direction of highlighted links. At busy
+hubs, crowded arrows move farther out along their links to keep the center clear.
 Local views and paths follow links in either direction.
 
 | Action | Result |

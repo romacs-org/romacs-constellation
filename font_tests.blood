@@ -560,3 +560,26 @@ test "overview titles leave traced markers and incoming arrow wings visible" {
         check_overview_trace(50)
     }
 }
+
+test "overview titles preserve trace arrows clipped to the edge of the sky" {
+    let v = View { w: 800, h: 400, zoom: 0.25 }
+    let g = Catalog {
+        names: Vec.filled(351, "Atlas"), books: Vec.filled(351, false),
+        edges: Vec.from_fn(49) { i => Edge { a: i + 3, b: 2 } },
+    }
+    g.edges.push(Edge { a: 0, b: 1 })
+    g.edges.push(Edge { a: 0, b: 2 })
+    let pos = Vec.filled(351, Point {})
+    pos[1] = Point { x: 2000.0 }
+    pos[2] = Point { x: 1520.0, y: -84.0 }
+    let a = Active { selected: 0, start: 1, depth: 1 }
+    let f = project(g, a)
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, a, f, 0.0)
+    let wing = 4u64 * (v.w * 202 + 792)
+    assert sky[wing] > 100
+    let p = sky.clone()
+    provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+    assert sky[wing] == p[wing]
+    assert title_ink(p, v, 730, 182, 60, 42) > 30
+}
