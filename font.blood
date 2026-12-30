@@ -126,6 +126,9 @@ pub extern service LabelText {
     fn free(f: LabelFont) = "pango_font_description_free"
     fn select(l: LabelLayout, f: LabelFont) = "pango_layout_set_font_description"
     fn label(l: LabelLayout, @ptr data: [u8], n: i32) = "pango_layout_set_text"
+    fn attributes(description: std.ffi.CStr) -> u64 = "pango_attr_list_from_string"
+    fn apply(l: LabelLayout, attributes: u64) = "pango_layout_set_attributes"
+    fn drop_attributes(attributes: u64) = "pango_attr_list_unref"
     fn missing(l: LabelLayout) -> i32 = "pango_layout_get_unknown_glyphs_count"
     fn show(c: LabelContext, l: LabelLayout) = "pango_cairo_show_layout"
     fn width(l: LabelLayout, w: i32) = "pango_layout_set_width"
@@ -199,15 +202,15 @@ priv fn label_draw(c: LabelContext, l: LabelLayout, item: LabelCandidate, box_re
         LabelText.color(c, 0.96, 0.99, 1.0, 1.0)
     } else {
         if item.backed {
-            LabelText.color(c, 0.01, 0.035, 0.07, if item.landmark { 0.95 * item.opacity } else { 0.78 })
+            LabelText.color(c, 0.01, 0.035, 0.07, if item.landmark { 0.95 * item.fade } else { 0.78 })
             label_background(c, box_rect)
         }
         LabelText.at(c, x, y + 1.0)
-        LabelText.color(c, 0.01, 0.035, 0.07, 0.94 * item.opacity)
+        LabelText.color(c, 0.01, 0.035, 0.07, 0.94 * item.fade)
         LabelText.show(c, l)
         let alpha = if item.dim { 0.38 } else { 1.0 }
         if item.landmark {
-            label_color(c, item.tone, item.opacity * if item.dim { 0.68 } else { 1.0 })
+            label_color(c, item.tone, item.fade * item.opacity)
             let tip = (box_rect.x + box_rect.w - 10).to_f64()
             let middle = (box_rect.y + box_rect.h / 2).to_f64()
             LabelText.weight(c, 1.5)
@@ -219,8 +222,10 @@ priv fn label_draw(c: LabelContext, l: LabelLayout, item: LabelCandidate, box_re
         else if item.rank >= 4 { LabelText.color(c, 0.78, 0.91, 0.93, 0.96 * alpha) }
         else { LabelText.color(c, 0.64, 0.76, 0.82, 0.87 * alpha) }
     }
+    if !(item.direction is .None) { accent_direction(l, item.direction) }
     LabelText.at(c, x, y)
     LabelText.show(c, l)
+    if !(item.direction is .None) { LabelText.apply(l, 0) }
 }
 
 priv fn label_gap(item: LabelCandidate, g: Catalog, v: View, f: Filter) -> i32 {
@@ -243,11 +248,6 @@ priv struct LabelBrush {
 
 priv struct LabelTitle {
     item: LabelCandidate, gap: i32, size: LabelRect, ink: LabelRect, trace_gap: i32 = 0,
-}
-
-priv fn title_shape(l: LabelLayout, g: Catalog, item: LabelCandidate, width: i32) -> LabelRect needs { LabelText } {
-    if item.direction is .None { return label_shape(l, g.names[item.index], width) }
-    label_shape(l, endpoint_name(g, item.index, item.direction), width)
 }
 
 priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
@@ -275,6 +275,7 @@ priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
 
 priv struct LabelObstacles {
     preferred: Vec<LabelRect> = [],
+    fixed_sides: bool = false,
     markers: Vec<LabelRect>,
     groups: Vec<LabelRect>,
     occupied: Vec<bool>,
@@ -326,7 +327,7 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
                     mut taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
     let .Some(t) = label_measure(b, g, v, item, gap) else { return .None }
     let book = g.books[item.index]
-    let caption = if item.direction is .None { side_caption(t, v, taken, avoid.markers) }
+    let caption = if item.direction is .None { side_caption(t, v, taken, avoid.markers, avoid) }
                   else { marker_caption(g, v, t, taken, avoid) }
     if caption is .Some(choice) {
         if item.direction is .None { landmark_line(b, item, choice.stem) }
@@ -550,6 +551,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     for rect in trace { avoid.push(rect) }
     let obstacles = label_obstacles(stack.items, stack.gaps, trace, inset, selection.occupied)
     obstacles.preferred = selection.routes
+    obstacles.fixed_sides = fixed_sides(stack.items, active, f)
     let plans = plan_landmarks(brush, g, v, stack.items, obstacles, stack.hubs)
     for plan in plans {
         avoid.push(pin_clearance(plan.caption.rect))
@@ -580,14 +582,9 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
         }
         for marker in stack.hubs { taken.push(marker) }
     }
-    draw_landmarks(brush, g, v, plans, margins, mut taken, mut map.landmarks)
+    draw_landmarks(brush, g, v, plans, selection.outlines, margins, mut taken, mut map.landmarks)
     for r in margins { taken.push(r) }
-    for item in selection.endpoints {
-        if label_title(brush, g, v, item, label_gap(item, g, v, f), mut taken, obstacles) is .Some(rect) {
-            let source = if active.hover == NONE { active.selected } else { active.hover }
-            map.links.push(LinkTitle { source, index: item.index, rect })
-        }
-    }
+    draw_endpoints(brush, g, v, active, f, selection.endpoints, obstacles, mut taken, mut map.links)
     label_remaining(brush, g, v, active, stack, status,
                     move trace, move avoid, move obstacles, mut taken)
 }
@@ -712,6 +709,15 @@ priv fn readout_fits(v: View) -> bool {
 priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
                       taken: Vec<LabelRect>, trace: Vec<LabelRect>, hint: PinReadout) -> Option<LabelRect> needs { LabelText } {
     if !readout_fits(v) { return .None }
+    let marker = marker_preview(g, a, v)
+    if marker && a.selected == NONE && v.w >= 900 {
+        let text = marker_context(g, a, f, hint)
+        if place_readout(b, v, a, taken, trace, true, text, true) is .Some(r) { return .Some(r) }
+        if !(hint is .Hint) {
+            let action = "${marker_status(g, a, f, true)}     /     Click to select"
+            if place_readout(b, v, a, taken, trace, true, action, true) is .Some(r) { return .Some(r) }
+        }
+    }
     if hint is .Hint {
         let pause = if a.paused { "   ·   Paused" } else { "" }
         if v.w >= 480 {
@@ -723,7 +729,6 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
     }
     let grouped = !g.groups.id.is_empty()
     let preview = group_preview(f, a, v)
-    let marker = marker_preview(g, a, v)
     let text = if marker { marker_status(g, a, f, true) }
                else if preview { group_status(g, a, f, true) } else { scope_text(g, a, f) }
     let counts = if !grouped || a.start != NONE || a.depth != 0 { text }
