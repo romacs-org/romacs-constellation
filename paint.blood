@@ -209,7 +209,8 @@ priv fn arrow_clearance(s: Star, compact: bool) -> f64 {
 priv const HEAD_LENGTH: f64 = 4.5
 priv const HEAD_SPACE: f64 = 5.0
 
-priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, crowded: bool) -> f64 {
+priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, fraction: f64) -> f64 {
+    let crowded = fraction > 0.0
     if !crowded && on_screen(Point { x: at.x - u.x * end, y: at.y - u.y * end }, v, 0.0) { return end }
     // Clip backwards from the destination. At a shallow angle the margin can
     // leave room for only one head. Retry both directions on the full frame.
@@ -236,7 +237,7 @@ priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, crowded:
         if travel < 0.0 || (margin > 0.0 && travel < HEAD_SPACE) { continue }
         if !crowded { return near }
         // Keep the opposite end available for a reciprocal head.
-        return near + (0.4 * travel).min((travel - HEAD_SPACE).max(0.0))
+        return near + (fraction * travel).min((travel - HEAD_SPACE).max(0.0))
     }
     end
 }
@@ -246,7 +247,12 @@ priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
     let room = (shaft - HEAD_SPACE).max(0.0)
     // Each wing pair needs about six pixels of circumference at the tip.
     let crowded = !trail && b.incoming.to_f64() > end
-    let offset = arrow_offset(v, b.at, u, end, room, crowded)
+    // A fixed fraction draws the shape of the viewport around a busy hub.
+    // Vary it by direction so the heads stay still while panning.
+    let fraction = if !crowded { 0.0 } else if b.group != std.u16.MAX && b.incoming > 48 {
+        0.4 + 0.16 * (53.0 * u.x + 79.0 * u.y).sin()
+    } else { 0.4 }
+    let offset = arrow_offset(v, b.at, u, end, room, fraction)
     let scale = (shaft / HEAD_LENGTH).min(if crowded { 0.75 } else { 1.0 })
     let alpha = emphasis * if crowded { 0.72 } else { 0.96 }
     let tip = Point { x: b.at.x - u.x * offset, y: b.at.y - u.y * offset }

@@ -151,7 +151,7 @@ priv fn group_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
         let links = if n == 1 { "1 link" } else { "$n links" }
         let subject = item_links(links, g.books[a.hover])
         let size = if area.size == 1 { "1 item" } else { "${area.size} items" }
-        status = "${g.names[area.leader]}   ·   $size   ·   $groups     /     $subject   ·   Scroll to zoom"
+        status = "Group view   /   ${g.names[area.leader]}   ·   $size   ·   $groups     /     Click for $subject"
     }
     if a.paused { "$status   ·   Paused" } else { status }
 }
