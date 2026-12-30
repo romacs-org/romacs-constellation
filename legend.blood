@@ -2,13 +2,13 @@ namespace stars
 
 priv const LEGEND_SCALE: str = "Larger = more links"
 
-priv fn legend_place(v: View, status: LabelRect, width: i32, taken: Vec<LabelRect>) -> Option<LabelRect> {
+priv fn legend_place(v: View, status: LabelRect, width: i32, taken: Vec<LabelRect>, trace: Vec<LabelRect>) -> Option<LabelRect> {
     let right = v.w.to_i32() - width - 16
     if right < 16 { return .None }
     for y in [status.y, v.h.to_i32() - status.h - status.y] {
         for x in [right, 16i32] {
             let r = LabelRect { x, y, w: width, h: status.h }
-            if label_clear(r, taken) { return .Some(r) }
+            if label_clear(r, taken) && label_clear(r, trace) { return .Some(r) }
         }
     }
     .None
@@ -37,14 +37,14 @@ priv fn legend_text(b: LabelBrush, text: str, x: i32, y: i32) needs { LabelText 
     LabelText.show(b.c, b.l)
 }
 
-priv fn legend_draw(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelRect>)
+priv fn legend_draw(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelRect>, trace: Vec<LabelRect>)
     -> Option<LabelRect> needs { LabelText } {
     LabelText.select(b.l, b.strong)
     let library = 31 + label_shape(b.l, "Note", 256).w + 22
     let scale = library + 12 + label_shape(b.l, "Library", 256).w + 24
     LabelText.select(b.l, b.normal)
     let width = scale + label_shape(b.l, LEGEND_SCALE, 256).w + 16
-    let .Some(r) = legend_place(v, status, width, taken) else { return .None }
+    let .Some(r) = legend_place(v, status, width, taken, trace) else { return .None }
     let y = r.y + r.h / 2
     let c = b.c
     LabelText.color(c, 0.065, 0.12, 0.18, 0.93)

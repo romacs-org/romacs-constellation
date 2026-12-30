@@ -6,8 +6,8 @@ test "labels reserve both active titles at viewport corners" {
     for x in [0i32, 199i32] {
         for y in [0i32, 95i32] {
             let item = LabelCandidate { x, y, pinned: true }
-            let first = label_place(item, size, 10, v, []) ?? LabelRect {}
-            let second = label_place(item, size, 10, v, [first]) ?? LabelRect {}
+            let first = label_place(item, size, 10, v, [], []) ?? LabelRect {}
+            let second = label_place(item, size, 10, v, [first], []) ?? LabelRect {}
             for r in [first, second] {
                 assert r.w == size.w && r.x >= 2 && r.x + r.w <= 198
                 assert r.h == size.h && r.y >= 2 && r.y + r.h <= 94
@@ -100,14 +100,14 @@ test "hover fits beside selection in a shallow viewport" {
     let v = View { w: 200, h: 80 }
     let selected = LabelCandidate { x: 90, y: 15, pinned: true }
     let hover = LabelCandidate { x: 110, y: 15, pinned: true }
-    let first = label_place(selected, LabelRect { w: 90, h: 28 }, 10, v, []) ?? LabelRect {}
+    let first = label_place(selected, LabelRect { w: 90, h: 28 }, 10, v, [], []) ?? LabelRect {}
     assert first.x == 45 && first.y == 25
     let size = LabelRect { w: 60, h: 28 }
-    let second = label_place(hover, size, 10, v, [first]) ?? LabelRect {}
+    let second = label_place(hover, size, 10, v, [first], []) ?? LabelRect {}
     assert second.x == 135 && second.y == 2 && second.w == 60
     assert label_clear(second, [first])
-    let mirrored = label_place(hover, LabelRect { w: 90, h: 28 }, 10, v, []) ?? LabelRect {}
-    let left = label_place(selected, size, 10, v, [mirrored]) ?? LabelRect {}
+    let mirrored = label_place(hover, LabelRect { w: 90, h: 28 }, 10, v, [], []) ?? LabelRect {}
+    let left = label_place(selected, size, 10, v, [mirrored], []) ?? LabelRect {}
     assert left.x == 5 && left.y == 2 && left.w == 60
     assert label_clear(left, [mirrored])
 }
@@ -216,7 +216,8 @@ test "coincident hubs respect the label budget and stable ties" {
     let f = Filter { visible: Vec.filled(n, true), nearby: Vec.filled(n, false), degree: Vec.filled(n, 50), path: [] }
     f.degree[997] = 283
     let items = label_candidates(g, pos, v, a, f)
-    assert items.len() >= 4 && items.len() <= 242
+    assert items.len() == 242 && items[241].index == 238
+    assert label_candidates(g, pos, v, Active {}, f).len() == 240
     assert items[0].index == 999 && items[1].index == 998
     assert items[2].index == 997 && items[3].index == 0
     let p = provide { LabelText } { title_pixels(g, pos, v, a, f) }
@@ -309,4 +310,60 @@ test "ordinary title moves above its note to leave a neighboring hub clear" {
     assert title_ink(p, v, 110, 0, 80, 42) > 30
     assert title_ink(p, v, 110, 42, 80, 36) == 0
     assert title_ink(p, v, 110, 78, 80, 50) > 30
+}
+
+priv fn traced_frame(x: f64, title: str) -> Vec<u8> needs { LabelText } {
+    let v = View { w: 800, h: 400 }
+    let g = Catalog { names: ["Atlas", title.clone()], books: [false, false], edges: [Edge { a: 0, b: 1 }] }
+    let pos: Vec<Point> = [Point {}, Point { x, y: 164.0 }]
+    let a = Active { selected: 0, start: 1, depth: 1 }
+    let f = project(g, a)
+    assert f.path.len() == 2 && f.path[0] == 1
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, a, f, 0.0)
+    let p = sky.clone()
+    labels(mut p, g, pos, v, a, f)
+    let center = (400.0 + x).to_u64()
+    for y in 360..369 {
+        for col in (center - 4)..(center + 5) {
+            let i = 4 * (y * v.w + col)
+            for k in 0..3 { assert p[i + k] == sky[i + k] }
+        }
+    }
+    p
+}
+
+test "legend relocates around the traced start in the composed graph" {
+    let p = provide { LabelText } { traced_frame(235.0, "Orion") }
+    assert legend_run(p, View { w: 800, h: 400 }, 32, true) >= 9
+}
+
+test "status relocates around an unnamed traced start with no label candidate" {
+    let p = provide { LabelText } { traced_frame(-300.0, "") }
+    assert title_ink(p, View { w: 800, h: 400 }, 16, 16, 240, 32) > 120
+}
+
+test "active titles prefer open space above a neighboring Library hub" {
+    let v = View { w: 300, h: 140 }
+    let g = Catalog { names: ["Atlas", "Orion"], books: [false, true], edges: [] }
+    let f = Filter { visible: [true, true], nearby: [true, true], degree: [1, 50], path: [] }
+    let pos: Vec<Point> = [Point {}, Point { y: 26.0 }]
+    for a in [Active { selected: 0 }, Active { hover: 0 }] {
+        let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+        paint(mut sky, g, pos, v, a, f, 0.0)
+        let p = sky.clone()
+        provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+        let i = 4 * (96 * v.w + 150)
+        for k in 0..3 { assert p[i + k] == sky[i + k] }
+        assert title_ink(p, v, 110, 10, 80, 46) > 30
+    }
+}
+
+test "active title keeps its only available spot when it overlaps a hub" {
+    let v = View { w: 120, h: 72 }
+    let item = LabelCandidate { x: 60, y: 12, pinned: true }
+    let size = LabelRect { w: 106, h: 28 }
+    let hub = LabelRect { x: 54, y: 28, w: 12, h: 12 }
+    let r = label_place(item, size, 14, v, [label_marker(item, 14)], [hub]) ?? LabelRect {}
+    assert r.w == 106 && r.y == 26
 }
