@@ -652,3 +652,48 @@ test "returning close to overview reveals landmarks before the camera stops" {
     provide { LabelText } { draw_chart(mut c) }
     assert !c.dirty && !c.camera.captions.is_empty()
 }
+
+test "hover shows group connections while selecting shows the individual note link" {
+    let c = shared_hubs()
+    c.g.edges.push(Edge { a: 241, b: 0 })
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let at = Vec.filled(c.g.names.len(), Point { y: 2400.0 })
+    at[241].x = -500.0
+    at[241].y = 120.0
+    at[0].x = 500.0
+    at[0].y = 120.0
+    for area in mut c.g.groups.regions { area.center.y = 2400.0 }
+    c.g.groups.regions[c.g.groups.id[240]].center = Point { x: -500.0 }
+    c.g.groups.regions[c.g.groups.id[0]].center = Point { x: 500.0 }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let target = 4 * (v.w * 224 + 400) + 1
+    let a = Active { hover: 241 }
+    paint(mut p, c.g, at, v, a, project(c.g, a), 0.0)
+    assert p[target] < 60
+    a.selected = 241
+    paint(mut p, c.g, at, v, a, project(c.g, a), 0.0)
+    assert p[target] > 140
+}
+
+test "a link to a larger destination stops outside its outline" {
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let g = Grouping { id: [0, 1],
+        regions: [Region { center: Point { x: -500.0 }, radius: 250.0 },
+                  Region { center: Point { x: 500.0 }, radius: 500.0 }],
+        bridges: [Bridge { a: 0, b: 1, weight: 1 }] }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint_bridges(mut p, v, g, 0, true)
+    assert p[4 * (v.w * 200 + 400) + 1] > 65
+    assert p[4 * (v.w * 200 + 416) + 1] == 0
+}
+
+test "small collections have an overview halo while pairs retain the quiet background" {
+    let v = View { w: 800, h: 400, zoom: 0.15 }
+    let g = Grouping { id: [0, 1],
+        regions: [Region { size: 7, center: Point { x: -1000.0 }, radius: 120.0 },
+                  Region { size: 2, center: Point { x: 1000.0 }, radius: 80.0 }] }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint_bridges(mut p, v, g, NONE, false)
+    assert p[4 * (v.w * 200 + 250) + 1] > 5
+    assert p[4 * (v.w * 200 + 550) + 1] == 0
+}

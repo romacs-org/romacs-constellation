@@ -396,8 +396,8 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     }
     if active.browsing < stars.len() { stars[active.browsing].active = true }
     let bundle = active.depth == 0 && overview_scale(pos.len(), view) && !g.groups.id.is_empty()
+    let preview = bundle && group_preview(filter, active, view)
     if bundle {
-        let preview = group_preview(filter, active, view)
         if preview {
             for s in mut stars { if filter.related[s.group.to_u64()] { s.dim = false } }
         }
@@ -406,7 +406,7 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     for layer in 0..2 {
         for e in g.edges {
             if !filter.visible[e.a] || !filter.visible[e.b] { continue }
-            let incident = e.a == focus || e.b == focus
+            let incident = !preview && (e.a == focus || e.b == focus)
             if layer == 0 && bundle && stars[e.a].group != stars[e.b].group { continue }
             if (incident || (stars[e.a].path != NONE && stars[e.b].path != NONE)) == (layer == 1) {
                 connect(mut pixels, view, stars, e, incident, time)
@@ -434,20 +434,35 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     }
 }
 
-// A pair of groups has one overview stroke. Directed and traced connections
-// are still painted individually on top of it.
+// Overview hover shows one stroke per pair. Selecting or tracing a note
+// restores individual directed links.
 priv const GROUP_RIM: f64 = 0.90
+
+priv fn group_center(area: Region, v: View) -> Point {
+    Point { x: (area.center.x - v.center.x) * v.zoom + 0.5 * v.w.to_f64(),
+            y: (area.center.y - v.center.y) * v.zoom + 0.5 * v.h.to_f64() }
+}
+
+priv fn small_groups(mut p: Vec<u8>, v: View, g: Grouping) {
+    for area in g.regions {
+        let r = area.radius * v.zoom * GROUP_RIM
+        if area.size <= 2 || r < 4.0 || r >= 26.0 { continue }
+        let color = note_ink(area.hue.to_u8())
+        let strength = 0.11 * ((26.0 - r) / 6.0).min(1.0)
+        jewel(mut p, v, group_center(area, v), r, false, color, strength, 0.27, 0.0)
+    }
+}
 
 priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64, preview: bool) {
     let source = if focus == NONE { NONE } else { g.id[focus] }
+    if source == NONE { small_groups(mut p, v, g) }
     if preview {
         let area = g.regions[source]
-        let at = Point { x: (area.center.x - v.center.x) * v.zoom + 0.5 * v.w.to_f64(),
-                         y: (area.center.y - v.center.y) * v.zoom + 0.5 * v.h.to_f64() }
+        let at = group_center(area, v)
         let r = area.radius * v.zoom * GROUP_RIM
         let color = note_ink(area.hue.to_u8())
         jewel(mut p, v, at, r.clamp(9.0, 40.0), false, color, 0.14, 0.42, 0.0)
-        if r >= 9.0 { ring(mut p, v, at, r, color, 0.50) }
+        if r >= 5.0 { ring(mut p, v, at, r, tint(color, PEARL, 0.35), 0.95) }
     }
     for link in g.bridges {
         let a = g.regions[link.a]
@@ -456,8 +471,7 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64, preview:
         let dy = (b.center.y - a.center.y) * v.zoom
         let length = (dx * dx + dy * dy).sqrt()
         if length < 1.0 { continue }
-        let x = (a.center.x - v.center.x) * v.zoom + 0.5 * v.w.to_f64()
-        let y = (a.center.y - v.center.y) * v.zoom + 0.5 * v.h.to_f64()
+        let origin = group_center(a, v)
         let related = source == link.a || source == link.b
         let ink = tint(note_ink(a.hue.to_u8()), note_ink(b.hue.to_u8()), 0.5)
         let gain = if related { 1.65 } else if focus != NONE { 0.36 }
@@ -465,21 +479,27 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64, preview:
         let weight = (0.105 + 0.10 * link.weight.to_f64().ln()).min(0.52) * gain
         if preview { weight = if related { weight.max(0.60) } else { weight * 0.4 } }
         if preview && related {
-            let from_a = source == link.a
-            let dest = if from_a { b } else { a }
-            let at = if from_a { Point { x: x + dx, y: y + dy } } else { Point { x, y } }
+            let dest = if source == link.a { b } else { a }
+            let at = group_center(dest, v)
             let r = dest.radius * v.zoom * GROUP_RIM
             if r >= 5.0 { ring(mut p, v, at, r, note_ink(dest.hue.to_u8()), 0.44) }
         }
-        let rim = if preview && related { GROUP_RIM } else { 0.46 }
-        let begin = (a.radius * v.zoom * rim / length).min(0.4)
-        let end = 1.0 - (b.radius * v.zoom * rim / length).min(0.4)
+        let lit = preview && related
+        let rim = if lit { GROUP_RIM } else { 0.46 }
+        let cap = if lit { 1.0 } else { 0.4 }
+        let begin = (a.radius * v.zoom * rim / length).min(cap)
+        let end = 1.0 - (b.radius * v.zoom * rim / length).min(cap)
+        if begin >= end { continue }
         let steps = if link.weight > 1 { 12u64 } else { 1u64 }
         let prev = Point {}
         for j in 0..(steps + 1) {
             let t = begin.lerp(end, j.to_f64() / steps.to_f64())
-            let arc = if steps == 1 { 0.0 } else { 0.18 * t * (1.0 - t) }
-            let at = Point { x: x + t * dx - arc * dy, y: y + t * dy + arc * dx }
+            let arc = if steps == 1 { 0.0 } else if lit { 0.18 * (t - begin) * (end - t) }
+                      else { 0.18 * t * (1.0 - t) }
+            let at = Point { x: origin.x + t * dx - arc * dy, y: origin.y + t * dy + arc * dx }
+            if lit && (j == 0 || j == steps) {
+                jewel(mut p, v, at, 1.65, false, tint(ink, PEARL, 0.45), 0.96, 0.15, 0.0)
+            }
             if j > 0 { stroke(mut p, v, prev, at, ink, weight) }
             prev = at
         }
