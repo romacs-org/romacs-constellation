@@ -1,0 +1,124 @@
+namespace stars
+
+test "a cramped overview still paints the hovered name when both footer rows are blocked" {
+    let c = shared_hubs()
+    let center = c.g.groups.regions[c.g.groups.id[5]].center
+    let v = View { w: 360, h: 240, center, zoom: 0.44 }
+    let a = Active { hover: 5 }
+    let f = project(c.g, a)
+    let pos = Vec.filled(c.g.names.len(), Point { x: center.x + 4500.0 })
+    pos[5] = center
+    for i in 0..5 {
+        let (x, y) = [(180.0f64, 32.0f64), (180.0, 82.0), (180.0, 158.0), (180.0, 208.0), (270.0, 120.0)][i]
+        pos[i] = Point { x: center.x + (x - 180.0) / v.zoom, y: center.y + (y - 120.0) / v.zoom }
+    }
+    c.g.names[5] = "Choosing a sailing season when the stars are hidden by clouds"
+    let before = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    c.g.names[5] = "Finding a safe harbour during the first autumn storm at night"
+    let after = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert before != after
+}
+
+test "the two displaced pins in a direct neighborhood have separate thin leaders" {
+    let c = shared_hubs()
+    let v = View { w: 864, h: 432, zoom: 1.0 }
+    let a = Active { browsing: 0, hover: 5 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    pos[5] = Point {}
+    pos[0] = Point { x: 29.0, y: 41.0 }
+    pos[1] = Point { x: 42.0, y: -41.0 }
+    pos[2] = Point { x: 156.0, y: 23.0 }
+    pos[3] = Point { x: -2.0, y: 111.0 }
+    pos[4] = Point { x: 85.0, y: 98.0 }
+    c.g.names[0] = "Stellar winds"
+    c.g.names[5] = "Stellar evolution · 198"
+    let pixels = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
+    for (x, y) in [(432i32, 216i32), (461, 257)] {
+        let ink = 0u64
+        for row in (y-24)..(y+25) {
+            for col in (x-24)..(x+25) {
+                let d = (row-y)*(row-y) + (col-x)*(col-x)
+                if d < 20*20 || d > 24*24 { continue }
+                let alpha = pixels[4 * (row.to_u64() * v.w + col.to_u64()) + 3]
+                if alpha > 0 && alpha < 150 { ink += alpha.to_u64() }
+            }
+        }
+        assert ink > 300
+    }
+}
+
+test "a backlink fits between two captions instead of covering the active spokes" {
+    let c = shared_hubs()
+    let v = View { w: 1372, h: 845, zoom: 0.41 }
+    let item = LabelCandidate { x: 553, y: 655, direction: .Incoming }
+    let t = LabelTitle { item, gap: 7, size: LabelRect { w: 212, h: 22 }, ink: LabelRect {} }
+    let taken: Vec<LabelRect> = [LabelRect { x: 501, y: 645, w: 60, h: 1 },
+        LabelRect { x: 561, y: 634, w: 194, h: 22 }, LabelRect { x: 531, y: 689, w: 104, h: 22 },
+        LabelRect { x: 225, y: 692, w: 174, h: 22 }, LabelRect { x: 396, y: 716, w: 192, h: 22 }]
+    let obstacles = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2 }
+    for (x, y) in [(553i32, 655i32), (509, 700), (470, 703), (492, 696), (491, 645), (506, 609), (438, 679)] {
+        taken.push(label_marker(LabelCandidate { x, y }, 7))
+        let end = Point { x: (x - 686).to_f64() / v.zoom, y: (y - 422).to_f64() / v.zoom }
+        label_route(mut obstacles.preferred, Point { x: -560.0, y: 528.0 }, end, v)
+    }
+    let choice = marker_caption(c.g, v, t, taken, obstacles)
+    assert choice.is_some()
+    if choice is .Some(placed) {
+        assert label_clear(placed.rect, obstacles.preferred)
+        assert label_clear(placed.rect, taken)
+        assert placed.rect.x > item.x && placed.rect.y + placed.rect.h < 689
+    }
+}
+
+test "the overview leader from a hovered leaf never runs through its linked hubs" {
+    let c = shared_hubs()
+    let center = c.g.groups.regions[c.g.groups.id[5]].center
+    let v = View { w: 1100, h: 800, center, zoom: 0.44 }
+    let a = Active { hover: 5 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: center.x + 4500.0 })
+    pos[5] = center
+    for i in 0..5 {
+        let (x, y) = [(0.0f64, 50.0f64), (-60.0, -30.0), (60.0, -30.0), (-70.0, 20.0), (70.0, 20.0)][i]
+        pos[i] = Point { x: center.x + x / v.zoom, y: center.y + y / v.zoom }
+    }
+    let pixels = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
+    assert pixels[4 * (v.w * 450 + 550) + 3] == 0
+    c.g.names[5] = "Different hovered name"
+    let changed = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
+    assert pixels != changed
+}
+
+test "the endpoint return covers all its text and is absent on failure" {
+    let c = paths_chart(false)
+    let v = c.camera.view
+    let a = c.camera.active
+    let selection = label_scan(c.g, c.positions, v, a, c.lens)
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    provide { LabelText } {
+        let surface = LabelText.image(mut pixels, 0, v.w.to_i32(), v.h.to_i32(), v.w.to_i32() * 4)
+        defer LabelText.drop_surface(surface)
+        let ctx = LabelText.create(surface)
+        defer LabelText.destroy(ctx)
+        let l = label_layout(ctx)
+        defer LabelText.unref(l)
+        let font = LabelText.font(c"Noto Sans Semi-Bold 13px")
+        defer LabelText.free(font)
+        let brush = LabelBrush { c: ctx, l, normal: font, strong: font }
+        let avoid = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2, preferred: selection.routes }
+        let taken: Vec<LabelRect> = []
+        let ink = 0u64
+        assert selection.endpoints.len() == 2
+        for item in selection.endpoints {
+            let gap = label_gap(item, c.g, v, c.lens)
+            let r = label_title(brush, c.g, v, item, gap, mut taken, avoid) ?? LabelRect {}
+            assert r.w > 40 && r.h > 8
+            LabelText.flush(surface)
+            let count = title_ink(pixels, v, r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64())
+            assert count > 40
+            ink += count
+            let blocked: Vec<LabelRect> = [LabelRect { w: v.w.to_i32(), h: v.h.to_i32() }]
+            assert label_title(brush, c.g, v, item, gap, mut blocked, avoid) is .None
+        }
+        assert title_ink(pixels, v, 0, 0, v.w, v.h) == ink
+    }
+}
