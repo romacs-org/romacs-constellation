@@ -11,6 +11,7 @@ priv struct LabelCandidate {
     rank: u64 = 0,
     pinned: bool = false,
     backed: bool = false,
+    cluster: i32 = 0,
     dim: bool = false,
     on_path: bool = false,
 }
@@ -71,6 +72,25 @@ priv fn label_density(v: View, overview: bool, visible: u64) -> Option<u64> {
     .Some(visible * area / std.num.max(v.w * v.h, area))
 }
 
+// A leaf belongs to a single cluster. Long links and dragged outliers must
+// not pull the label away from the marker it names.
+priv fn label_clusters(mut titles: Vec<LabelCandidate>, edges: Vec<Edge>, pos: Vec<Point>, v: View, f: Filter) {
+    if titles.is_empty() { return }
+    let spread = Vec.filled<f64>(pos.len(), 0.0)
+    for edge in edges {
+        let (hub, leaf) = if f.degree[edge.a] == 1 { (edge.b, edge.a) } else { (edge.a, edge.b) }
+        if f.degree[leaf] != 1 || f.degree[hub] < OVERVIEW_DEGREE || !f.visible[leaf] { continue }
+        let dx = (pos[hub].x - pos[leaf].x).abs()
+        let dy = (pos[hub].y - pos[leaf].y).abs()
+        let distance = dx.max(dy) * v.zoom
+        if distance <= 80.0 { spread[hub] = spread[hub].max(distance) }
+    }
+    for i in 0..titles.len() {
+        let distance = spread[titles[i].index]
+        if distance > 0.0 { titles[i].cluster = distance.ceil().to_i32() + 6 }
+    }
+}
+
 priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> LabelSelection {
     let overview = pos.len() > 350 && v.zoom < 0.45
     let (columns, rows) = label_grid(v, overview)
@@ -119,6 +139,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         }
     }
     let titles = label_shortlist(move result, cells, f, label_density(v, overview, visible), pins)
+    if overview { label_clusters(mut titles, g.edges, pos, v, f) }
     LabelSelection { titles, active_obstacles: hubs }
 }
 
@@ -374,10 +395,33 @@ priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
     .Some(LabelTitle { item, gap, ink, size })
 }
 
+priv struct LabelObstacles {
+    trace: Vec<LabelRect>,
+    groups: Vec<LabelRect>,
+    inset: i32,
+}
+
+priv fn label_obstacles(items: Vec<LabelCandidate>, gaps: Vec<i32>, move trace: Vec<LabelRect>, inset: i32) -> LabelObstacles {
+    let groups: Vec<LabelRect> = []
+    for i in 0..items.len() {
+        let item = items[i]
+        if item.cluster > 0 { groups.push(label_marker(item, std.num.max(item.cluster, gaps[i]))) }
+    }
+    if !groups.is_empty() {
+        for rect in trace { groups.push(rect) }
+    }
+    LabelObstacles { trace, groups, inset }
+}
+
 priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
-                    taken: Vec<LabelRect>, trace: Vec<LabelRect>, inset: i32) -> Option<LabelRect> needs { LabelText } {
+                    taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
     let .Some(t) = label_measure(b, g, v, item, gap) else { return .None }
-    let .Some(r) = label_anchors(item, t.size, gap, v, taken, trace, inset) else { return .None }
+    let preferred: Option<LabelRect> = if item.cluster > gap {
+        label_anchors(item, t.size, item.cluster, v, taken, avoid.groups, avoid.inset)
+    } else { .None }
+    let chosen = if preferred.is_some() { preferred }
+        else { label_anchors(item, t.size, gap, v, taken, avoid.trace, avoid.inset) }
+    let .Some(r) = chosen else { return .None }
     label_draw(b.c, b.l, item, r, t.ink, g.books[item.index])
     .Some(r)
 }
@@ -449,7 +493,7 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandida
 }
 
 priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: Active,
-                     move selection: LabelSelection, trace: Vec<LabelRect>) needs { LabelText } {
+                     move selection: LabelSelection, move trace: Vec<LabelRect>) needs { LabelText } {
     let items = selection.titles
     let gaps = Vec.from_fn(items.len()) { i => label_gap(items[i], g, v, f) }
     let taken: Vec<LabelRect> = []
@@ -470,17 +514,18 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     for marker in hubs { taken.push(marker) }
     let status = label_readout(brush, g, v, active, f, taken, trace)
     if status is .Some(r) { taken.push(r) }
+    let obstacles = label_obstacles(items, gaps, trace, inset)
     for i in hub_start..ordinary_start {
-        if label_title(brush, g, v, items[i], gaps[i], taken, trace, inset) is .Some(r) { taken.push(r) }
+        if label_title(brush, g, v, items[i], gaps[i], taken, obstacles) is .Some(r) { taken.push(r) }
     }
     if status is .Some(plate) {
-        if legend_draw(brush, v, plate, taken, trace) is .Some(r) { taken.push(r) }
+        if legend_draw(brush, v, plate, taken, obstacles.trace) is .Some(r) { taken.push(r) }
     }
     for i in ordinary_start..items.len() {
         if items[i].backed { taken.push(label_marker(items[i], gaps[i])) }
     }
     for i in ordinary_start..items.len() {
-        if label_title(brush, g, v, items[i], gaps[i], taken, trace, inset) is .Some(r) { taken.push(r) }
+        if label_title(brush, g, v, items[i], gaps[i], taken, obstacles) is .Some(r) { taken.push(r) }
     }
 }
 
