@@ -135,3 +135,19 @@ test "overview prefers an empty side to a title over an unrelated cloud" {
     }
     assert title_ink(p, v, 434, 180, 90, 40) > 30
 }
+
+test "rank only anchors with room for their leader" {
+    let v = View { w: 280, h: 400, zoom: 0.25 }
+    let item = LabelCandidate { index: 0, x: 140, y: 200, cluster: 28, backed: true }
+    let r = LabelRect { w: 160, h: 22 }
+    let neighbors: Vec<LabelRect> = [label_marker(LabelCandidate { x: 140, y: 178 }, 8),
+                     label_marker(LabelCandidate { x: 190, y: 222 }, 8)]
+    let occupied = Vec.filled(35 * 50, false)
+    for x in 9..25 { occupied[30 * 35 + x] = true }
+    let .Some(box_rect) = label_anchors(item, r, 34, v, [], neighbors, 2, occupied) else {
+        assert false
+        return
+    }
+    assert label_clear(label_leader(item, box_rect), neighbors)
+    assert box_rect.y == 234
+}

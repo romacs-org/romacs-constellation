@@ -231,6 +231,10 @@ priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
         if left < inset || left > right || top < inset || top > bottom { continue }
         let rect = LabelRect { x: left, y: top, w: size.w, h: size.h }
         if !label_clear(rect, taken) || !label_clear(rect, hubs) { continue }
+        if !occupied.is_empty() && gap == item.cluster + LEADER {
+            let stem = label_leader(item, rect)
+            if !label_inside(stem, v, inset) || !label_clear(stem, taken) || !label_clear(stem, hubs) { continue }
+        }
         let score = label_crowding(rect, v, occupied)
         // A single occupied cell may contain the outer leaf itself.
         if score <= 1 { return .Some(rect) }
@@ -485,8 +489,6 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
             let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset, avoid.occupied) else { continue }
             if offset > item.cluster {
                 let stem = label_leader(item, r)
-                if !label_inside(stem, v, avoid.inset) { continue }
-                if !label_clear(stem, taken) || !label_clear(stem, avoid.groups) { continue }
                 label_connect(b.c, stem, book, item.dim)
                 taken.push(stem)
             }
