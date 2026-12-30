@@ -236,6 +236,69 @@ test "overview names prominent groups in open cells after the large hubs" {
     assert crowded[2].index == 3
 }
 
+priv fn overview_groups(n: u64, rest: Point) -> (Catalog, Vec<Point>, Filter) {
+    let g = Catalog { names: Vec.filled(n, "Group"), books: Vec.filled(n, false), edges: [] }
+    let f = Filter { visible: Vec.filled(n, true), nearby: Vec.filled(n, false), degree: Vec.filled(n, 1), path: [] }
+    (g, Vec.filled(n, rest), f)
+}
+
+test "busy overview favors distinct large groups over an isolated small one" {
+    let n: u64 = 500
+    let v = View { w: 540, h: 270, zoom: 0.25 }
+    let (g, pos, f) = overview_groups(n, Point { x: 1040.0 })
+    let groups = [9u64, 32, 41, 60]
+    let offsets = [-720.0f64, 440.0, 640.0, 840.0]
+    for i in 0..groups.len() {
+        pos[i].x = offsets[i]
+        f.degree[i] = groups[i]
+    }
+    let busy = label_candidates(g, pos, v, Active {}, f)
+    assert busy.len() == 3
+    assert busy[0].index == 3 && busy[1].index == 2 && busy[2].index == 1
+    for i in groups.len()..n { f.visible[i] = false }
+    let open = label_candidates(g, pos, v, Active {}, f)
+    assert open.len() == 4 && open[3].index == 0
+}
+
+test "sparse overview keeps separate small groups within a title width" {
+    let n: u64 = 351
+    let v = View { w: 540, h: 270, zoom: 0.25 }
+    let (g, pos, f) = overview_groups(n, Point { x: 2000.0 })
+    let groups = [8u64, 10, 11, 17]
+    for i in 0..groups.len() {
+        pos[i].x = i.to_f64() * 200.0 - 300.0
+        f.degree[i] = groups[i]
+    }
+    let items = label_candidates(g, pos, v, Active {}, f)
+    assert items.len() == groups.len()
+    for i in 0..groups.len() { assert items[i].index == 3 - i }
+}
+
+test "overview tries a side anchor for a small group in a shallow view" {
+    let n: u64 = 351
+    let v = View { w: 300, h: 40, zoom: 0.25 }
+    let (g, pos, f) = overview_groups(n, Point { x: 2000.0 })
+    pos[0] = Point {}
+    f.degree[0] = 8
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+    assert title_ink(p, v, 156, 0, 140, 40) > 30
+}
+
+test "small overview titles paint the same backing and padding as hubs" {
+    let n: u64 = 351
+    let v = View { w: 300, h: 120, zoom: 0.25 }
+    let (g, pos, f) = overview_groups(n, Point { x: 2000.0 })
+    let hub: Vec<u8> = []
+    for degree in [50u64, 8, 24] {
+        f.degree[0] = degree
+        let gap = label_gap(LabelCandidate { index: 0 }, g, v, f)
+        pos[0] = Point { y: -gap.to_f64() / v.zoom }
+        let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+        assert title_ink(p, v, 100, 60, 100, 60) > 30
+        if degree == 50 { hub = p.clone() } else { assert p == hub }
+    }
+}
+
 test "overview falls back to a prominent title when the hovered neighbor fails density" {
     let n: u64 = 351
     let v = View { w: 360, h: 140, zoom: 0.3 }

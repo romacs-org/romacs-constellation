@@ -10,6 +10,7 @@ priv struct LabelCandidate {
     x: i32 = 0, y: i32 = 0,
     rank: u64 = 0,
     pinned: bool = false,
+    backed: bool = false,
     dim: bool = false,
     on_path: bool = false,
 }
@@ -56,11 +57,23 @@ priv fn label_in_view(x: f64, y: f64, v: View, i: u64, a: Active, book: bool, de
     label_intersects(x, y, v, reach)
 }
 
+priv fn label_grid(v: View, overview: bool) -> (u64, u64) {
+    // At overview, separate cluster centers before testing the actual title bounds.
+    if overview { return (std.num.max(v.w / 32, 1), std.num.max(v.h / 32, 1)) }
+    let pitch: u64 = if v.zoom < 0.45 { 180 } else if v.zoom < 1.1 { 116 } else { 72 }
+    (std.num.clamp(v.w / pitch, 1, 20), std.num.clamp(v.h * 2 / pitch, 1, 12))
+}
+
+priv fn label_density(v: View, overview: bool, visible: u64) -> Option<u64> {
+    if !overview { return .None }
+    // Count stars per title neighborhood even at the edge of a busy sky.
+    let area: u64 = 90 * 90
+    .Some(visible * area / std.num.max(v.w * v.h, area))
+}
+
 priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> LabelSelection {
     let overview = pos.len() > 350 && v.zoom < 0.45
-    let pitch: u64 = if v.zoom < 0.45 { 180 } else if v.zoom < 1.1 { 116 } else { 72 }
-    let columns = std.num.clamp(v.w / pitch, 1, 20)
-    let rows = std.num.clamp(v.h * 2 / pitch, 1, 12)
+    let (columns, rows) = label_grid(v, overview)
     let cells = Vec.from_fn(columns * rows) { _ => LabelCell {} }
     let result: Vec<LabelCandidate> = []
     let hubs: Vec<LabelRect> = []
@@ -68,6 +81,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
     let traced = if f.path.is_empty() { [] } else { Vec.filled(pos.len(), false) }
     for i in f.path { traced[i] = true }
     let pins = 0u64
+    let visible = 0u64
     for i in 0..pos.len() {
         if !f.visible[i] { continue }
         let x = (pos[i].x - v.center.x) * v.zoom + v.w.to_f64() * 0.5
@@ -85,13 +99,15 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         if !label_in_view(x, y, v, i, a, g.books[i], f.degree[i]) { continue }
         let slot = 0u64
         if !pinned {
+            visible += 1
             slot = y.floor().to_u64() * rows / v.h * columns + x.floor().to_u64() * columns / v.w
             cells[slot].count += 1
             if (overview && f.degree[i] < OVERVIEW_DEGREE) || g.names[i].is_empty() { continue }
         }
         let on_path = !traced.is_empty() && traced[i]
         let dim = active && !pinned && !f.nearby[i] && !on_path
-        let item = LabelCandidate { index: i, x: x.round().to_i32(), y: y.round().to_i32(), rank, pinned, dim, on_path }
+        let item = LabelCandidate { index: i, x: x.round().to_i32(), y: y.round().to_i32(),
+                                    rank, pinned, dim, on_path, backed: overview || rank >= HUB_RANK }
         if rank >= HUB_RANK { result.push(item) }
         if pinned { pins += 1; continue }
         if cells[slot].best.index == NONE || cells[slot].best.rank < rank {
@@ -102,16 +118,19 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
             if old == NONE || f.degree[old] < f.degree[i] { cells[slot].highest_degree = item }
         }
     }
-    let titles = label_shortlist(move result, cells, f, overview, pins)
+    let titles = label_shortlist(move result, cells, f, label_density(v, overview, visible), pins)
     LabelSelection { titles, active_obstacles: hubs }
 }
 
 priv fn label_shortlist(move result: Vec<LabelCandidate>, cells: Vec<LabelCell>, f: Filter,
-                        overview: bool, pins: u64) -> Vec<LabelCandidate> {
+                        density: Option<u64>, pins: u64) -> Vec<LabelCandidate> {
     for cell in cells {
         for item in [cell.best, cell.highest_degree] {
             if item.index == NONE || item.rank >= HUB_RANK { break }
-            if overview && cell.count > 2 * f.degree[item.index] { continue }
+            if density is .Some(mean) {
+                let count = if f.nearby[item.index] { cell.count } else { std.num.max(cell.count, mean) }
+                if count > 2 * f.degree[item.index] { continue }
+            }
             result.push(item)
             break
         }
@@ -149,7 +168,7 @@ priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
     let y = center.y
     let anchors = [(x, item.y + gap), (x, item.y - gap - size.h),
                    (item.x + gap, y), (item.x - gap - size.w, y)]
-    let count: u64 = if item.pinned || item.rank >= HUB_RANK { 4 } else { 2 }
+    let count: u64 = if item.pinned || item.backed { 4 } else { 2 }
     for i in 0..count {
         let (left, top) = anchors[i]
         if left < inset || left > right || top < inset || top > bottom { continue }
@@ -264,14 +283,14 @@ priv fn label_plate(c: LabelContext, r: LabelRect, book: bool) needs { LabelText
 }
 
 priv fn label_draw(c: LabelContext, l: LabelLayout, item: LabelCandidate, box_rect: LabelRect, ink: LabelRect, book: bool) needs { LabelText } {
-    let inset: i32 = if item.pinned { 17 } else if item.rank >= HUB_RANK { 8 } else { 4 }
+    let inset: i32 = if item.pinned { 17 } else if item.backed { 8 } else { 4 }
     let x = (box_rect.x + inset - ink.x).to_f64()
     let y = (box_rect.y + (box_rect.h - ink.h) / 2 - ink.y).to_f64()
     if item.pinned {
         label_plate(c, box_rect, book)
         LabelText.color(c, 0.96, 0.99, 1.0, 1.0)
     } else {
-        if item.rank >= HUB_RANK {
+        if item.backed {
             LabelText.color(c, 0.01, 0.035, 0.07, 0.78)
             label_background(c, box_rect)
         }
@@ -334,7 +353,7 @@ priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
     let i = item.index
     if g.names[i].is_empty() { return .None }
     LabelText.select(b.l, if item.rank >= 4 && !item.dim { b.strong } else { b.normal })
-    let pad: i32 = if item.pinned { 28 } else if item.rank >= HUB_RANK { 16 } else { 8 }
+    let pad: i32 = if item.pinned { 28 } else if item.backed { 16 } else { 8 }
     let limit: i32 = if item.pinned { 400 } else if v.zoom > 1.1 { 220 } else { 146 }
     let width = std.num.min(limit, v.w.to_i32() - pad - 8)
     if width < 16 { return .None }
