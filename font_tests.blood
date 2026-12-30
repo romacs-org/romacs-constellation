@@ -1,5 +1,9 @@
 namespace stars
 
+priv fn label_candidates(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> Vec<LabelCandidate> {
+    label_scan(g, pos, v, a, f).titles
+}
+
 test "labels reserve both active titles at viewport corners" {
     let v = View { w: 200, h: 96 }
     let size = LabelRect { w: 184, h: 28 }
@@ -156,4 +160,288 @@ test "the visible tip of a clipped Library diamond is both pickable and labelled
     pos[0].x -= 2.0
     assert gesture_pick(v, Point { y: 0.5 }, pos, g.books, f) == NONE
     assert label_candidates(g, pos, v, Active { hover: i }, f).is_empty()
+}
+
+priv fn title_pixels(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> Vec<u8> needs { LabelText } {
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    labels(mut pixels, g, pos, v, a, f)
+    pixels
+}
+
+priv fn title_ink(p: Vec<u8>, v: View, x: u64, y: u64, w: u64, h: u64) -> u64 {
+    let bright = 0u64
+    for j in y..(y + h) {
+        for i in x..(x + w) {
+            if p[4 * (j * v.w + i) + 2] > 128 { bright += 1 }
+        }
+    }
+    bright
+}
+
+test "overview paints 50 link titles but suppresses 49 and unnamed hubs" {
+    let n: u64 = 351
+    let g = Catalog { names: Vec.filled(n, "Atlas"), books: Vec.filled(n, false), edges: [] }
+    let pos = Vec.filled(n, Point {})
+    let f = Filter { visible: Vec.filled(n, true), nearby: Vec.filled(n, false), degree: Vec.filled(n, 49), path: [] }
+    f.nearby[0] = true
+    f.degree[1] = 50
+    f.degree[2] = 283
+    g.names[2] = ""
+    for zoom in [GESTURE_MIN_ZOOM, 0.3, 1.0, GESTURE_MAX_ZOOM] {
+        let v = View { w: 300, h: 140, zoom }
+        let items = label_candidates(g, pos, v, Active {}, f)
+        assert items.len() == 1 && items[0].index == 1 && !items[0].pinned
+        let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+        assert title_ink(p, v, 110, 70, 80, 60) > 30
+    }
+    f.degree[1] = 49
+    let v = View { w: 300, h: 140, zoom: 0.3 }
+    assert label_candidates(g, pos, v, Active {}, f).is_empty()
+}
+
+test "two separated hubs in one cell both paint ahead of a nearby note" {
+    let v = View { w: 300, h: 140, zoom: 0.4 }
+    let g = Catalog { names: ["Near", "Atlas", "Orion"], books: [false, false, true], edges: [] }
+    let f = Filter { visible: [true, true, true], nearby: [true, false, false], degree: [49, 50, 283], path: [] }
+    let pos: Vec<Point> = [Point {}, Point { x: -180.0 }, Point { x: 180.0 }]
+    let items = label_candidates(g, pos, v, Active {}, f)
+    assert items.len() == 2 && items[0].index == 2 && items[1].index == 1
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+    assert title_ink(p, v, 40, 70, 76, 52) > 30
+    assert title_ink(p, v, 184, 70, 76, 52) > 30
+}
+
+test "coincident hubs respect the label budget and stable ties" {
+    let n: u64 = 1000
+    let v = View { w: 192, h: 100, zoom: 0.2 }
+    let a = Active { selected: 999, hover: 998 }
+    let g = Catalog { names: Vec.filled(n, "Atlas"), books: Vec.filled(n, false), edges: [] }
+    let pos = Vec.filled(n, Point {})
+    let f = Filter { visible: Vec.filled(n, true), nearby: Vec.filled(n, false), degree: Vec.filled(n, 50), path: [] }
+    f.degree[997] = 283
+    let items = label_candidates(g, pos, v, a, f)
+    assert items.len() == 242 && items[241].index == 238
+    assert label_candidates(g, pos, v, Active {}, f).len() == 240
+    assert items[0].index == 999 && items[1].index == 998
+    assert items[2].index == 997 && items[3].index == 0
+    let p = provide { LabelText } { title_pixels(g, pos, v, a, f) }
+    assert title_ink(p, v, 0, 0, 192, 100) > 60
+    assert p[4 * (50 * v.w + 96) + 3] == 0
+}
+
+priv fn legend_run(p: Vec<u8>, v: View, y: u64, book: bool) -> u64 {
+    let run = 0u64
+    let widest = 0u64
+    for x in 440..784 {
+        let i = 4 * (y * v.w + x)
+        let match_key = if book { p[i + 2] > 225 && p[i] < 135 } else { p[i + 1] > 200 && p[i + 2] < 140 }
+        run = if match_key { run + 1 } else { 0 }
+        widest = std.num.max(widest, run)
+    }
+    widest
+}
+
+test "legend paints both keys and scale beside status and yields to tiny views" {
+    let g = Catalog { names: [], books: [], edges: [] }
+    let f = project(g, Active {})
+    let v = View { w: 800, h: 400 }
+    let p = provide { LabelText } { title_pixels(g, [], v, Active {}, f) }
+    let circle = legend_run(p, v, 368, false)
+    let diamond = legend_run(p, v, 368, true)
+    assert circle >= 7 && diamond >= 9
+    assert legend_run(p, v, 365, false) >= circle - 2
+    assert legend_run(p, v, 365, true) <= diamond - 3
+    assert title_ink(p, v, 650, 352, 128, 32) > 120
+    assert title_ink(p, v, 16, 352, 180, 32) > 60
+    for tiny in [View { w: 359, h: 240 }, View { w: 640, h: 100 }] {
+        let empty = provide { LabelText } { title_pixels(g, [], tiny, Active {}, f) }
+        assert title_ink(empty, tiny, 0, 0, tiny.w, tiny.h) == 0
+    }
+}
+
+test "high zoom active book leaves room around its outermost tip" {
+    let v = View { w: 320, h: 180, zoom: GESTURE_MAX_ZOOM }
+    let g = Catalog { names: ["Atlas"], books: [true], edges: [] }
+    let f = Filter { visible: [true], nearby: [false], degree: [283], path: [] }
+    let tip = pick_reach(marker_radius(star_radius(283, v.zoom), true), true)
+    for a in [Active { selected: 0 }, Active { hover: 0 }] {
+        let p = provide { LabelText } { title_pixels(g, [Point {}], v, a, f) }
+        for y in 90..(90 + tip.ceil().to_u64() + 8) {
+            assert p[4 * (y * v.w + 160) + 3] == 0
+        }
+        assert title_ink(p, v, 100, 90, 120, 88) > 30
+    }
+}
+
+test "nearby hub backings avoid each other's markers" {
+    let v = View { w: 300, h: 140, zoom: 0.4 }
+    let g = Catalog { names: ["Atlas", "Orion"], books: [false, true], edges: [] }
+    let f = Filter { visible: [true, true], nearby: [false, false], degree: [100, 99], path: [] }
+    let pos: Vec<Point> = [Point {}, Point { x: 30.0, y: 40.0 }]
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+    assert p[4 * (86 * v.w + 162) + 3] == 0
+    assert title_ink(p, v, 110, 30, 80, 40) > 30
+    assert title_ink(p, v, 122, 86, 80, 48) > 30
+}
+
+test "legend yields its corner to active markers and hub titles before ordinary labels" {
+    let v = View { w: 800, h: 400 }
+    let g = Catalog { names: ["Orion"], books: [true], edges: [] }
+    let f = Filter { visible: [true], nearby: [true], degree: [50], path: [] }
+    let pos: Vec<Point> = [Point { x: 235.0, y: 138.0 }]
+    let hub = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+    assert title_ink(hub, v, 540, 16, 240, 32) > 120
+    assert title_ink(hub, v, 600, 346, 70, 32) > 30
+    f.degree[0] = 49
+    let ordinary = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+    assert title_ink(ordinary, v, 540, 16, 240, 32) == 0
+    assert title_ink(ordinary, v, 540, 352, 240, 32) > 120
+    g.names[0] = ""
+    pos[0].y = 168.0
+    for a in [Active { selected: 0 }, Active { hover: 0 }] {
+        let p = provide { LabelText } { title_pixels(g, pos, v, a, f) }
+        assert p[4 * (368 * v.w + 635) + 3] == 0
+        assert title_ink(p, v, 540, 16, 240, 32) > 120
+    }
+}
+
+test "ordinary title moves above its note to leave a neighboring hub clear" {
+    let v = View { w: 300, h: 140 }
+    let g = Catalog { names: ["Atlas", "Orion"], books: [false, false], edges: [] }
+    let f = Filter { visible: [true, true], nearby: [false, true], degree: [50, 49], path: [] }
+    let pos: Vec<Point> = [Point {}, Point { y: -28.0 }]
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+    assert title_ink(p, v, 110, 0, 80, 42) > 30
+    assert title_ink(p, v, 110, 42, 80, 36) == 0
+    assert title_ink(p, v, 110, 78, 80, 50) > 30
+}
+
+priv fn traced_frame(x: f64, title: str) -> Vec<u8> needs { LabelText } {
+    let v = View { w: 800, h: 400 }
+    let g = Catalog { names: ["Atlas", title.clone()], books: [false, false], edges: [Edge { a: 0, b: 1 }] }
+    let pos: Vec<Point> = [Point {}, Point { x, y: 164.0 }]
+    let a = Active { selected: 0, start: 1, depth: 1 }
+    let f = project(g, a)
+    assert f.path.len() == 2 && f.path[0] == 1
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, a, f, 0.0)
+    let p = sky.clone()
+    labels(mut p, g, pos, v, a, f)
+    let center = (400.0 + x).to_u64()
+    for y in 360..369 {
+        for col in (center - 4)..(center + 5) {
+            let i = 4 * (y * v.w + col)
+            for k in 0..3 { assert p[i + k] == sky[i + k] }
+        }
+    }
+    p
+}
+
+test "legend relocates around the traced start in the composed graph" {
+    let p = provide { LabelText } { traced_frame(235.0, "Orion") }
+    assert legend_run(p, View { w: 800, h: 400 }, 32, true) >= 9
+}
+
+test "status relocates around an unnamed traced start with no label candidate" {
+    let p = provide { LabelText } { traced_frame(-300.0, "") }
+    assert title_ink(p, View { w: 800, h: 400 }, 16, 16, 240, 32) > 120
+}
+
+test "active titles prefer open space above a neighboring Library hub" {
+    let v = View { w: 300, h: 140 }
+    let g = Catalog { names: ["Atlas", "Orion"], books: [false, true], edges: [] }
+    let f = Filter { visible: [true, true], nearby: [true, true], degree: [1, 50], path: [] }
+    let pos: Vec<Point> = [Point {}, Point { y: 26.0 }]
+    for a in [Active { selected: 0 }, Active { hover: 0 }] {
+        let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+        paint(mut sky, g, pos, v, a, f, 0.0)
+        let p = sky.clone()
+        provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+        let i = 4 * (96 * v.w + 150)
+        for k in 0..3 { assert p[i + k] == sky[i + k] }
+        assert title_ink(p, v, 110, 10, 80, 46) > 30
+    }
+}
+
+test "active title keeps its only available spot when it overlaps a hub" {
+    let v = View { w: 120, h: 72 }
+    let item = LabelCandidate { x: 60, y: 12, pinned: true }
+    let size = LabelRect { w: 106, h: 28 }
+    let hub = LabelRect { x: 54, y: 28, w: 12, h: 12 }
+    let title = LabelTitle { item, size, gap: 14, ink: LabelRect {} }
+    let r = label_positions([title], v, [label_marker(item, 14)], [hub])[0] ?? LabelRect {}
+    assert r.w == 106 && r.y == 26
+}
+
+test "moving Atlas around a Library hub preserves the full width Orion hover" {
+    let v = View { w: 300, h: 96 }
+    let g = Catalog {
+        names: ["Atlas", "Orion, the winter constellation of the northern sky", "Library"],
+        books: [false, false, true], edges: [],
+    }
+    let pos: Vec<Point> = [Point { y: 2.0 }, Point { x: 70.0, y: 30.0 }, Point { y: 34.0 }]
+    let a = Active { selected: 0, hover: 1 }
+    let f = Filter { path: [], degree: [1, 1, 50], visible: [true, true, true], nearby: [true, true, true] }
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, a, f, 0.0)
+    let p = sky.clone()
+    provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+    assert title_ink(p, v, 16, 6, 100, 30) > 90
+    assert title_ink(p, v, 180, 6, 100, 30) > 90
+    assert title_ink(p, v, 166, 36, 60, 26) > 40
+    for y in 72..93 {
+        let i = 4 * (y * v.w + 150)
+        for k in 0..3 { assert p[i + k] == sky[i + k] }
+    }
+}
+
+test "active title avoids a Library hub below the title budget cutoff" {
+    let v = View { w: 800, h: 400 }
+    let a = Active { selected: 0 }
+    let n: u64 = 242
+    let pos = Vec.filled(n, Point { x: -300.0 })
+    pos[0] = Point {}
+    pos[1] = Point { y: 26.0 }
+    let g = Catalog { names: Vec.filled(n, "Orion"), books: Vec.filled(n, false), edges: [] }
+    g.names[0] = "Atlas"
+    g.books[1] = true
+    let f = Filter { path: [], degree: Vec.filled(n, 51), visible: Vec.filled(n, true), nearby: Vec.filled(n, true) }
+    f.degree[0] = 1
+    f.degree[1] = 50
+    let items = label_candidates(g, pos, v, a, f)
+    assert items.len() == 241 && items[0].index == 0 && items[240].index == 241
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, a, f, 0.0)
+    for name in ["Orion", ""] {
+        g.names[1] = name.clone()
+        let p = sky.clone()
+        provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+        let i = 4 * (226 * v.w + 400)
+        for k in 0..3 { assert p[i + k] == sky[i + k] }
+        assert title_ink(p, v, 360, 152, 80, 36) > 40
+    }
+}
+
+test "long active Library titles fit beside the full ring in a shallow viewport" {
+    let g = Catalog { names: ["Orion, the winter constellation of the northern sky"], books: [true], edges: [] }
+    let pos: Vec<Point> = [Point {}]
+    let f = Filter { path: [], degree: [50], visible: [true], nearby: [true] }
+    for zoom in [1.0f64, 3.0] {
+        let v = View { w: 300, h: 96, zoom }
+        let radius = marker_radius(star_radius(50, zoom), true)
+        let reach = label_active_reach(radius, true, true).ceil().to_u64() + 2
+        for a in [Active { selected: 0 }, Active { hover: 0 }] {
+            let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+            paint(mut sky, g, pos, v, a, f, 0.0)
+            let p = sky.clone()
+            provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+            assert title_ink(p, v, 190, 32, 108, 32) > 100
+            for y in (48 - reach)..(49 + reach) {
+                for x in (150 - reach)..(151 + reach) {
+                    let i = 4 * (y * v.w + x)
+                    for k in 0..3 { assert p[i + k] == sky[i + k] }
+                }
+            }
+        }
+    }
 }
