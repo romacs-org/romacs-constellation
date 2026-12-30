@@ -301,3 +301,23 @@ priv fn label_shortlist(move result: Vec<LabelCandidate>, cells: Vec<LabelCell>,
     if result.len() > limit { result = Vec.from_fn(limit) { i => result[i] } }
     result
 }
+
+// Allow the ring, the arrow tip five pixels past it, and its antialiased wings.
+priv fn label_trace_gap(radius: f64, book: bool) -> i32 {
+    ring_radius(radius, book).ceil().to_i32() + 13
+}
+
+priv fn label_trace(g: Catalog, pos: Vec<Point>, v: View, f: Filter) -> Vec<LabelRect> {
+    let trace: Vec<LabelRect> = []
+    for i in f.path {
+        if !f.visible[i] { continue }
+        let x = (pos[i].x - v.center.x) * v.zoom + v.w.to_f64() * 0.5
+        let y = (pos[i].y - v.center.y) * v.zoom + v.h.to_f64() * 0.5
+        let radius = marker_radius(star_radius(f.degree[i], v.zoom), g.books[i])
+        let gap = label_trace_gap(radius, g.books[i])
+        if !label_intersects(x, y, v, gap.to_f64()) { continue }
+        let item = LabelCandidate { x: x.round().to_i32(), y: y.round().to_i32() }
+        trace.push(label_marker(item, gap))
+    }
+    trace
+}

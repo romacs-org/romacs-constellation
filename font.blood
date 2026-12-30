@@ -236,26 +236,6 @@ priv fn label_marker(item: LabelCandidate, gap: i32) -> LabelRect {
     LabelRect { x: item.x - gap, y: item.y - gap, w: 2 * gap, h: 2 * gap }
 }
 
-// Allow the ring, the arrow tip five pixels past it, and its antialiased wings.
-priv fn label_trace_gap(radius: f64, book: bool) -> i32 {
-    ring_radius(radius, book).ceil().to_i32() + 13
-}
-
-priv fn label_trace(g: Catalog, pos: Vec<Point>, v: View, f: Filter) -> Vec<LabelRect> {
-    let trace: Vec<LabelRect> = []
-    for i in f.path {
-        if !f.visible[i] { continue }
-        let x = (pos[i].x - v.center.x) * v.zoom + v.w.to_f64() * 0.5
-        let y = (pos[i].y - v.center.y) * v.zoom + v.h.to_f64() * 0.5
-        let radius = marker_radius(star_radius(f.degree[i], v.zoom), g.books[i])
-        let gap = label_trace_gap(radius, g.books[i])
-        if !label_intersects(x, y, v, gap.to_f64()) { continue }
-        let item = LabelCandidate { x: x.round().to_i32(), y: y.round().to_i32() }
-        trace.push(label_marker(item, gap))
-    }
-    trace
-}
-
 @derive(Copy)
 priv struct LabelBrush {
     c: LabelContext, l: LabelLayout, normal: LabelFont, strong: LabelFont,
@@ -343,23 +323,24 @@ priv fn label_connect(c: LabelContext, stem: LabelRect, book: bool, item: LabelC
 }
 
 priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
-                    mut taken: Vec<LabelRect>, avoid: LabelObstacles) needs { LabelText } {
-    let .Some(t) = label_measure(b, g, v, item, gap) else { return }
+                    mut taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
+    let .Some(t) = label_measure(b, g, v, item, gap) else { return .None }
     let book = g.books[item.index]
     let caption = if item.direction is .None { side_caption(t, v, taken, avoid.markers) }
                   else { marker_caption(g, v, t, taken, avoid) }
     if caption is .Some(choice) {
-        landmark_line(b, item, choice.stem)
+        if item.direction is .None { landmark_line(b, item, choice.stem) }
+        else { marker_line(b, t, choice.rect) }
         label_draw(b.c, b.l, item, choice.rect, t.ink, book)
         taken.push(choice.rect)
         taken.push(stem_bounds(choice.stem))
-        return
+        return .Some(choice.rect)
     }
     if item.cluster > gap {
         for offset in [item.cluster + LEADER, item.cluster] {
             let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset, avoid.occupied) else { continue }
             let covered = label_crowding(r, v, avoid.occupied)
-            if item.rank < HUB_RANK && !item.on_path && covered >= 4 { return }
+            if item.rank < HUB_RANK && !item.on_path && covered >= 4 { return .None }
             if offset > item.cluster {
                 let stem = label_leader(item, r)
                 label_connect(b.c, stem, book, item)
@@ -367,14 +348,14 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
             }
             label_draw(b.c, b.l, item, r, t.ink, book)
             taken.push(r)
-            return
+            return .Some(r)
         }
     }
     draw_anchored(b, g, v, t, mut taken, avoid)
 }
 
 priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
-                      mut taken: Vec<LabelRect>, avoid: LabelObstacles) needs { LabelText } {
+                      mut taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
     let item = t.item
     let gap = t.gap
     let book = g.books[item.index]
@@ -396,21 +377,26 @@ priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
         target = label_anchors(anchor, t.size, clearance, v, taken, avoid.markers, avoid.inset, avoid.occupied)
     }
     if target is .Some(r) {
-        if minor && label_crowding(r, v, avoid.occupied) > 0 { return }
-        if linked {
+        if minor && label_crowding(r, v, avoid.occupied) > 0 { return .None }
+        if !(item.direction is .None) { marker_line(b, t, r) }
+        else if linked {
             let stem = label_leader(anchor, r)
             label_connect(b.c, stem, book, anchor)
             taken.push(stem)
         }
         label_draw(b.c, b.l, item, r, t.ink, book)
         taken.push(r)
+        return .Some(r)
     } else if linked && !minor {
         // A tight pair of hubs can leave room only for the title itself.
         if label_anchors(item, t.size, gap, v, taken, avoid.markers, avoid.inset, avoid.occupied) is .Some(r) {
+            if !(item.direction is .None) { marker_line(b, t, r) }
             label_draw(b.c, b.l, item, r, t.ink, book)
             taken.push(r)
+            return .Some(r)
         }
     }
+    .None
 }
 
 priv fn label_positions(titles: Vec<LabelTitle>, v: View, markers: Vec<LabelRect>,
@@ -496,20 +482,23 @@ priv fn measure_pins(b: LabelBrush, layouts: [LabelLayout], g: Catalog, v: View,
     titles
 }
 
+@derive(Copy)
+priv enum PinReadout { Standard, Hint, Deferred(LabelRect) }
+
 priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
                      avoid: Vec<LabelRect>, f: Filter,
-                     obstacles: LabelObstacles, preview: bool) -> (Vec<LabelRect>, bool) needs { LabelText } {
+                     obstacles: LabelObstacles, preview: bool) -> (Vec<LabelRect>, PinReadout) needs { LabelText } {
     let second = if stack.pins.len() == 2 { label_layout(b.c) } else { b.l }
     defer { if stack.pins.len() == 2 { LabelText.unref(second) } }
     let layouts = [b.l, second]
     let titles = measure_pins(b, layouts, g, v, stack, f)
     if preview && titles.len() == 1 {
         let t = titles[0]
-        if preview_hint(b, g, v, t, f, avoid, obstacles) is .Some(rect) { return ([rect], true) }
+        if preview_hint(b, g, v, t, f, avoid, obstacles) is .Some(rect) { return ([rect], .Hint) }
         if marker_caption(g, v, t, avoid, obstacles) is .Some(choice) {
-            landmark_line(b, t.item, choice.stem)
+            marker_line(b, t, choice.rect)
             label_draw(b.c, b.l, t.item, choice.rect, t.ink, g.books[t.item.index])
-            return ([choice.rect], false)
+            return ([choice.rect], .Standard)
         }
     }
     let positions = label_positions(titles, v, stack.pins, avoid, obstacles.inset)
@@ -524,19 +513,22 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
         if titles.len() == 2 && positions[1] is .Some(second) { reserved.push(pin_clearance(second)) }
         if side_caption(titles[0], v, reserved, avoid) is .Some(choice) {
             positions[0] = .Some(choice.rect)
-            landmark_line(b, titles[0].item, choice.stem)
             placed.push(stem_bounds(choice.stem))
         }
     }
     for i in 0..titles.len() {
         let .Some(r) = positions[i] else { continue }
-        // The footer still names the hovered item when every anchor is blocked.
-        if preview && readout_fits(v) && !label_clear(r, avoid) { continue }
         let t = titles[i]
+        let direct = stack.pins.len() == 1 && !obstacles.preferred.is_empty() && overview_scale(g.names.len(), v)
+        if preview || (direct && !label_clear(r, avoid)) {
+            if nearby_caption(t, v, avoid, obstacles) is .Some(choice) { r = choice.rect }
+            else if preview && !label_clear(r, avoid) { return ([], .Deferred(r)) }
+        }
+        if !g.groups.id.is_empty() && f.path.is_empty() { marker_line(b, t, r) }
         label_draw(b.c, layouts[i], t.item, r, t.ink, g.books[t.item.index])
         placed.push(r)
     }
-    (placed, false)
+    (placed, .Standard)
 }
 
 priv fn reserve_minor(mut avoid: LabelObstacles, items: Vec<LabelCandidate>, gaps: Vec<i32>, start: u64) {
@@ -567,11 +559,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     let (placed, hint) = label_active(brush, g, v, stack, avoid, f, obstacles, preview)
     let taken = stack.pins.clone()
     if preview { taken[0] = preview_bounds(stack.items[0], g, v, f) }
-    for r in placed {
-        if !g.groups.id.is_empty() {
-            taken.push(pin_clearance(r))
-        } else { taken.push(r) }
-    }
+    for r in placed { taken.push(if g.groups.id.is_empty() { r } else { pin_clearance(r) }) }
     if active.browsing == NONE { for marker in stack.hubs { taken.push(marker) } }
     let margins: Vec<LabelRect> = if preview { [stack.pins[0]] } else { [] }
     for item in selection.endpoints {
@@ -580,6 +568,14 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     }
     let status = landmark_readout(brush, g, v, active, f, taken, trace, plans, hint)
     if status is .Some(r) { taken.push(r) }
+    else if hint is .Deferred(r) {
+        let item = stack.items[0]
+        if label_measure(brush, g, v, item, stack.gaps[0]) is .Some(t) {
+            marker_line(brush, t, r)
+            label_draw(brush.c, brush.l, item, r, t.ink, g.books[item.index])
+            taken.push(pin_clearance(r))
+        }
+    }
     if active.browsing != NONE {
         if status is .Some(plate) {
             if legend_draw(brush, v, plate, taken, trace, true) is .Some(r) { taken.push(r) }
@@ -713,9 +709,9 @@ priv fn readout_fits(v: View) -> bool {
 }
 
 priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
-                      taken: Vec<LabelRect>, trace: Vec<LabelRect>, hint: bool) -> Option<LabelRect> needs { LabelText } {
+                      taken: Vec<LabelRect>, trace: Vec<LabelRect>, hint: PinReadout) -> Option<LabelRect> needs { LabelText } {
     if !readout_fits(v) { return .None }
-    if hint {
+    if hint is .Hint {
         let pause = if a.paused { "   ·   Paused" } else { "" }
         if v.w >= 480 {
             let text = "Click to select   ·   Scroll to zoom$pause"
@@ -736,6 +732,9 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
     if counts != text {
         let plate = place_readout(b, v, a, taken, trace, grouped, text, true)
         if plate.is_some() { return plate }
+    }
+    if hint is .Deferred(_) {
+        return place_readout(b, v, a, taken, trace, true, marker_name(g, a.hover), false)
     }
     if marker {
         LabelText.ellipsis(b.l, 3)
