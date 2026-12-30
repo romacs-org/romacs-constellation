@@ -186,8 +186,18 @@ priv fn arrow_clearance(s: Star) -> f64 {
     else { marker_extent(s.radius, s.book) + 1.0 }
 }
 
-priv fn spoke_inset(s: Star) -> f64 {
-    if s.spokes > 16 { arrow_clearance(s) } else { 0.0 }
+priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, room: f64, trail: bool) {
+    let end = arrow_clearance(b)
+    // Each wing pair needs about six pixels of circumference at the tip.
+    let crowded = !trail && b.incoming.to_f64() > end
+    let offset = if crowded { end + 0.4 * room } else { end }
+    let scale = if crowded { 0.75 } else { 1.0 }
+    let alpha = if crowded { 0.72 } else { 0.96 }
+    let tip = Point { x: b.at.x - u.x * offset, y: b.at.y - u.y * offset }
+    let back = Point { x: tip.x - 4.5 * scale * u.x, y: tip.y - 4.5 * scale * u.y }
+    let wing = 2.5 * scale
+    stroke(mut p, v, tip, Point { x: back.x + u.y * wing, y: back.y - u.x * wing }, c, alpha)
+    stroke(mut p, v, tip, Point { x: back.x - u.y * wing, y: back.y + u.x * wing }, c, alpha)
 }
 
 priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, trail: bool) {
@@ -197,24 +207,19 @@ priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, tra
     if len == 0.0 { return }
     let ux = dx / len
     let uy = dy / len
-    let end = arrow_clearance(b)
-    let inset_a = spoke_inset(a)
-    let inset_b = spoke_inset(b)
-    if len <= inset_a + inset_b { return }
+    let room = len - arrow_clearance(a) - arrow_clearance(b) - 5.0
+    let crowded_a = a.spokes > 16
+    let crowded_b = b.spokes > 16
+    let inset_a = if room >= 0.0 && crowded_a { arrow_clearance(a) } else { 0.0 }
+    let inset_b = if room >= 0.0 && crowded_b { arrow_clearance(b) } else { 0.0 }
     let from = Point { x: a.at.x + ux * inset_a, y: a.at.y + uy * inset_a }
     let to = Point { x: b.at.x - ux * inset_b, y: b.at.y - uy * inset_b }
-    let alpha = if trail || inset_a + inset_b == 0.0 { 0.96 } else { 0.58 }
+    let alpha = if trail || !(crowded_a || crowded_b) { 0.96 } else { 0.58 }
     stroke(mut p, v, from, to, c, alpha)
+    if room >= 0.0 { arrowhead(mut p, v, b, Point { x: ux, y: uy }, c, room, trail) }
     let start = marker_extent(a.radius, a.book).max(inset_a)
     let stop = len - marker_extent(b.radius, b.book).max(inset_b)
     if stop - start < 6.0 { return }
-    // A wing pair needs about six pixels of circumference at the tip.
-    if (trail || b.incoming.to_f64() <= end) && len >= arrow_clearance(a) + end + 5.0 {
-        let tip = Point { x: b.at.x - ux * end, y: b.at.y - uy * end }
-        let back = Point { x: tip.x - 4.5 * ux, y: tip.y - 4.5 * uy }
-        stroke(mut p, v, tip, Point { x: back.x + uy * 2.5, y: back.y - ux * 2.5 }, c, 0.96)
-        stroke(mut p, v, tip, Point { x: back.x - uy * 2.5, y: back.y + ux * 2.5 }, c, 0.96)
-    }
     let t = phase - phase.floor()
     let dist = start.lerp(stop, t)
     let at = Point { x: a.at.x + ux * dist, y: a.at.y + uy * dist }

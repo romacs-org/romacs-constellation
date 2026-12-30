@@ -172,7 +172,33 @@ test "a fifty-link body outweighs either thirty-six-link shape" {
     }
 }
 
-priv fn spokes(visible: u64, incoming: u64, time: f64) -> Vec<u8> {
+priv fn body_area(degree: u64, zoom: f64, book: bool, at: Point) -> f64 {
+    let v = View { w: 64, h: 64, zoom }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    // Blue is 255 throughout a pearl body. Over black without a halo it measures
+    // coverage, including partial edges that a cutoff rounds away a row at a time.
+    let radius = marker_radius(star_radius(degree, zoom), book)
+    jewel(mut p, v, at, radius, book, PEARL, 1.0, 0.0, 0.0)
+    let sum = 0u64
+    for i in 0..(v.w * v.h) { sum += p[i * 4].to_u64() }
+    sum.to_f64() / 255.0
+}
+
+test "equal-degree shapes have comparable areas and fifty links outweigh thirty-six" {
+    for zoom in [0.1f64, 0.4, 0.65, 1.0, 2.0, 16.0] {
+        for at in [Point { x: 32.0, y: 32.0 }, Point { x: 32.5, y: 32.5 }, Point { x: 32.25, y: 32.7 }] {
+            let note36 = body_area(36, zoom, false, at)
+            let note50 = body_area(50, zoom, false, at)
+            let book36 = body_area(36, zoom, true, at)
+            let book50 = body_area(50, zoom, true, at)
+            assert (book36 / note36 - 1.0).abs() < 0.06
+            assert (book50 / note50 - 1.0).abs() < 0.06
+            assert note36.max(book36) < note50.min(book50)
+        }
+    }
+}
+
+priv fn spokes(visible: u64, incoming: u64, time: f64, reciprocal: bool, start: u64) -> Vec<u8> {
     let v = View { w: 256, h: 256, zoom: 16.0 }
     let g = Catalog {
         names: Vec.filled(51, "Star"), books: Vec.filled(51, false),
@@ -180,13 +206,14 @@ priv fn spokes(visible: u64, incoming: u64, time: f64) -> Vec<u8> {
             if i < incoming { Edge { a: i + 1, b: 0 } } else { Edge { a: 0, b: i + 1 } }
         },
     }
+    if reciprocal { g.edges.push(Edge { a: 0, b: 1 }) }
     g.books[0] = true
     let pos: Vec<Point> = [Point {}]
     for i in 0..50 {
         let angle = i.to_f64() * 6.283185 / 50.0
         pos.push(Point { x: 6.0 * std.f64.cos(angle), y: 6.0 * std.f64.sin(angle) })
     }
-    let a = Active { selected: 0 }
+    let a = Active { selected: 0, paused: reciprocal, start }
     let f = project(g, a)
     for i in (visible + 1)..51 { f.visible[i] = false }
     let p = Vec.filled<u8>(v.w * v.h * 4, 0)
@@ -208,12 +235,12 @@ priv fn bright_spokes(p: Vec<u8>) -> u64 {
 }
 
 test "crowded spokes leave the rings clear and keep moving beads" {
-    let p = spokes(50, 50, 0.0)
+    let p = spokes(50, 50, 0.0, false, NONE)
     let at = 4u64 * (128 * 256 + 128)
     assert bright_spokes(p) < 120
     assert p[at + 4 * 22 + 1] < 130
-    let incoming = spokes(50, 50, 0.25)
-    let later = spokes(50, 50, 0.5)
+    let incoming = spokes(50, 50, 0.25, false, NONE)
+    let later = spokes(50, 50, 0.5, false, NONE)
     assert incoming[at + 4 * 76 + 2] > 155 && later[at + 4 * 76 + 2] < 100
     assert later[at + 4 * 65 + 2] > 155 && incoming[at + 4 * 65 + 2] < 100
     assert p[at + 4 * 66 + 1] > 120
@@ -221,8 +248,8 @@ test "crowded spokes leave the rings clear and keep moving beads" {
 
 test "a visible lone incoming link still has wings at a high-degree destination" {
     let wing = 4u64 * (130 * 256 + 157) + 1
-    assert spokes(1, 50, 0.0)[wing] > 140
-    assert spokes(50, 1, 0.0)[wing] > 140
+    assert spokes(1, 50, 0.0, false, NONE)[wing] > 140
+    assert spokes(50, 1, 0.0, false, NONE)[wing] > 140
 }
 
 priv fn overlap(book: bool, degree: u64, x: f64, path: Vec<u64>) -> Vec<u8> {
@@ -246,4 +273,34 @@ test "a mint leaf stays distinct from a mint hub in overview" {
     let p = overlap(false, 283, 80.0, [])
     let edge = 4u64 * (64 * 128 + 71)
     assert p[edge + 1] < 155 && p[edge + 5] > 225
+}
+
+test "paused reciprocal spoke shows opposing wings away from the crowded ring" {
+    let p = spokes(50, 50, 0.45, true, NONE)
+    let wing = 4u64 * (130 * 256 + 128) + 1
+    assert bright_spokes(p) < 120
+    assert p[wing + 4 * 85] > 140
+    assert p[wing + 4 * 52] > 100 && p[wing + 4 * 48] < 80
+}
+
+test "a thirteen pixel trace reaches a crowded note even inside its arrow clearance" {
+    let v = View { w: 128, h: 128, zoom: 0.1 }
+    let g = Catalog {
+        names: Vec.filled(51, "Note"), books: Vec.filled(51, false),
+        edges: Vec.from_fn(50) { i => Edge { a: i + 1, b: 0 } },
+    }
+    let pos = Vec.filled(51, Point { x: -600.0 })
+    pos[0] = Point {}
+    pos[1] = Point { x: 130.0 }
+    let a = Active { selected: 0, start: 1, paused: true }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut p, g, pos, v, a, project(g, a), 0.0)
+    let gap = 4u64 * (64 * 128 + 74)
+    assert p[gap] > 190 && p[gap] > p[gap + 1]
+}
+
+test "a violet trace keeps its wing at the crowded destination ring" {
+    let p = spokes(50, 50, 0.0, false, 1)
+    let wing = 4u64 * (130 * 256 + 157)
+    assert p[wing] > 170 && p[wing] > p[wing + 1]
 }
