@@ -3,11 +3,17 @@ namespace stars
 @derive(Copy)
 priv struct Ink { r: f64, g: f64, b: f64 }
 
+// The whole grouped map turns quiet while one note shows its links.
+// With only a few links, their far ends light up as well.
+@derive(Copy)
+priv enum Stage { Open, Quiet, Endpoint }
+
 @derive(Copy)
 priv struct Star {
     at: Point, radius: f64, degree: u64, book: bool, dim: bool, active: bool, selected: bool, path: u64,
     group: u16 = std.u16.MAX, hue: u8 = 0,
     spokes: u64 = 0, incoming: u64 = 0,
+    stage: Stage = Stage.Open,
 }
 
 priv const NIGHT: Ink = Ink { r: 5.0, g: 10.0, b: 22.0 }
@@ -213,6 +219,7 @@ priv fn arrow_clearance(s: Star, compact: bool) -> f64 {
 
 priv const HEAD_LENGTH: f64 = 4.5
 priv const HEAD_SPACE: f64 = 5.0
+priv const CROWDED_SPOKES: u64 = 16
 
 priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, fraction: f64) -> f64 {
     let crowded = fraction > 0.0
@@ -247,8 +254,34 @@ priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, fraction
     end
 }
 
+// Soft shoulders widen a line to about two pixels around the same center.
+priv fn bold_stroke(mut p: Vec<u8>, v: View, a: Point, b: Point, c: Ink, alpha: f64) {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let len = (dx * dx + dy * dy).sqrt()
+    if len == 0.0 { return }
+    for side in [-1.0f64, 1.0] {
+        let x = -side * dy / len
+        let y = side * dx / len
+        stroke(mut p, v, Point { x: a.x + x, y: a.y + y }, Point { x: b.x + x, y: b.y + y }, c, alpha * 0.5)
+    }
+    stroke(mut p, v, a, b, c, alpha)
+}
+
+// A trace is bold all the way and outranks the other links of its notes.
+// Otherwise only a few links can be bold at once.
+priv fn bold_link(a: Star, b: Star, trail: bool) -> bool {
+    if a.stage is .Open { return false }
+    trail || (a.path == NONE && b.path == NONE && a.spokes <= CROWDED_SPOKES && b.spokes <= CROWDED_SPOKES)
+}
+
+// Grow with the shaft so short links do not merge around the note.
+priv fn bold_head(shaft: f64) -> f64 {
+    (shaft / (4.0 * HEAD_LENGTH)).clamp(1.0, 1.6)
+}
+
 priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
-                  shaft: f64, trail: bool, emphasis: f64) {
+                  shaft: f64, trail: bool, bold: bool, emphasis: f64) {
     let room = (shaft - HEAD_SPACE).max(0.0)
     // Each wing pair needs about six pixels of circumference at the tip.
     let crowded = !trail && b.incoming.to_f64() > end
@@ -258,13 +291,17 @@ priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
         0.4 + 0.16 * (53.0 * u.x + 79.0 * u.y).sin()
     } else { 0.4 }
     let offset = arrow_offset(v, b.at, u, end, room, fraction)
-    let scale = (shaft / HEAD_LENGTH).min(if crowded { 0.75 } else { 1.0 })
+    // A head moved inside the frame may share a short stretch with another.
+    let limit = if crowded { 0.75 } else if bold && offset == end { bold_head(shaft) } else { 1.0 }
+    let scale = (shaft / HEAD_LENGTH).min(limit)
     let alpha = emphasis * if crowded { 0.72 } else { 0.96 }
     let tip = Point { x: b.at.x - u.x * offset, y: b.at.y - u.y * offset }
     let back = Point { x: tip.x - HEAD_LENGTH * scale * u.x, y: tip.y - HEAD_LENGTH * scale * u.y }
     let wing = 2.5 * scale
-    stroke(mut p, v, tip, Point { x: back.x + u.y * wing, y: back.y - u.x * wing }, c, alpha)
-    stroke(mut p, v, tip, Point { x: back.x - u.y * wing, y: back.y + u.x * wing }, c, alpha)
+    for side in [-wing, wing] {
+        let to = Point { x: back.x - u.y * side, y: back.y + u.x * side }
+        if bold && scale > 1.0 { bold_stroke(mut p, v, tip, to, c, alpha) } else { stroke(mut p, v, tip, to, c, alpha) }
+    }
 }
 
 priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, trail: bool) {
@@ -277,8 +314,9 @@ priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, tra
     let start_gap = arrow_clearance(a, false)
     let end_gap = arrow_clearance(b, false)
     let shaft = len - start_gap - end_gap
-    let crowded_a = a.spokes > 16
-    let crowded_b = b.spokes > 16
+    let crowded_a = a.spokes > CROWDED_SPOKES
+    let crowded_b = b.spokes > CROWDED_SPOKES
+    let bold = bold_link(a, b, trail)
     let inset_a = if shaft >= HEAD_SPACE && crowded_a { start_gap } else { 0.0 }
     let inset_b = if shaft >= HEAD_SPACE && crowded_b { end_gap } else { 0.0 }
     let from = Point { x: a.at.x + ux * inset_a, y: a.at.y + uy * inset_a }
@@ -286,14 +324,14 @@ priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, tra
     let alpha = if trail || !(crowded_a || crowded_b) { 0.96 }
                 else if a.group != std.u16.MAX { (1.8 / std.num.max(a.spokes, b.spokes).to_f64().sqrt()).min(0.50) }
                 else { 0.58 }
-    stroke(mut p, v, from, to, c, alpha)
+    if bold { bold_stroke(mut p, v, from, to, c, alpha) } else { stroke(mut p, v, from, to, c, alpha) }
     // Only the selection has an outer ring. Reclaim that space on short links.
     if shaft < HEAD_LENGTH {
         end_gap = arrow_clearance(b, true)
         shaft = len - arrow_clearance(a, true) - end_gap
     }
     if shaft >= 2.5 {
-        arrowhead(mut p, v, b, Point { x: ux, y: uy }, c, end_gap, shaft, trail,
+        arrowhead(mut p, v, b, Point { x: ux, y: uy }, c, end_gap, shaft, trail, bold,
                   if a.group == std.u16.MAX { 1.0 } else { (alpha * 2.0).clamp(0.56, 1.0) })
     }
     let start = marker_extent(a.radius, a.book).max(inset_a)
@@ -318,7 +356,8 @@ priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, e: Edge, focus: bool,
             else { Ink { r: 62.0, g: 177.0, b: 194.0 } }
     let alpha = if lit { 0.96 } else if a.group != b.group { if a.dim || b.dim { 0.041 } else { 0.135 } }
                 else if a.group != std.u16.MAX {
-                    let opacity = if a.dim || b.dim { 0.036 } else { 0.084 }
+                    // Faint links pile up into a glow around a busy group.
+                    let opacity = if a.dim || b.dim { if a.stage is .Open { 0.036 } else { 0.012 } } else { 0.084 }
                     let degree = std.num.max(a.degree, b.degree)
                     if v.zoom < 0.45 || degree <= 50 { opacity }
                     else { opacity * (50.0 / degree.to_f64()).max(0.16) }
@@ -372,22 +411,37 @@ priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u6
     stars
 }
 
+priv fn star_halo(s: Star, v: View) -> f64 {
+    let bright = (s.degree.to_f64() / 11.0).min(1.0)
+    let hub = ((s.degree.to_f64() - 34.0) / 24.0).clamp(0.0, 1.0)
+    if s.group == std.u16.MAX { return 0.09 + 0.20 * bright + 0.32 * hub }
+    let halo = if v.zoom < 0.45 { 0.018 + 0.058 * bright + 0.085 * hub }
+               else { 0.018 + 0.068 * bright + 0.18 * hub }
+    if !(s.stage is .Open) && s.dim && !s.active { 0.25 * halo } else { halo }
+}
+
+priv fn star_opacity(s: Star, v: View, quiet: bool) -> f64 {
+    let map = s.group != std.u16.MAX && v.zoom < 0.45
+    if s.dim && !s.active {
+        return if !(s.stage is .Open) { 0.19 } else if s.group == std.u16.MAX { 0.25 } else if map { 0.31 } else { 0.48 }
+    }
+    if quiet && !s.book && s.degree < OVERVIEW_DEGREE { return 0.70 }
+    if map && !(s.stage is .Endpoint) && !s.book && !s.active && s.path == NONE {
+        return 0.64 + 0.36 * (s.degree.to_f64() / 30.0).min(1.0)
+    }
+    1.0
+}
+
 priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
     if s.radius == 0.0 { return }
     let degree = s.degree.to_f64()
     let bright = (degree / 11.0).min(1.0)
     let hub = ((degree - 34.0) / 24.0).clamp(0.0, 1.0)
-    let halo = if s.group == std.u16.MAX { 0.09 + 0.20 * bright + 0.32 * hub }
-               else if v.zoom < 0.45 { 0.018 + 0.058 * bright + 0.085 * hub }
-               else { 0.018 + 0.068 * bright + 0.18 * hub }
     let core = tint(if s.book { AMBER } else { note_ink(s.hue) }, PEARL, 0.04 * bright + 0.14 * hub)
-    let alpha = if s.dim && !s.active { if s.group == std.u16.MAX { 0.25 } else if v.zoom < 0.45 { 0.31 } else { 0.48 } }
-        else if quiet && !s.book && s.degree < OVERVIEW_DEGREE { 0.70 }
-        else if s.group != std.u16.MAX && v.zoom < 0.45 && !s.book && !s.active && s.path == NONE {
-            0.64 + 0.36 * (degree / 30.0).min(1.0)
-        } else { 1.0 }
     let outline = marker_outline(s.degree, v.zoom)
-    jewel(mut p, v, s.at, s.radius, s.book, core, alpha, halo, outline)
+    // Most direct endpoints are tiny. Light them without changing their size.
+    if s.stage is .Endpoint { jewel(mut p, v, s.at, s.radius + 1.5, s.book, core, 0.42, 0.55, 0.0) }
+    jewel(mut p, v, s.at, s.radius, s.book, core, star_opacity(s, v, quiet), star_halo(s, v), outline)
     if s.active || s.path != NONE {
         let c = if s.selected || (s.active && s.group != std.u16.MAX) { PEARL }
                 else if s.active { core } else { VIOLET }
@@ -395,6 +449,44 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
         ring(mut p, v, s.at, rim, c, if quiet { 0.46 } else { 0.96 })
         if s.selected { ring(mut p, v, s.at, rim + SELECTED_RING_GAP, core, if quiet { 0.18 } else { 0.35 }) }
     }
+}
+
+priv fn spotlight(mut stars: Vec<Star>, focus: u64) {
+    let sparse = stars[focus].spokes <= CROWDED_SPOKES
+    for s in mut stars {
+        s.stage = if sparse && !s.dim && !s.active && s.path == NONE { .Endpoint } else { .Quiet }
+    }
+}
+
+priv fn paint_links(mut p: Vec<u8>, v: View, edges: Vec<Edge>, stars: Vec<Star>, f: Filter,
+                    focus: u64, bundle: bool, time: f64) {
+    for layer in 0..2 {
+        for e in edges {
+            if !f.visible[e.a] || !f.visible[e.b] { continue }
+            let incident = e.a == focus || e.b == focus
+            if layer == 0 && bundle && stars[e.a].group != stars[e.b].group { continue }
+            if (incident || (stars[e.a].path != NONE && stars[e.b].path != NONE)) == (layer == 1) {
+                connect(mut p, v, stars, e, incident, time)
+            }
+        }
+    }
+}
+
+priv fn star_layer(s: Star) -> u64 {
+    if s.path != NONE || s.stage is .Endpoint { 2 } else if s.degree >= OVERVIEW_DEGREE { 1 } else { 0 }
+}
+
+priv fn paint_stars(mut p: Vec<u8>, v: View, stars: Vec<Star>, browsing: u64, focus: u64, selected: u64, quiet: bool) {
+    for layer in 0..3 {
+        for s in stars {
+            if !s.active && star_layer(s) == layer { draw_star(mut p, v, s, quiet && layer == 0) }
+        }
+    }
+    if browsing < stars.len() && browsing != focus && browsing != selected {
+        draw_star(mut p, v, stars[browsing], focus != NONE)
+    }
+    if focus != NONE && focus != selected { draw_star(mut p, v, stars[focus], false) }
+    if selected != NONE { draw_star(mut p, v, stars[selected], false) }
 }
 
 pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, active: Active, filter: Filter, time: f64) {
@@ -413,37 +505,16 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
             for s in mut stars { s.dim = !filter.related[s.group.to_u64()] }
             BridgeEmphasis.Landmark(g.groups.id[active.landmark])
         } else if focus != NONE { BridgeEmphasis.Dim } else { BridgeEmphasis.Rest }
-        paint_bridges(mut pixels, view, g.groups, emphasis)
+        if focus != NONE { spotlight(mut stars, focus) }
+        let settled = Grouping { regions: settled_regions(g, pos, filter.degree, view.zoom),
+                                 bridges: g.groups.bridges.clone() }
+        paint_bridges(mut pixels, view, settled, emphasis)
     }
-    for layer in 0..2 {
-        for e in g.edges {
-            if !filter.visible[e.a] || !filter.visible[e.b] { continue }
-            let incident = e.a == focus || e.b == focus
-            if layer == 0 && bundle && stars[e.a].group != stars[e.b].group { continue }
-            if (incident || (stars[e.a].path != NONE && stars[e.b].path != NONE)) == (layer == 1) {
-                connect(mut pixels, view, stars, e, incident, time)
-            }
-        }
-    }
+    paint_links(mut pixels, view, g.edges, stars, filter, focus, bundle, time)
     // Give the landmark a double ring without reserving arrow space for a selection.
     if active.browsing < stars.len() { stars[active.browsing].selected = true }
     let quiet = active.browsing < stars.len() && focus == NONE && !bundle
-    for layer in 0..3 {
-        for s in stars {
-            if s.active { continue }
-            let priority = if s.path != NONE { 2u64 } else if s.degree >= OVERVIEW_DEGREE { 1u64 } else { 0u64 }
-            if priority == layer { draw_star(mut pixels, view, s, quiet && layer == 0) }
-        }
-    }
-    if active.browsing < stars.len() && active.browsing != focus && active.browsing != selected {
-        draw_star(mut pixels, view, stars[active.browsing], focus != NONE)
-    }
-    if focus != NONE && focus != selected {
-        draw_star(mut pixels, view, stars[focus], false)
-    }
-    if selected != NONE {
-        draw_star(mut pixels, view, stars[selected], false)
-    }
+    paint_stars(mut pixels, view, stars, active.browsing, focus, selected, quiet)
 }
 
 // Group rings and promoted bridges belong only to landmark previews.
@@ -477,9 +548,39 @@ priv fn highlight_region(mut p: Vec<u8>, v: View, area: Region) {
     if r >= 5.0 { ring(mut p, v, at, r, tint(color, PEARL, 0.35), 0.95) }
 }
 
+priv fn strongest_bridge(bridges: Vec<Bridge>) -> u64 {
+    let most = 0u64
+    for link in bridges { most = std.num.max(most, link.weight) }
+    most
+}
+
+// At rest the strongest links gain the most, so they read beside the discs.
+priv fn bridge_opacity(weight: u64, strongest: u64, emphasis: BridgeEmphasis, lit: bool) -> f64 {
+    let base = (0.105 + 0.10 * weight.to_f64().ln()).min(0.52)
+    if lit { return (base * 1.65).max(0.60) }
+    if !(emphasis is .Rest) { return base * 0.15 }
+    if weight == 1 { return base * 0.25 }
+    let share = weight.to_f64().ln() / strongest.to_f64().ln()
+    base * (0.52 + 0.50 * share * share)
+}
+
+priv const PREVIEW_SPAN: f64 = 9.0
+
+// Markers keep a minimum size, so outlines overlap once the map is small.
+// Hold a short span across the overlap to keep the link on screen.
+priv fn preview_span(from: f64, to: f64, length: f64) -> (f64, f64) {
+    let begin = from / length
+    let end = 1.0 - to / length
+    let half = 0.5 * (PREVIEW_SPAN / length).min(1.0)
+    if end - begin >= 2.0 * half { return (begin, end) }
+    let middle = (0.5 * (begin + end)).clamp(half, 1.0 - half)
+    (middle - half, middle + half)
+}
+
 priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmphasis) {
     if emphasis is .Rest { small_groups(mut p, v, g) }
     if emphasis is .Landmark(source) { highlight_region(mut p, v, g.regions[source]) }
+    let strongest = strongest_bridge(g.bridges)
     for link in g.bridges {
         let a = g.regions[link.a]
         let b = g.regions[link.b]
@@ -489,23 +590,19 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmph
         if length < 1.0 { continue }
         let origin = group_center(a, v)
         let ink = tint(note_ink(a.hue.to_u8()), note_ink(b.hue.to_u8()), 0.5)
-        let base = (0.105 + 0.10 * link.weight.to_f64().ln()).min(0.52)
-        let weight = base * if link.weight == 1 { 0.25 } else { 0.52 }
-        if !(emphasis is .Rest) { weight = base * 0.15 }
         let lit = false
         if emphasis is .Landmark(source) && (source == link.a || source == link.b) {
             lit = true
-            weight = (base * 1.65).max(0.60)
             let dest = if source == link.a { b } else { a }
             let at = group_center(dest, v)
             let r = dest.radius * v.zoom * GROUP_RIM
             if r >= 5.0 { ring(mut p, v, at, r, note_ink(dest.hue.to_u8()), 0.44) }
         }
-        let rim = if lit { GROUP_RIM } else { 0.46 }
-        let cap = if lit { 1.0 } else { 0.4 }
-        let begin = (a.radius * v.zoom * rim / length).min(cap)
-        let end = 1.0 - (b.radius * v.zoom * rim / length).min(cap)
-        if begin >= end { continue }
+        let weight = bridge_opacity(link.weight, strongest, emphasis, lit)
+        let from = a.radius * v.zoom
+        let to = b.radius * v.zoom
+        let (begin, end) = if lit { preview_span(from * GROUP_RIM, to * GROUP_RIM, length) }
+                           else { ((0.46 * from / length).min(0.4), 1.0 - (0.46 * to / length).min(0.4)) }
         let steps = if link.weight > 1 { 12u64 } else { 1u64 }
         let prev = Point {}
         for j in 0..(steps + 1) {

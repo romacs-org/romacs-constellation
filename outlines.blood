@@ -1,0 +1,55 @@
+namespace stars
+
+priv const OUTLINE_GAP: f64 = 3.0
+// The layout wall settles notes inside the radius. A note farther out was
+// dragged there, possibly for good, and no longer shapes the outline.
+priv const OUTLINE_REACH: f64 = 1.05
+
+@derive(Copy)
+priv struct Bounds {
+    lo: Point, hi: Point, reach: f64 = 0.0,
+}
+
+priv fn point_distance(a: Point, b: Point) -> f64 {
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    (dx * dx + dy * dy).sqrt()
+}
+
+priv fn holds_member(area: Region, p: Point) -> bool {
+    point_distance(area.center, p) <= area.radius * OUTLINE_REACH
+}
+
+priv fn bounds_center(b: Bounds) -> Point {
+    Point { x: 0.5 * (b.lo.x + b.hi.x), y: 0.5 * (b.lo.y + b.hi.y) }
+}
+
+// Move each region to the notes that settled there. The outline drawn at
+// GROUP_RIM then clears their markers at this zoom, on screen or not.
+priv fn settled_regions(g: Catalog, pos: Vec<Point>, degree: Vec<u64>, zoom: f64) -> Vec<Region> {
+    let regions = g.groups.regions.clone()
+    let far = std.f64.MAX
+    let bounds = Vec.filled(regions.len(), Bounds { lo: Point { x: far, y: far }, hi: Point { x: -far, y: -far } })
+    for i in 0..pos.len() {
+        let r = g.groups.id[i]
+        if !holds_member(regions[r], pos[i]) { continue }
+        let b = bounds[r]
+        b.lo = Point { x: b.lo.x.min(pos[i].x), y: b.lo.y.min(pos[i].y) }
+        b.hi = Point { x: b.hi.x.max(pos[i].x), y: b.hi.y.max(pos[i].y) }
+        bounds[r] = b
+    }
+    for i in 0..pos.len() {
+        let r = g.groups.id[i]
+        if !holds_member(regions[r], pos[i]) { continue }
+        let book = g.books[i]
+        let body = marker_extent(marker_radius(star_radius(degree[i], zoom), book), book)
+        let reach = point_distance(bounds_center(bounds[r]), pos[i]) + (body + OUTLINE_GAP) / zoom
+        bounds[r].reach = bounds[r].reach.max(reach)
+    }
+    for r in 0..regions.len() {
+        if bounds[r].reach == 0.0 { continue }
+        regions[r].center = bounds_center(bounds[r])
+        regions[r].radius = bounds[r].reach / GROUP_RIM
+    }
+    regions
+}
