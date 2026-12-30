@@ -6,8 +6,10 @@ priv struct Ink { r: f64, g: f64, b: f64 }
 @derive(Copy)
 priv struct Star {
     at: Point, radius: f64, degree: u64, book: bool, dim: bool, active: bool, path: u64,
+    spokes: u64 = 0, incoming: u64 = 0,
 }
 
+priv const NIGHT: Ink = Ink { r: 5.0, g: 10.0, b: 22.0 }
 priv const MINT: Ink = Ink { r: 79.0, g: 235.0, b: 210.0 }
 priv const AMBER: Ink = Ink { r: 255.0, g: 184.0, b: 68.0 }
 priv const PEARL: Ink = Ink { r: 247.0, g: 254.0, b: 255.0 }
@@ -19,12 +21,14 @@ pub fn star_radius(degree: u64, zoom: f64) -> f64 {
 }
 
 priv fn marker_radius(radius: f64, book: bool) -> f64 {
-    if book { radius + 0.6 } else { radius }
+    // A diamond of inradius r covers 4r², a circle πr².
+    if book { radius * 0.886227 } else { radius }
 }
 
 priv const DIAMOND_AXIS: f64 = 0.7071
 priv const SELECTED_RING_GAP: f64 = 3.5
 priv const EDGE_PAD: f64 = 0.6
+priv const HUB_DEGREE: u64 = 8
 priv const PICK_RADIUS: f64 = 12.0
 
 priv fn diamond_distance(dx: f64, dy: f64) -> f64 {
@@ -118,10 +122,10 @@ priv fn ring(mut p: Vec<u8>, v: View, at: Point, r: f64, c: Ink, alpha: f64) {
     }
 }
 
-priv fn jewel(mut p: Vec<u8>, v: View, at: Point, r: f64, book: bool, c: Ink, alpha: f64, halo: f64) {
+priv fn jewel(mut p: Vec<u8>, v: View, at: Point, r: f64, book: bool, c: Ink, alpha: f64, halo: f64, outline: f64) {
     let reach = halo_reach(r)
     if !on_screen(at, v, reach) { return }
-    let extent = marker_extent(r, book)
+    let extent = marker_extent(r + outline, book)
     let scale = 1.0 / (reach * reach)
     for y in bound(at.y - reach, v.h)..bound(at.y + reach + 1.0, v.h) {
         let dy = (y.to_f64() - at.y).abs()
@@ -137,6 +141,10 @@ priv fn jewel(mut p: Vec<u8>, v: View, at: Point, r: f64, book: bool, c: Ink, al
                 continue
             }
             let d = if book { diamond_distance(dx, dy) } else { d2.sqrt() }
+            if outline > 0.0 && d > r - 0.5 {
+                let shade = (r + EDGE_PAD + outline - d).clamp(0.0, outline.min(0.9))
+                blend(mut p, i, NIGHT, alpha * shade)
+            }
             let body = std.num.clamp(r + EDGE_PAD - d, 0.0, 1.0)
             let weight = glow + body * (1.0 - glow)
             let light = std.num.max(0.0, 0.94 - d / r)
@@ -178,26 +186,78 @@ priv fn arrow_clearance(s: Star) -> f64 {
     else { marker_extent(s.radius, s.book) + 1.0 }
 }
 
-priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64) {
+priv const HEAD_SPACE: f64 = 5.0
+
+priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, crowded: bool) -> f64 {
+    if !crowded && on_screen(Point { x: at.x - u.x * end, y: at.y - u.y * end }, v, 0.0) { return end }
+    // Clip backwards from the destination. At a shallow angle the margin can
+    // leave room for only one head. Retry both directions on the full frame.
+    for pass in 0..2 {
+        let margin = if pass == 0 && v.w >= 7 && v.h >= 7 { 3.0 } else { 0.0 }
+        let near = end
+        let far = end + room + HEAD_SPACE
+        for axis in 0..2 {
+            let origin = if axis == 0 { at.x } else { at.y }
+            let step = if axis == 0 { u.x } else { u.y }
+            let last = (if axis == 0 { v.w } else { v.h }).to_f64() - 1.0
+            if step == 0.0 {
+                if origin <= -1.0 || origin >= last + 1.0 { return end }
+                continue
+            }
+            let minor = (axis == 0) == (u.y.abs() > u.x.abs())
+            let inset = if margin == 0.0 && minor { -1.0 } else { margin }
+            let a = (origin - inset) / step
+            let b = (origin - last + inset) / step
+            near = near.max(a.min(b))
+            far = far.min(a.max(b))
+        }
+        let travel = far - near - HEAD_SPACE
+        if travel < 0.0 || (margin > 0.0 && travel < HEAD_SPACE) { continue }
+        if !crowded { return near }
+        // Keep the opposite end available for a reciprocal head.
+        return near + (0.4 * travel).min((travel - HEAD_SPACE).max(0.0))
+    }
+    end
+}
+
+priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, room: f64, trail: bool) {
+    let end = arrow_clearance(b)
+    // Each wing pair needs about six pixels of circumference at the tip.
+    let crowded = !trail && b.incoming.to_f64() > end
+    let offset = arrow_offset(v, b.at, u, end, room, crowded)
+    let scale = if crowded { 0.75 } else { 1.0 }
+    let alpha = if crowded { 0.72 } else { 0.96 }
+    let tip = Point { x: b.at.x - u.x * offset, y: b.at.y - u.y * offset }
+    let back = Point { x: tip.x - 4.5 * scale * u.x, y: tip.y - 4.5 * scale * u.y }
+    let wing = 2.5 * scale
+    stroke(mut p, v, tip, Point { x: back.x + u.y * wing, y: back.y - u.x * wing }, c, alpha)
+    stroke(mut p, v, tip, Point { x: back.x - u.y * wing, y: back.y + u.x * wing }, c, alpha)
+}
+
+priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, trail: bool) {
     let dx = b.at.x - a.at.x
     let dy = b.at.y - a.at.y
     let len = (dx * dx + dy * dy).sqrt()
-    let start = marker_extent(a.radius, a.book)
-    let stop = len - marker_extent(b.radius, b.book)
-    if stop - start < 6.0 { return }
+    if len == 0.0 { return }
     let ux = dx / len
     let uy = dy / len
-    let end = arrow_clearance(b)
-    if len >= arrow_clearance(a) + end + 5.0 {
-        let tip = Point { x: b.at.x - ux * end, y: b.at.y - uy * end }
-        let back = Point { x: tip.x - 4.5 * ux, y: tip.y - 4.5 * uy }
-        stroke(mut p, v, tip, Point { x: back.x + uy * 2.5, y: back.y - ux * 2.5 }, c, 0.96)
-        stroke(mut p, v, tip, Point { x: back.x - uy * 2.5, y: back.y + ux * 2.5 }, c, 0.96)
-    }
+    let room = len - arrow_clearance(a) - arrow_clearance(b) - HEAD_SPACE
+    let crowded_a = a.spokes > 16
+    let crowded_b = b.spokes > 16
+    let inset_a = if room >= 0.0 && crowded_a { arrow_clearance(a) } else { 0.0 }
+    let inset_b = if room >= 0.0 && crowded_b { arrow_clearance(b) } else { 0.0 }
+    let from = Point { x: a.at.x + ux * inset_a, y: a.at.y + uy * inset_a }
+    let to = Point { x: b.at.x - ux * inset_b, y: b.at.y - uy * inset_b }
+    let alpha = if trail || !(crowded_a || crowded_b) { 0.96 } else { 0.58 }
+    stroke(mut p, v, from, to, c, alpha)
+    if room >= 0.0 { arrowhead(mut p, v, b, Point { x: ux, y: uy }, c, room, trail) }
+    let start = marker_extent(a.radius, a.book).max(inset_a)
+    let stop = len - marker_extent(b.radius, b.book).max(inset_b)
+    if stop - start < 6.0 { return }
     let t = phase - phase.floor()
     let dist = start.lerp(stop, t)
     let at = Point { x: a.at.x + ux * dist, y: a.at.y + uy * dist }
-    jewel(mut p, v, at, 1.85, false, tint(c, PEARL, 0.65), std.num.min(1.0, 6.0 * t * (1.0 - t)), 0.31)
+    jewel(mut p, v, at, 1.85, false, tint(c, PEARL, 0.65), std.num.min(1.0, 6.0 * t * (1.0 - t)), 0.31, 0.0)
 }
 
 priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, e: Edge, focus: bool, time: f64) {
@@ -214,16 +274,17 @@ priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, e: Edge, focus: bool,
         ring(mut p, v, Point { x: a.at.x + r, y: a.at.y - r * 0.65 }, r, c, alpha)
         return
     }
-    stroke(mut p, v, a.at, b.at, c, alpha)
     if lit {
         let shift = if trail { 0.0 } else { (a.at.x + b.at.y) * 0.003 }
-        arrow(mut p, v, a, b, c, time * 0.67 + shift)
+        arrow(mut p, v, a, b, c, time * 0.67 + shift, trail)
+    } else {
+        stroke(mut p, v, a.at, b.at, c, alpha)
     }
 }
 
 priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u64, selected: u64) -> Vec<Star> {
     let stars = Vec.with_capacity<Star>(pos.len())
-    let reach = halo_reach(marker_radius(star_radius(std.u64.MAX, v.zoom), true))
+    let reach = halo_reach(star_radius(std.u64.MAX, v.zoom))
     for i in 0..pos.len() {
         let at = Point {
             x: (pos[i].x - v.center.x) * v.zoom + v.w.to_f64() * 0.5,
@@ -243,6 +304,14 @@ priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u6
         stars[f.path[i]].path = i
         stars[f.path[i]].dim = false
     }
+    if focus != NONE {
+        for e in g.edges {
+            if e.a == e.b || (e.a != focus && e.b != focus) || !f.visible[e.a] || !f.visible[e.b] { continue }
+            stars[e.a].spokes += 1
+            stars[e.b].spokes += 1
+            stars[e.b].incoming += 1
+        }
+    }
     stars
 }
 
@@ -254,7 +323,8 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, selected: bool) {
     let halo = 0.09 + 0.20 * bright + 0.32 * hub
     let core = tint(if s.book { AMBER } else { MINT }, PEARL, 0.04 * bright + 0.14 * hub)
     let alpha = if s.dim && !s.active { 0.25 } else { 1.0 }
-    jewel(mut p, v, s.at, s.radius, s.book, core, alpha, halo)
+    let outline = if s.degree >= HUB_DEGREE { (2.0 - 2.0 * v.zoom).clamp(0.0, 1.25) } else { 0.0 }
+    jewel(mut p, v, s.at, s.radius, s.book, core, alpha, halo, outline)
     if s.active || s.path != NONE {
         let c = if selected { PEARL } else if s.active { core } else { VIOLET }
         let rim = ring_radius(s.radius, s.book)
@@ -277,9 +347,11 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
             }
         }
     }
-    for i in 0..stars.len() {
-        if filter.visible[i] && i != active.selected && i != active.hover {
-            draw_star(mut pixels, view, stars[i], false)
+    for layer in 0..3 {
+        for s in stars {
+            if s.active { continue }
+            let priority = if s.path != NONE { 2u64 } else if s.degree >= HUB_DEGREE { 1u64 } else { 0u64 }
+            if priority == layer { draw_star(mut pixels, view, s, false) }
         }
     }
     if focus != NONE && focus != selected {
