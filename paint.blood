@@ -45,7 +45,7 @@ priv fn pick_reach(radius: f64, book: bool) -> f64 {
 }
 
 priv fn ring_radius(radius: f64, book: bool) -> f64 {
-    (radius + 4.5).max(marker_extent(radius, book) + 2.0)
+    if book { marker_extent(radius, true) + 2.0 } else { radius + 4.5 }
 }
 
 priv fn halo_reach(radius: f64) -> f64 {
@@ -188,6 +188,7 @@ priv fn arrow_clearance(s: Star) -> f64 {
     else { marker_extent(s.radius, s.book) + 1.0 }
 }
 
+priv const HEAD_LENGTH: f64 = 4.5
 priv const HEAD_SPACE: f64 = 5.0
 
 priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, crowded: bool) -> f64 {
@@ -230,7 +231,7 @@ priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, room: f64,
     let scale = if crowded { 0.75 } else { 1.0 }
     let alpha = if crowded { 0.72 } else { 0.96 }
     let tip = Point { x: b.at.x - u.x * offset, y: b.at.y - u.y * offset }
-    let back = Point { x: tip.x - 4.5 * scale * u.x, y: tip.y - 4.5 * scale * u.y }
+    let back = Point { x: tip.x - HEAD_LENGTH * scale * u.x, y: tip.y - HEAD_LENGTH * scale * u.y }
     let wing = 2.5 * scale
     stroke(mut p, v, tip, Point { x: back.x + u.y * wing, y: back.y - u.x * wing }, c, alpha)
     stroke(mut p, v, tip, Point { x: back.x - u.y * wing, y: back.y + u.x * wing }, c, alpha)
@@ -243,16 +244,18 @@ priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, tra
     if len == 0.0 { return }
     let ux = dx / len
     let uy = dy / len
-    let room = len - arrow_clearance(a) - arrow_clearance(b) - HEAD_SPACE
+    let shaft = len - arrow_clearance(a) - arrow_clearance(b)
     let crowded_a = a.spokes > 16
     let crowded_b = b.spokes > 16
-    let inset_a = if room >= 0.0 && crowded_a { arrow_clearance(a) } else { 0.0 }
-    let inset_b = if room >= 0.0 && crowded_b { arrow_clearance(b) } else { 0.0 }
+    let inset_a = if shaft >= HEAD_SPACE && crowded_a { arrow_clearance(a) } else { 0.0 }
+    let inset_b = if shaft >= HEAD_SPACE && crowded_b { arrow_clearance(b) } else { 0.0 }
     let from = Point { x: a.at.x + ux * inset_a, y: a.at.y + uy * inset_a }
     let to = Point { x: b.at.x - ux * inset_b, y: b.at.y - uy * inset_b }
     let alpha = if trail || !(crowded_a || crowded_b) { 0.96 } else { 0.58 }
     stroke(mut p, v, from, to, c, alpha)
-    if room >= 0.0 { arrowhead(mut p, v, b, Point { x: ux, y: uy }, c, room, trail) }
+    if shaft >= HEAD_LENGTH {
+        arrowhead(mut p, v, b, Point { x: ux, y: uy }, c, (shaft - HEAD_SPACE).max(0.0), trail)
+    }
     let start = marker_extent(a.radius, a.book).max(inset_a)
     let stop = len - marker_extent(b.radius, b.book).max(inset_b)
     if stop - start < 6.0 { return }

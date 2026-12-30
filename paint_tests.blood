@@ -405,3 +405,15 @@ test "the four points of a single citation survive overview zoom" {
     }
     assert marker_radius(star_radius(2, 0.1), true) > marker_radius(star_radius(1, 0.1), true)
 }
+
+test "a quiet Library diamond leaves a visible wing on a short paused trace" {
+    let v = View { w: 128, h: 128, zoom: 0.1 }
+    let g = Catalog { names: ["note", "book"], books: [false, true], edges: [Edge { a: 0, b: 1 }] }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let a = Active { selected: 1, start: 0 }
+    for x in [267.0f64, 270.0] {
+        paint(mut p, g, [Point {}, Point { x }], v, a, project(g, a), 0.0)
+        let wing = 4u64 * (66 * v.w + 77)
+        assert p[wing] > 120
+    }
+}
