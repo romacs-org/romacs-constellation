@@ -151,3 +151,29 @@ test "rank only anchors with room for their leader" {
     assert label_clear(label_leader(item, box_rect), neighbors)
     assert box_rect.y == 234
 }
+
+test "a crowded secondary title waits for hover instead of naming a different group" {
+    let v = View { w: 800, h: 400, zoom: 0.25 }
+    let g = Catalog {
+        names: Vec.filled(351, "Atlas"), books: Vec.filled(351, false),
+        edges: Vec.from_fn(43) { i => Edge { a: 0, b: i + 1 } },
+    }
+    let pos = Vec.filled(351, Point { x: 2000.0 })
+    pos[0] = Point {}
+    for i in 1..44 { pos[i] = Point { x: 88.0 } }
+    for i in 0..15 {
+        let t = (i.to_f64() - 7.0) * 32.0
+        pos[50 + i] = Point { x: t, y: 180.0 }
+        pos[70 + i] = Point { x: t, y: -180.0 }
+        pos[90 + i] = Point { x: 180.0, y: t }
+        pos[110 + i] = Point { x: -180.0, y: t }
+    }
+    for hover in [NONE, 0u64] {
+        let a = Active { hover }
+        let f = project(g, a)
+        let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+        provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+        let lettering = title_ink(p, v, 270, 110, 260, 180)
+        if hover == NONE { assert lettering == 0 } else { assert lettering > 30 }
+    }
+}

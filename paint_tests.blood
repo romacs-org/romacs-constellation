@@ -395,3 +395,13 @@ test "single-link halos leave room for nearby stars at normal zoom" {
         assert degree_pixels(8, 1.0, book, Active {})[far] > empty[far] + 10
     }
 }
+
+test "the four points of a single citation survive overview zoom" {
+    let p = degree_pixels(1, 0.1, true, Active {})
+    for x in [61u64, 67] {
+        assert p[4 * (64 * 128 + x) + 2] > 160
+        assert p[4 * (x * 128 + 64) + 2] > 160
+        assert p[4 * (x * 128 + x) + 2] < 60
+    }
+    assert marker_radius(star_radius(2, 0.1), true) > marker_radius(star_radius(1, 0.1), true)
+}

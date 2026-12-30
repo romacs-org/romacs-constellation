@@ -487,6 +487,8 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
     if item.cluster > gap {
         for offset in [item.cluster + LEADER, item.cluster] {
             let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset, avoid.occupied) else { continue }
+            // Optional landmarks should not name a neighbouring cloud.
+            if item.rank < HUB_RANK && !item.on_path && label_crowding(r, v, avoid.occupied) >= 4 { return }
             if offset > item.cluster {
                 let stem = label_leader(item, r)
                 label_connect(b.c, stem, book, item.dim)
