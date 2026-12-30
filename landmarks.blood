@@ -7,6 +7,11 @@ priv struct Caption {
     rect: LabelRect, stem: LabelRect,
 }
 
+priv fn stem_bounds(stem: LabelRect) -> LabelRect {
+    LabelRect { x: stem.x + std.num.min(stem.w, 0), y: stem.y + std.num.min(stem.h, 0),
+                w: stem.w.abs() + 1, h: stem.h.abs() + 1 }
+}
+
 priv fn region_clear(rect: LabelRect, groups: Vec<LabelRect>, owner: LabelCandidate) -> bool {
     for group in groups {
         let x = group.x + group.w / 2
@@ -40,12 +45,12 @@ priv fn region_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Ve
                !label_clear(rect, avoid.markers) || !region_clear(rect, avoid.groups, item) { continue }
             let stem = LabelRect { x: item.x + dx * radius / d, y: item.y + dy * radius / d,
                                    w: dx * extra / d, h: dy * extra / d }
-            let bounds = LabelRect { x: stem.x + std.num.min(stem.w, 0), y: stem.y + std.num.min(stem.h, 0),
-                                     w: stem.w.abs() + 1, h: stem.h.abs() + 1 }
+            let bounds = stem_bounds(stem)
             if !label_inside(bounds, v, avoid.inset) || !label_clear(bounds, taken) ||
                !label_clear(bounds, avoid.markers) { continue }
-            if label_crowding(rect, v, avoid.occupied) != 0 { continue }
-            let score = i + extra.to_u64()
+            let tight = label_crowding(rect, v, avoid.occupied) != 0
+            if tight && occupied_cells(rect, v, avoid.occupied, 2) != 0 { continue }
+            let score = i + extra.to_u64() + if tight { 48u64 } else { 0 }
             if score < low {
                 low = score
                 best = .Some(Caption { rect, stem })
@@ -54,4 +59,61 @@ priv fn region_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Ve
         if low < 26 { break }
     }
     best
+}
+
+priv struct PlannedLandmark {
+    item: LabelCandidate, caption: Caption,
+}
+
+// The clickable map depends on the camera and the groups. Tooltip placement
+// uses that map, so moving the pointer cannot relocate a click target.
+priv fn plan_landmarks(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandidate>,
+                       avoid: LabelObstacles, hubs: Vec<LabelRect>) -> Vec<PlannedLandmark> needs { LabelText } {
+    let plans: Vec<PlannedLandmark> = []
+    if g.groups.id.is_empty() || !overview_scale(g.names.len(), v) { return plans }
+    let reserved = hubs.clone()
+    for item in items {
+        if !item.landmark { continue }
+        let .Some(t) = label_measure(b, g, v, item, 0) else { continue }
+        let .Some(caption) = region_caption(item, t.size, v, reserved, avoid) else { continue }
+        reserved.push(caption.rect)
+        reserved.push(stem_bounds(caption.stem))
+        plans.push(PlannedLandmark { item, caption })
+    }
+    plans
+}
+
+priv fn landmark_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
+                         taken: Vec<LabelRect>, trace: Vec<LabelRect>,
+                         plans: Vec<PlannedLandmark>) -> Option<LabelRect> needs { LabelText } {
+    if !plans.is_empty() {
+        let obstacles = taken.clone()
+        for plan in plans {
+            obstacles.push(plan.caption.rect)
+            obstacles.push(stem_bounds(plan.caption.stem))
+        }
+        let status = label_readout(b, g, v, a, f, obstacles, trace)
+        if status.is_some() { return status }
+    }
+    label_readout(b, g, v, a, f, taken, trace)
+}
+
+priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLandmark>,
+                       mut taken: Vec<LabelRect>, mut map: Vec<Landmark>) needs { LabelText } {
+    for plan in plans {
+        let item = plan.item
+        let rect = plan.caption.rect
+        let line = plan.caption.stem
+        if !label_clear(rect, taken) || !label_clear(stem_bounds(line), taken) { continue }
+        let .Some(t) = label_measure(b, g, v, item, 0) else { continue }
+        label_color(b.c, item.tone, 0.82)
+        LabelText.weight(b.c, 1.5)
+        LabelText.at(b.c, line.x.to_f64(), line.y.to_f64())
+        LabelText.line(b.c, (line.x + line.w).to_f64(), (line.y + line.h).to_f64())
+        LabelText.stroke(b.c)
+        label_draw(b.c, b.l, item, rect, t.ink, g.books[item.index])
+        let area = g.groups.regions[g.groups.id[item.index]]
+        map.push(Landmark { index: item.index, rect, center: area.center, radius: area.radius })
+        taken.push(rect)
+    }
 }

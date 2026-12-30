@@ -393,3 +393,71 @@ test "long group names leave room for counts and legend beside pinned markers" {
         assert title_ink(p, v, 16, y, 250, 32) > 60
     }
 }
+
+test "a major group fits a clear corridor between two rows of notes" {
+    let v = View { w: 240, h: 270 }
+    let item = LabelCandidate { landmark: true, x: 120, y: 200, cluster: 52 }
+    let groups: Vec<LabelRect> = [label_marker(item, 52), LabelRect { x: 68, y: 0, w: 104, h: 104 }]
+    let cells = Vec.filled(30 * 34, false)
+    cells[13 * 30 + 15] = true
+    cells[18 * 30 + 15] = true
+    let obstacles = LabelObstacles { markers: [], groups, occupied: cells, inset: 2 }
+    let .Some(choice) = region_caption(item, LabelRect { w: 140, h: 24 }, v, [], obstacles)
+        else { assert false; return }
+    assert choice.rect.y > 112
+    assert choice.rect.y + 24 < 144
+}
+
+test "hover next to a group title keeps its click target stationary" {
+    let c = shared_hubs()
+    let v = View { w: 1100, h: 800, zoom: 0.20 }
+    let a = Active { hover: 251 }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    provide { LabelText } {
+        let first = labels(mut pixels, c.g, c.positions, v, Active {}, c.lens)[0]
+        let r = first.rect
+        c.positions[251] = Point { x: ((r.x + r.w/2).to_f64() - 550.0) / v.zoom,
+                                   y: ((r.y - 26).to_f64() - 400.0) / v.zoom }
+        let rest = labels(mut pixels, c.g, c.positions, v, Active {}, c.lens)[0]
+        let active = labels(mut pixels, c.g, c.positions, v, a, project(c.g, a))[0]
+        assert rest.index == active.index
+        assert rest.rect.x == active.rect.x && rest.rect.y == active.rect.y
+    }
+}
+
+test "the hovered title can slide away from a source beside a landmark" {
+    let v = View { w: 360, h: 220 }
+    let item = LabelCandidate { pinned: true, x: 180, y: 100 }
+    let title = LabelTitle { item, gap: 14, size: LabelRect { w: 144, h: 28 }, ink: LabelRect {} }
+    let mark = LabelRect { x: 56, y: 90, w: 110, h: 34 }
+    let source = LabelRect { x: 218, y: 64, w: 18, h: 46 }
+    let pins: Vec<LabelTitle> = [title]
+    let avoid: Vec<LabelRect> = [mark, source]
+    for pass in 0..2 {
+        if pass == 1 { avoid.push(LabelRect { x: 176, y: 80, w: 12, h: 12 }) }
+        let places = label_positions(pins, v, [label_marker(item, 14)], avoid, 2)
+        let .Some(box_rect) = places[0] else { assert false; return }
+        assert label_clear(box_rect, avoid)
+    }
+}
+
+test "the expanded hover readout preserves a group target across the footer" {
+    let n: u64 = 351
+    let edges: Vec<Edge> = []
+    for i in 1..n { edges.push(Edge { a: i, b: 0 }) }
+    let g = Catalog { names: Vec.filled(n, "A"), books: Vec.filled(n, false), edges }
+    g.names[0] = "A reference group with a long title about celestial maps and the positions of stars"
+    let c = Chart {}
+    chart_init(mut c, move g, 900, 280)
+    let center = c.g.groups.regions[0].center
+    let v = View { w: 900, h: 280, center: Point { x: center.x, y: center.y + 70.0 }, zoom: 0.20 }
+    let a = Active { hover: 1 }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    provide { LabelText } {
+        let rest = labels(mut pixels, c.g, c.positions, v, Active {}, c.lens)
+        assert rest.len() == 1
+        let active = labels(mut pixels, c.g, c.positions, v, a, project(c.g, a))
+        assert active.len() == 1
+        assert rest[0].rect.x == active[0].rect.x && rest[0].rect.y == active[0].rect.y
+    }
+}

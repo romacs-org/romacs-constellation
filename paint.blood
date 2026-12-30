@@ -306,7 +306,12 @@ priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, e: Edge, focus: bool,
             else if a.book || b.book { Ink { r: 166.0, g: 145.0, b: 242.0 } }
             else { Ink { r: 62.0, g: 177.0, b: 194.0 } }
     let alpha = if lit { 0.96 } else if a.group != b.group { if a.dim || b.dim { 0.041 } else { 0.135 } }
-                else if a.group != std.u16.MAX { if a.dim || b.dim { 0.036 } else { 0.084 } }
+                else if a.group != std.u16.MAX {
+                    let opacity = if a.dim || b.dim { 0.036 } else { 0.084 }
+                    let degree = std.num.max(a.degree, b.degree)
+                    if v.zoom < 0.45 || degree <= 50 { opacity }
+                    else { opacity * (50.0 / degree.to_f64()).sqrt().max(0.35) }
+                }
                 else if a.dim || b.dim { 0.08 } else { 0.35 }
     if e.a == e.b {
         let r = a.radius + 3.0

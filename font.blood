@@ -140,7 +140,8 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         }
         let rank = label_rank(i, a, f)
         let area = if g.groups.id.is_empty() { Region {} } else { g.groups.regions[g.groups.id[i]] }
-        let landmark = regional && !pinned && i == area.leader && area.size >= 8
+        let representative = regional && i == area.leader && area.size >= 8
+        let landmark = representative && !pinned
         if landmark { rank = HUB_RANK + area.size }
         if mapped && !regional && g.books[i] && rank < HUB_RANK { rank = HUB_RANK - 1 }
         if mapped && v.traveling && regional && !pinned { continue }
@@ -175,7 +176,17 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
                                     rank, pinned, dim, on_path, tone: area.hue.to_u8(), landmark,
                                     backed: mapped || overview || rank >= HUB_RANK }
         if rank >= HUB_RANK { result.push(item) }
-        if pinned { pins += 1; continue }
+        if pinned {
+            pins += 1
+            if representative && !v.traveling {
+                let caption = item
+                caption.pinned = false
+                caption.landmark = true
+                caption.rank = HUB_RANK + area.size
+                result.push(caption)
+            }
+            continue
+        }
         // Hub titles are already guaranteed a slot. In detail the cell
         // still needs to nominate a nearby source, even during the zoom.
         if mapped && !regional && rank >= HUB_RANK { continue }
@@ -245,12 +256,16 @@ priv fn label_bounds(item: LabelCandidate, size: LabelRect, v: View, inset: i32)
 // A short grid lookup per anchor keeps dense groups out of the lettering
 // without testing every title against every star.
 priv fn label_crowding(r: LabelRect, v: View, occupied: Vec<bool>) -> u64 {
+    occupied_cells(r, v, occupied, 6)
+}
+
+priv fn occupied_cells(r: LabelRect, v: View, occupied: Vec<bool>, pad: i32) -> u64 {
     if occupied.is_empty() { return 0 }
     let pitch = (v.w + 7) / 8
-    let left = std.num.max(0i32, r.x - 6).to_u64() / 8
-    let top = std.num.max(0i32, r.y - 6).to_u64() / 8
-    let right = (std.num.min(v.w, (r.x + r.w + 6).to_u64()) + 7) / 8
-    let bottom = (std.num.min(v.h, (r.y + r.h + 6).to_u64()) + 7) / 8
+    let left = std.num.max(0i32, r.x - pad).to_u64() / 8
+    let top = std.num.max(0i32, r.y - pad).to_u64() / 8
+    let right = (std.num.min(v.w, (r.x + r.w + pad).to_u64()) + 7) / 8
+    let bottom = (std.num.min(v.h, (r.y + r.h + pad).to_u64()) + 7) / 8
     let score = 0u64
     for y in top..bottom {
         for x in left..right {
@@ -265,14 +280,18 @@ priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
     let .Some((center, right, bottom)) = label_bounds(item, size, v, inset) else { return .None }
     let x = center.x
     let y = center.y
-    let anchors = [(x, item.y + gap), (x, item.y - gap - size.h),
-                   (item.x + gap, y), (item.x - gap - size.w, y)]
-    let count: u64 = if item.pinned || item.backed { 4 } else { 2 }
+    let below = item.y + gap
+    let above = item.y - gap - size.h
+    let leftward = item.x + 14 - size.w
+    let rightward = item.x - 14
+    let anchors = [(x, below), (x, above), (item.x + gap, y), (item.x - gap - size.w, y),
+                   (leftward, above), (rightward, above), (leftward, below), (rightward, below)]
+    let count: u64 = if item.pinned && !hubs.is_empty() { 8 }
+                     else if item.pinned || item.backed { 4 } else { 2 }
     let best: Option<LabelRect> = .None
     let fewest = std.u64.MAX
     for i in 0..count {
-        let at = i
-        let (left, top) = anchors[at]
+        let (left, top) = anchors[i]
         if left < inset || left > right || top < inset || top > bottom { continue }
         let rect = LabelRect { x: left, y: top, w: size.w, h: size.h }
         if !label_clear(rect, taken) || !label_clear(rect, hubs) { continue }
@@ -509,7 +528,7 @@ priv fn label_obstacles(items: Vec<LabelCandidate>, gaps: Vec<i32>, trace: Vec<L
     let groups: Vec<LabelRect> = []
     for i in 0..items.len() {
         let item = items[i]
-        if !item.backed { continue }
+        if !item.backed || item.pinned { continue }
         groups.push(label_marker(item, std.num.max(item.cluster, gaps[i])))
     }
     if !groups.is_empty() {
@@ -544,31 +563,10 @@ priv fn label_connect(c: LabelContext, stem: LabelRect, book: bool, item: LabelC
     LabelText.stroke(c)
 }
 
-priv fn label_landmark(b: LabelBrush, g: Catalog, item: LabelCandidate, rect: LabelRect,
-                       ink: LabelRect, mut map: Vec<Landmark>) needs { LabelText } {
-    label_draw(b.c, b.l, item, rect, ink, g.books[item.index])
-    if item.landmark {
-        let area = g.groups.regions[g.groups.id[item.index]]
-        map.push(Landmark { index: item.index, rect, center: area.center, radius: area.radius })
-    }
-}
-
 priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
-                    mut taken: Vec<LabelRect>, avoid: LabelObstacles, mut map: Vec<Landmark>) needs { LabelText } {
+                    mut taken: Vec<LabelRect>, avoid: LabelObstacles) needs { LabelText } {
     let .Some(t) = label_measure(b, g, v, item, gap) else { return }
     let book = g.books[item.index]
-    if item.landmark {
-        let .Some(caption) = region_caption(item, t.size, v, taken, avoid) else { return }
-        let line = caption.stem
-        label_color(b.c, item.tone, 0.82)
-        LabelText.weight(b.c, 1.5)
-        LabelText.at(b.c, line.x.to_f64(), line.y.to_f64())
-        LabelText.line(b.c, (line.x + line.w).to_f64(), (line.y + line.h).to_f64())
-        LabelText.stroke(b.c)
-        label_landmark(b, g, item, caption.rect, t.ink, mut map)
-        taken.push(caption.rect)
-        return
-    }
     if item.cluster > gap {
         for offset in [item.cluster + LEADER, item.cluster] {
             let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset, avoid.occupied) else { continue }
@@ -579,24 +577,31 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
                 label_connect(b.c, stem, book, item)
                 taken.push(stem)
             }
-            label_landmark(b, g, item, r, t.ink, mut map)
+            label_draw(b.c, b.l, item, r, t.ink, book)
             taken.push(r)
             return
         }
     }
-    let minor = !g.groups.id.is_empty() && item.rank < HUB_RANK && !item.on_path
+    let linked = !g.groups.id.is_empty() && !item.on_path
+    let minor = linked && item.rank < HUB_RANK
     let anchor = item
-    if minor { anchor.cluster = std.num.max(8i32, gap) }
-    let clearance = if minor { anchor.cluster + LEADER } else { gap }
+    if linked { anchor.cluster = std.num.max(8i32, gap) }
+    let clearance = if linked { anchor.cluster + LEADER } else { gap }
     if label_anchors(anchor, t.size, clearance, v, taken, avoid.markers, avoid.inset, avoid.occupied) is .Some(r) {
-        if minor {
-            if label_crowding(r, v, avoid.occupied) > 0 { return }
+        if minor && label_crowding(r, v, avoid.occupied) > 0 { return }
+        if linked {
             let stem = label_leader(anchor, r)
             label_connect(b.c, stem, book, anchor)
             taken.push(stem)
         }
-        label_landmark(b, g, item, r, t.ink, mut map)
+        label_draw(b.c, b.l, item, r, t.ink, book)
         taken.push(r)
+    } else if linked && !minor {
+        // A tight pair of hubs can leave room only for the title itself.
+        if label_anchors(item, t.size, gap, v, taken, avoid.markers, avoid.inset, avoid.occupied) is .Some(r) {
+            label_draw(b.c, b.l, item, r, t.ink, book)
+            taken.push(r)
+        }
     }
 }
 
@@ -622,8 +627,11 @@ priv fn label_positions(titles: Vec<LabelTitle>, v: View, markers: Vec<LabelRect
         }
         let t = titles[i]
         let gap = std.num.max(t.gap, t.trace_gap)
-        if label_anchors(t.item, t.size, gap, v, reserved, avoid, inset, []) is .Some(clear) {
-            positions[i] = .Some(clear)
+        for offset in [gap, gap + 12] {
+            if label_anchors(t.item, t.size, offset, v, reserved, avoid, inset, []) is .Some(clear) {
+                positions[i] = .Some(clear)
+                break
+            }
         }
     }
     positions
@@ -670,6 +678,10 @@ priv fn reserve_minor(mut avoid: LabelObstacles, items: Vec<LabelCandidate>, gap
     }
 }
 
+priv fn pin_clearance(r: LabelRect) -> LabelRect {
+    LabelRect { x: r.x - 6, y: r.y - 7, w: r.w + 12, h: r.h + 14 }
+}
+
 priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: Active,
                      move selection: LabelSelection, move trace: Vec<LabelRect>, mut map: Vec<Landmark>) needs { LabelText } {
     let items = selection.titles
@@ -687,14 +699,20 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     let inset = if f.path.len() < 2 { 2i32 } else { 10i32 }
     let avoid = selection.active_obstacles
     for rect in trace { avoid.push(rect) }
+    let obstacles = label_obstacles(items, gaps, trace, inset, selection.occupied)
+    let plans = plan_landmarks(brush, g, v, items, obstacles, hubs)
+    for plan in plans {
+        avoid.push(pin_clearance(plan.caption.rect))
+        avoid.push(pin_clearance(stem_bounds(plan.caption.stem)))
+    }
     let placed = label_active(brush, g, v, items, gaps, taken, avoid, f, inset)
     for r in placed {
         if !g.groups.id.is_empty() {
-            taken.push(LabelRect { x: r.x - 6, y: r.y - 7, w: r.w + 12, h: r.h + 14 })
+            taken.push(pin_clearance(r))
         } else { taken.push(r) }
     }
     if active.browsing == NONE { for marker in hubs { taken.push(marker) } }
-    let status = label_readout(brush, g, v, active, f, taken, trace)
+    let status = landmark_readout(brush, g, v, active, f, taken, trace, plans)
     if status is .Some(r) { taken.push(r) }
     if active.browsing != NONE {
         if status is .Some(plate) {
@@ -702,7 +720,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
         }
         for marker in hubs { taken.push(marker) }
     }
-    let obstacles = label_obstacles(items, gaps, trace, inset, selection.occupied)
+    draw_landmarks(brush, g, v, plans, mut taken, mut map)
     // In a group, reserve room for the main titles before adding margins
     // for lesser markers. Their positions still contribute to crowding.
     let detail = active.browsing != NONE && !overview_scale(g.names.len(), v)
@@ -712,7 +730,8 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
         }
     } else { reserve_minor(mut obstacles, items, gaps, ordinary_start) }
     for i in hub_start..ordinary_start {
-        label_title(brush, g, v, items[i], gaps[i], mut taken, obstacles, mut map)
+        if items[i].landmark { continue }
+        label_title(brush, g, v, items[i], gaps[i], mut taken, obstacles)
     }
     if active.browsing == NONE && status is .Some(plate) {
         if legend_draw(brush, v, plate, taken, trace, !g.groups.id.is_empty()) is .Some(r) { taken.push(r) }
@@ -723,7 +742,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
         reserve_minor(mut obstacles, items, gaps, ordinary_start)
     }
     for i in ordinary_start..items.len() {
-        label_title(brush, g, v, items[i], gaps[i], mut taken, obstacles, mut map)
+        label_title(brush, g, v, items[i], gaps[i], mut taken, obstacles)
     }
 }
 
@@ -782,8 +801,8 @@ priv fn scope_summary(g: Catalog, a: Active, f: Filter, show_group: bool) -> str
         let links = if degree == 1 { "1 link" } else { "$degree links" }
         status = "$links   ·   $n in group"
         if show_group {
-            let hint = if a.hover == NONE { "" } else { "Scroll to zoom   ·   " }
-            status = "$status   ·   $hint${g.names[area.leader]}"
+            let hint = if a.hover == NONE { "" } else { "   ·   Scroll to zoom" }
+            status = "$status   ·   ${g.names[area.leader]}$hint"
         }
     }
     if !g.groups.id.is_empty() && a.browsing < count && a.hover == NONE && a.start == NONE {
