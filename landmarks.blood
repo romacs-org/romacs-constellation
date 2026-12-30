@@ -279,29 +279,39 @@ priv fn marker_name(g: Catalog, i: u64) -> str {
     "$kind   ${g.names[i]}"
 }
 
-priv fn marker_count(f: Filter, i: u64, sep: str) -> str {
-    let n = f.degree[i]
-    let links = if n == 1 { "1 link" } else { "$n links" }
-    "$links$sep${f.incoming} in$sep${n - f.incoming} out"
+priv fn marker_directions(f: Filter, i: u64) -> str {
+    "${f.incoming} in   ·   ${f.degree[i] - f.incoming} out"
 }
 
 priv fn marker_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
     let title = if full { marker_name(g, a.hover) } else if g.books[a.hover] { "Library" } else { "Note" }
-    let counts = marker_count(f, a.hover, "   ·   ")
+    let n = f.degree[a.hover]
+    let links = if n == 1 { "1 link" } else { "$n links" }
     let pause = if a.paused { "   ·   Paused" } else { "" }
-    "$title   ·   $counts$pause"
+    "$title   ·   $links   ·   ${marker_directions(f, a.hover)}$pause"
+}
+
+priv fn titled_counts(g: Catalog, i: u64, f: Filter) -> str {
+    let source = if g.books[i] { "Library   ·   " } else { "" }
+    "$source${marker_directions(f, i)}"
 }
 
 priv fn marker_context(g: Catalog, a: Active, f: Filter, hint: PinReadout) -> str {
     let area = g.groups.regions[g.groups.id[a.hover]]
     let group = "Group   ${g.names[area.leader]}"
-    if hint is .Hint {
-        let pause = if a.paused { "   ·   Paused" } else { "" }
-        return "$group / Click to select · Scroll to zoom$pause"
-    }
-    let counts = marker_count(f, a.hover, " · ")
-    let pause = if a.paused { " · Paused" } else { "" }
-    "${marker_name(g, a.hover)} · $group / $counts$pause / Click to select"
+    let pause = if a.paused { "   ·   Paused" } else { "" }
+    let action = "     /     Click to select$pause"
+    if hint is .Hint { return "$group$action" }
+    if hint is .Titled { return "${titled_counts(g, a.hover, f)}     /     $group$action" }
+    let item = "${marker_name(g, a.hover)}   ·   ${marker_directions(f, a.hover)}"
+    if area.leader == a.hover { "$item$action" } else { "$item     /     $group$action" }
+}
+
+priv fn marker_brief(g: Catalog, a: Active, f: Filter, hint: PinReadout, v: View) -> str {
+    let pause = if a.paused { "   ·   Paused" } else { "" }
+    if hint is .Hint { return "Click to select$pause" }
+    let action = if v.w >= 900 { "     /     Click to select" } else { "" }
+    "${titled_counts(g, a.hover, f)}$action$pause"
 }
 
 priv fn title_shape(l: LabelLayout, g: Catalog, item: LabelCandidate, width: i32) -> LabelRect needs { LabelText } {
