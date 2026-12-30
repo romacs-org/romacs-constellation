@@ -52,20 +52,28 @@ so a very popular note still leaves room for its neighbors.
 With more than 350 items, Constellation groups notes and sources by the
 links between them. Notes in the same group share a color. Distant groups
 can reuse colors. The groups reflect connections in this snapshot and can
-change when you add links. No tags or note contents are needed.
+change when you add links. Grouping uses only links, so it needs no
+tags or note contents. Within a group, linked notes tend to sit
+closer together. Links across groups can pull a note toward the other
+group. Position and color alone cannot tell you whether two notes link
+to each other.
 
-Zoom out to see the names of well-connected notes that represent the larger
-groups. Click a title with a chevron to zoom into its group. The map
-keeps the representative note highlighted and gives prominent notes and
-Library sources priority for labels. Hover over any marker to read its
-own title. Press `0` to return to the whole map.
+**Explore the overview.** Larger groups take their names from a
+well-connected note. With nothing selected, hover over a group title to
+see which groups it connects to. A brighter line means more links between
+the groups. Click the title marked `›` to zoom in.
 
-A line between groups summarizes their connections. More shared links
-make it brighter. Hover over a marker in the overview to highlight its
-group and the groups linked to it. When space permits, the first row
-names the item and the second row counts linked groups. In tight spaces,
-look for the counts in the status bar. Click the marker or scroll in to
-inspect individual links.
+**Follow an idea.** Hover over a marker to see its incoming and outgoing
+links. For items with up to 12 links, the overview names neighbors where
+space permits. **From** marks a note that links here. **To** marks an item
+this note links to. **Both ways** means each links to the other. To see
+a crowded neighborhood on its own, click the marker and press `1`.
+
+To explore a backlink, first notice the note marked **From**. Select
+your starting note and press `t`, then click that other note. Press `RET`
+to read the passage that links back to your idea. Switch back to
+`*Constellation*` to see the trail. Press `0` to clear it and return
+to the whole map.
 
 On smaller maps notes stay turquoise. At closer zoom levels, titles of
 items with 50 or more links get priority. The zoom level and grouping
@@ -94,7 +102,6 @@ can drag them there without moving anything on the overview.
 | Double-click or `RET` | Visit the note or Library item in Romacs |
 | `q` | Close the buffer and its service |
 
-Return to `*Constellation*` with the buffer switcher after visiting a node.
 Search or zoom into a dense region to reveal more names. The layout gradually
 settles. Dragging a node starts it moving again. Highlight pulses last three seconds.
 
