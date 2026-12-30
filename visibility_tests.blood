@@ -189,3 +189,53 @@ test "a note parked on either side of the wall keeps the outline modest" {
     pos[243].x = area.radius * 1.1
     assert settled_regions(c.g, pos, c.lens.degree, 0.2)[1].radius == settled.radius
 }
+
+// Two groups of eighty as the zoomed-out map settles them, with their
+// contours overlapping by about two pixels.
+priv fn touching_groups(weight: u64) -> (Chart, Vec<Point>) {
+    let c = leaning_chart()
+    c.g.groups.regions[2].center = Point { x: 882.0 }
+    c.g.groups.bridges = [Bridge { a: 1, b: 2, weight }]
+    let pos = Vec.filled(c.g.names.len(), Point { x: 90000.0 })
+    for i in 240..400 {
+        let k = i % 80
+        let p = spiral_offset(29.5 * k.to_f64().sqrt(), k)
+        if i >= 320 { p.x += 882.0 }
+        pos[i] = p
+    }
+    (c, pos)
+}
+
+test "a connector survives between contours that overlap after zooming out" {
+    let v = View { w: 400, h: 240, zoom: 0.027530565, center: Point { x: 441.0 } }
+    for weight in [1u64, 5] {
+        let (c, pos) = touching_groups(weight)
+        let fit = settled_regions(c.g, pos, c.lens.degree, v.zoom)
+        let reach = (fit[1].radius + fit[2].radius) * GROUP_RIM
+        assert reach > point_distance(fit[1].center, fit[2].center)
+        for landmark in [240u64, 320] {
+            let p = visibility_paint(c, pos, v, Active { landmark })
+            // Three rows off the link's own row, only the two outlines cross.
+            let link = 0u64
+            let beside = 0u64
+            for x in 197..204 {
+                link += p[4 * (120 * v.w + x) + 1].to_u64()
+                beside += p[4 * (117 * v.w + x) + 1].to_u64()
+            }
+            assert link > beside + 200
+        }
+    }
+}
+
+test "a preview link ends on its outlines until too little room is left" {
+    let (begin, end) = preview_span(50.0, 30.0, 200.0)
+    assert begin == 0.25 && end == 0.85
+    // Overlapping outlines share a nine pixel link around the overlap.
+    let (low, high) = preview_span(13.0, 14.0, 24.0)
+    assert ((high - low) * 24.0 - 9.0).abs() < 0.001
+    assert ((low + high) * 12.0 - 11.5).abs() < 0.001
+    for (from, to, length) in [(500.0f64, 2.0f64, 5.0f64), (2.0f64, 500.0f64, 40.0f64), (30.0f64, 30.0f64, 1.0f64)] {
+        let (a, b) = preview_span(from, to, length)
+        assert a >= 0.0 && b <= 1.0 && a < b
+    }
+}

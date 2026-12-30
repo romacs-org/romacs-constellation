@@ -564,6 +564,19 @@ priv fn bridge_opacity(weight: u64, strongest: u64, emphasis: BridgeEmphasis, li
     base * (0.52 + 0.50 * share * share)
 }
 
+priv const PREVIEW_SPAN: f64 = 9.0
+
+// Markers keep a minimum size, so outlines overlap once the map is small.
+// Hold a short span across the overlap to keep the link on screen.
+priv fn preview_span(from: f64, to: f64, length: f64) -> (f64, f64) {
+    let begin = from / length
+    let end = 1.0 - to / length
+    let half = 0.5 * (PREVIEW_SPAN / length).min(1.0)
+    if end - begin >= 2.0 * half { return (begin, end) }
+    let middle = (0.5 * (begin + end)).clamp(half, 1.0 - half)
+    (middle - half, middle + half)
+}
+
 priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmphasis) {
     if emphasis is .Rest { small_groups(mut p, v, g) }
     if emphasis is .Landmark(source) { highlight_region(mut p, v, g.regions[source]) }
@@ -586,11 +599,10 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmph
             if r >= 5.0 { ring(mut p, v, at, r, note_ink(dest.hue.to_u8()), 0.44) }
         }
         let weight = bridge_opacity(link.weight, strongest, emphasis, lit)
-        let rim = if lit { GROUP_RIM } else { 0.46 }
-        let cap = if lit { 1.0 } else { 0.4 }
-        let begin = (a.radius * v.zoom * rim / length).min(cap)
-        let end = 1.0 - (b.radius * v.zoom * rim / length).min(cap)
-        if begin >= end { continue }
+        let from = a.radius * v.zoom
+        let to = b.radius * v.zoom
+        let (begin, end) = if lit { preview_span(from * GROUP_RIM, to * GROUP_RIM, length) }
+                           else { ((0.46 * from / length).min(0.4), 1.0 - (0.46 * to / length).min(0.4)) }
         let steps = if link.weight > 1 { 12u64 } else { 1u64 }
         let prev = Point {}
         for j in 0..(steps + 1) {
