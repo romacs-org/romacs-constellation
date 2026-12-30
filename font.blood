@@ -1,0 +1,291 @@
+namespace stars
+
+@derive(Copy)
+priv struct LabelCandidate {
+    index: u64 = NONE,
+    x: i32 = 0, y: i32 = 0,
+    rank: u64 = 0,
+    pinned: bool = false,
+}
+
+@repr(C) @derive(Copy)
+priv struct LabelRect {
+    x: i32 = 0, y: i32 = 0,
+    w: i32 = 0, h: i32 = 0,
+}
+
+priv fn label_intersects(x: f64, y: f64, v: View, radius: f64) -> bool {
+    let dx = x - std.num.clamp(x, 0.0, v.w.to_f64())
+    let dy = y - std.num.clamp(y, 0.0, v.h.to_f64())
+    dx * dx + dy * dy <= radius * radius
+}
+
+priv fn label_candidates(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> Vec<LabelCandidate> {
+    let overview = pos.len() > 350 && v.zoom < 0.45
+    let pitch: u64 = if v.zoom < 0.45 { 180 } else if v.zoom < 1.1 { 116 } else { 72 }
+    let columns = std.num.clamp(v.w / pitch, 1, 20)
+    let rows = std.num.clamp(v.h * 2 / pitch, 1, 12)
+    let cells = Vec.filled(columns * rows, LabelCandidate {})
+    let result: Vec<LabelCandidate> = []
+    for i in 0..pos.len() {
+        if !f.visible[i] { continue }
+        let x = (pos[i].x - v.center.x) * v.zoom + v.w.to_f64() * 0.5
+        let y = (pos[i].y - v.center.y) * v.zoom + v.h.to_f64() * 0.5
+        let pinned = i == a.selected || i == a.hover
+        if !pinned && (overview || g.names[i].is_empty()) { continue }
+        if x < 0.0 || x >= v.w.to_f64() || y < 0.0 || y >= v.h.to_f64() {
+            if !pinned { continue }
+            let radius = marker_radius(star_radius(f.degree[i], v.zoom), g.books[i])
+            // A diamond tip can be picked even when the ring is fully clipped.
+            let ring = radius + if i == a.selected { 8.0 } else { 4.5 }
+            let reach = if i == a.hover { pick_reach(radius, g.books[i]).max(ring) } else { ring }
+            if !label_intersects(x, y, v, reach) { continue }
+        }
+        let tier: u64 = if i == a.selected { 3 } else if pinned { 2 } else if f.nearby[i] { 1 } else { 0 }
+        // Even counting both ends of all 100,000 edges, degree fits in 18 bits.
+        let rank = (tier << 18) + f.degree[i]
+        let item = LabelCandidate { index: i, x: x.round().to_i32(), y: y.round().to_i32(), rank, pinned }
+        if pinned {
+            result.push(item)
+        } else {
+            let slot = y.floor().to_u64() * rows / v.h * columns + x.floor().to_u64() * columns / v.w
+            if cells[slot].index == NONE || cells[slot].rank < item.rank { cells[slot] = item }
+        }
+    }
+    for item in cells {
+        if item.index != NONE { result.push(item) }
+    }
+    result.sort_by { left, right => right.rank.cmp(left.rank) }
+    result
+}
+
+priv fn label_clear(rect: LabelRect, taken: Vec<LabelRect>) -> bool {
+    for old in taken {
+        if rect.x < old.x + old.w && old.x < rect.x + rect.w &&
+           rect.y < old.y + old.h && old.y < rect.y + rect.h { return false }
+    }
+    true
+}
+
+priv fn label_place(item: LabelCandidate, size: LabelRect, gap: i32, v: View, taken: Vec<LabelRect>) -> Option<LabelRect> {
+    let right = v.w.to_i32() - size.w - 2
+    let bottom = v.h.to_i32() - size.h - 2
+    if right < 2 || bottom < 2 { return .None }
+    let x = std.num.clamp(item.x - size.w / 2, 2, right)
+    let y = std.num.clamp(item.y - size.h / 2, 2, bottom)
+    let rect = LabelRect { x, y, w: size.w, h: size.h }
+    for top in [item.y + gap, item.y - gap - size.h] {
+        rect.y = top
+        if top >= 2 && top <= bottom && label_clear(rect, taken) { return .Some(rect) }
+    }
+    if item.pinned {
+        rect.y = y
+        for left in [item.x + gap, item.x - gap - size.w] {
+            rect.x = left
+            if left >= 2 && left <= right && label_clear(rect, taken) { return .Some(rect) }
+        }
+        rect.x = x
+        for first in taken {
+            for top in [first.y + first.h, first.y - size.h] {
+                rect.y = top
+                if top >= 2 && top <= bottom && label_clear(rect, taken) { return .Some(rect) }
+            }
+            rect.y = y
+            for left in [first.x + first.w, first.x - size.w] {
+                rect.x = left
+                if left >= 2 && left <= right && label_clear(rect, taken) { return .Some(rect) }
+            }
+            rect.x = x
+        }
+        if label_clear(rect, taken) { return .Some(rect) }
+    }
+    .None
+}
+
+@repr(transparent) @derive(Copy) priv struct LabelSurface { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct LabelContext { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct LabelLayout { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct LabelFont { priv raw: u64 }
+
+pub extern service LabelText {
+    fn image(@ptr mut pixels: [u8], fmt: i32, w: i32, h: i32, stride: i32) -> LabelSurface = "cairo_image_surface_create_for_data"
+    fn status(s: LabelSurface) -> i32 = "cairo_surface_status"
+    fn flush(s: LabelSurface) = "cairo_surface_flush"
+    fn drop_surface(s: LabelSurface) = "cairo_surface_destroy"
+    fn create(s: LabelSurface) -> LabelContext = "cairo_create"
+    fn error(c: LabelContext) -> i32 = "cairo_status"
+    fn color(c: LabelContext, r: f64, g: f64, b: f64, a: f64) = "cairo_set_source_rgba"
+    fn destroy(c: LabelContext) = "cairo_destroy"
+    fn layout(c: LabelContext) -> LabelLayout = "pango_cairo_create_layout"
+    fn unref(l: LabelLayout) = "g_object_unref"
+    fn font(s: std.ffi.CStr) -> LabelFont = "pango_font_description_from_string"
+    fn free(f: LabelFont) = "pango_font_description_free"
+    fn select(l: LabelLayout, f: LabelFont) = "pango_layout_set_font_description"
+    fn label(l: LabelLayout, @ptr data: [u8], n: i32) = "pango_layout_set_text"
+    fn missing(l: LabelLayout) -> i32 = "pango_layout_get_unknown_glyphs_count"
+    fn show(c: LabelContext, l: LabelLayout) = "pango_cairo_show_layout"
+    fn width(l: LabelLayout, w: i32) = "pango_layout_set_width"
+    fn ellipsis(l: LabelLayout, mode: i32) = "pango_layout_set_ellipsize"
+    fn single(l: LabelLayout, enabled: i32) = "pango_layout_set_single_paragraph_mode"
+    fn bounds(l: LabelLayout, mut ink: LabelRect, mut logical: LabelRect) = "pango_layout_get_pixel_extents"
+    fn at(c: LabelContext, x: f64, y: f64) = "cairo_move_to"
+    fn line(c: LabelContext, x: f64, y: f64) = "cairo_line_to"
+    fn weight(c: LabelContext, w: f64) = "cairo_set_line_width"
+    fn cap(c: LabelContext, style: i32) = "cairo_set_line_cap"
+    fn stroke(c: LabelContext) = "cairo_stroke"
+}
+
+priv fn label_shape(l: LabelLayout, name: str, width: i32) -> LabelRect needs { LabelText } {
+    let end = name.floor_char_boundary(std.num.min(name.len(), 1024))
+    let bytes = std.bytes.of_str(name[0..end])
+    LabelText.width(l, width * 1024)
+    LabelText.label(l, bytes, bytes.len().to_i32())
+    let ink = LabelRect {}
+    let logical = LabelRect {}
+    LabelText.bounds(l, mut ink, mut logical)
+    let x = std.num.min(ink.x, logical.x)
+    let y = std.num.min(ink.y, logical.y)
+    LabelRect {
+        x, y,
+        w: std.num.max(ink.x + ink.w, logical.x + logical.w) - x,
+        h: std.num.max(ink.y + ink.h, logical.y + logical.h) - y,
+    }
+}
+
+priv fn label_accent(c: LabelContext, book: bool) needs { LabelText } {
+    if book { LabelText.color(c, 1.0, 0.77, 0.42, 1.0) }
+    else { LabelText.color(c, 0.43, 0.95, 0.83, 1.0) }
+}
+
+priv fn label_plate(c: LabelContext, r: LabelRect, book: bool) needs { LabelText } {
+    let x = r.x.to_f64()
+    let y = (r.y + r.h / 2).to_f64()
+    let radius = (r.h / 2 - 1).to_f64()
+    LabelText.cap(c, 1)
+    LabelText.color(c, 0.065, 0.12, 0.18, 0.93)
+    LabelText.weight(c, radius * 2.0)
+    LabelText.at(c, x + radius + 1.0, y)
+    LabelText.line(c, x + r.w.to_f64() - radius - 1.0, y)
+    LabelText.stroke(c)
+    label_accent(c, book)
+    LabelText.weight(c, 3.0)
+    LabelText.at(c, x + 10.0, y - 2.0)
+    LabelText.line(c, x + 10.0, y + 2.0)
+    LabelText.stroke(c)
+}
+
+priv fn label_draw(c: LabelContext, l: LabelLayout, item: LabelCandidate, box_rect: LabelRect, ink: LabelRect, book: bool) needs { LabelText } {
+    let inset: i32 = if item.pinned { 17 } else { 4 }
+    let x = (box_rect.x + inset - ink.x).to_f64()
+    let y = (box_rect.y + (box_rect.h - ink.h) / 2 - ink.y).to_f64()
+    if item.pinned {
+        label_plate(c, box_rect, book)
+        LabelText.color(c, 0.96, 0.99, 1.0, 1.0)
+    } else {
+        LabelText.at(c, x, y + 1.0)
+        LabelText.color(c, 0.01, 0.035, 0.07, 0.94)
+        LabelText.show(c, l)
+        if book { LabelText.color(c, 0.95, 0.81, 0.59, 0.91) }
+        else if item.rank >= 4 { LabelText.color(c, 0.78, 0.91, 0.93, 0.96) }
+        else { LabelText.color(c, 0.64, 0.76, 0.82, 0.87) }
+    }
+    LabelText.at(c, x, y)
+    LabelText.show(c, l)
+}
+
+priv fn label_gap(item: LabelCandidate, v: View, f: Filter) -> i32 {
+    star_radius(f.degree[item.index], v.zoom).ceil().to_i32() + if item.pinned { 11 } else { 3 }
+}
+
+priv fn label_exclusions(items: Vec<LabelCandidate>, v: View, f: Filter) -> Vec<LabelRect> {
+    let taken: Vec<LabelRect> = []
+    for item in items {
+        if !item.pinned { break }
+        let reach = label_gap(item, v, f)
+        taken.push(LabelRect { x: item.x - reach, y: item.y - reach, w: 2 * reach, h: 2 * reach })
+    }
+    taken
+}
+
+priv fn label_render(c: LabelContext, g: Catalog, v: View, f: Filter, active: Active, items: Vec<LabelCandidate>) needs { LabelText } {
+    let l = LabelText.layout(c)
+    defer LabelText.unref(l)
+    LabelText.single(l, 1)
+    LabelText.ellipsis(l, 3)
+    let normal = LabelText.font(c"Noto Sans 12px")
+    defer LabelText.free(normal)
+    let strong = LabelText.font(c"Noto Sans Semi-Bold 13px")
+    defer LabelText.free(strong)
+    let taken = label_exclusions(items, v, f)
+    for item in items {
+        let i = item.index
+        if g.names[i].is_empty() { continue }
+        if item.pinned || item.rank >= 4 { LabelText.select(l, strong) }
+        else { LabelText.select(l, normal) }
+        let pad: i32 = if item.pinned { 28 } else { 8 }
+        let limit: i32 = if item.pinned { 400 } else if v.zoom > 1.1 { 220 } else { 146 }
+        let width = std.num.min(limit, v.w.to_i32() - pad - 8)
+        if width < 16 { continue }
+        let ink = label_shape(l, g.names[i], width)
+        let size = LabelRect { w: ink.w + pad, h: ink.h + if item.pinned { 10 } else { 4 } }
+        if label_place(item, size, label_gap(item, v, f), v, taken) is .Some(r) {
+            label_draw(c, l, item, r, ink, g.books[i])
+            taken.push(r)
+        }
+    }
+    label_readout(c, l, g, v, active, f, taken, strong)
+}
+
+pub fn labels(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, active: Active, filter: Filter) needs { LabelText } {
+    assert pixels.len() == view.w * view.h * 4
+    let items = label_candidates(g, pos, view, active, filter)
+    let w = view.w.to_i32()
+    let s = LabelText.image(mut pixels, 0, w, view.h.to_i32(), w * 4)
+    defer LabelText.drop_surface(s)
+    if LabelText.status(s) != 0 { return }
+    let c = LabelText.create(s)
+    defer LabelText.destroy(c)
+    if LabelText.error(c) != 0 { return }
+    label_render(c, g, view, filter, active, items)
+    LabelText.flush(s)
+}
+
+priv fn scope_text(g: Catalog, a: Active, f: Filter) -> str {
+    let count = g.names.len()
+    let edges = g.edges.len()
+    let status = if a.depth == 0 || a.selected == NONE {
+        "$count nodes   ·   $edges links"
+    } else {
+        let visible = 0u64
+        for on in f.visible { if on { visible += 1 } }
+        let area = if a.depth == 1 { "1 hop" } else { "2 hops" }
+        "$area   ·   $visible of $count nodes"
+    }
+    if a.start != NONE {
+        let path = if a.start == a.selected { "Pick a destination" }
+            else if f.path.is_empty() { "No path in view" }
+            else if f.path.len() == 2 { "1 link" }
+            else { "${f.path.len() - 1} links" }
+        status = "Trace   ·   $path     /     $status"
+    }
+    if a.paused { "$status   ·   Paused" } else { status }
+}
+
+priv fn label_readout(c: LabelContext, l: LabelLayout, g: Catalog, v: View, a: Active, f: Filter,
+                      taken: Vec<LabelRect>, font: LabelFont) needs { LabelText } {
+    if v.w < 360 || v.h < 240 { return }
+    LabelText.select(l, font)
+    let ink = label_shape(l, scope_text(g, a, f), v.w.to_i32() - 80)
+    for x in [16i32, v.w.to_i32() - ink.w - 52] {
+        for y in [v.h.to_i32() - 48, 16i32] {
+            let r = LabelRect { x, y, w: ink.w + 36, h: 32 }
+            if !label_clear(r, taken) { continue }
+            label_plate(c, r, false)
+            if a.start != NONE { LabelText.color(c, 0.84, 0.75, 1.0, 1.0) }
+            else { LabelText.color(c, 0.77, 0.89, 0.92, 0.97) }
+            LabelText.at(c, (x + 20).to_f64(), (y + (r.h - ink.h) / 2 - ink.y).to_f64())
+            LabelText.show(c, l)
+            return
+        }
+    }
+}

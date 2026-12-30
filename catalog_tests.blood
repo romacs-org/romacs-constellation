@@ -1,0 +1,124 @@
+namespace stars
+
+priv fn catalog_show(names: str, books: str, edges: str, w: str, h: str) -> Request {
+    parse("{\"jsonrpc\":\"2.0\",\"method\":\"show\",\"id\":37,\"params\":{\"names\":$names,\"books\":$books,\"edges\":$edges,\"w\":$w,\"h\":$h}}")
+}
+
+priv fn catalog_input(params: str) -> Request {
+    parse("{\"jsonrpc\":\"2.0\",\"method\":\"input\",\"params\":$params}")
+}
+
+test "catalog preserves Unicode titles, flags, repeated directed edges and loops" {
+    let request = catalog_show(r#"["Α","a\u2605"]"#, "[0,1]", "[[1,0],[1,0],[0,0]]", "3840", "2160")
+    let .Show { id, graph, w, h } = request else { assert false; return }
+    assert id == 37 && w == 3840 && h == 2160
+    assert graph.names.len() == 2 && graph.names[0] == "Α" && graph.names[1] == "a★"
+    assert graph.books.len() == 2 && !graph.books[0] && graph.books[1]
+    assert graph.edges.len() == 3
+    assert graph.edges[0].a == 1 && graph.edges[0].b == 0
+    assert graph.edges[1].a == 1 && graph.edges[1].b == 0
+    assert graph.edges[2].a == 0 && graph.edges[2].b == 0
+}
+
+test "catalog rejects malformed node tables, endpoints and pixel sizes with request id" {
+    let names = r#"["a"]"#
+    assert catalog_show(names, "[0]", "[]", "1", "1") is .Show { .. }
+    assert catalog_show("[]", "[]", "[]", "1", "1") is .Invalid { id: 37 }
+    for bad in ["[1]", "[null]", "{}", "[false]"] {
+        assert catalog_show(bad, "[0]", "[]", "1", "1") is .Invalid { id: 37 }
+    }
+    for bad in ["[]", "[0,1]", "[2]", "[-1]", "[1.0]", "[true]", "[null]", "[\"1\"]"] {
+        assert catalog_show(names, bad, "[]", "1", "1") is .Invalid { id: 37 }
+    }
+    for bad in ["{}", "[[]]", "[0]", "[[0]]", "[[0,0,0]]", "[[1,0]]", "[[0,1]]", "[[-1,0]]", "[[0,0.0]]"] {
+        assert catalog_show(names, "[0]", bad, "1", "1") is .Invalid { id: 37 }
+    }
+    for bad in ["0", "-1", "3841", "1.5", "1e2", "true", "\"200\"", "18446744073709551616"] {
+        assert catalog_show(names, "[0]", "[]", bad, "1") is .Invalid { id: 37 }
+    }
+    assert catalog_show(names, "[0]", "[]", "1", "2161") is .Invalid { id: 37 }
+}
+
+test "catalog requires a single JSON-RPC call with the appropriate id policy" {
+    for bad in ["", "{", "[]", "null", "{}", r#"{"method":"input","params":{"kind":"fit"}}"#,
+        r#"{"jsonrpc":"2.0","method":"input","params":{"kind":"fit"},"id":null}"#,
+        r#"{"jsonrpc":"2.0","method":"input","params":{"kind":"fit"}}{}"#,
+        r#"{"jsonrpc":"2.0","method":"show","params":{"names":["a"],"books":[1],"edges":[],"w":1,"h":1}}"#] {
+        assert parse(bad) is .Invalid { id: 0 }
+    }
+    for bad in [r#"{"id":7,"method":"show","jsonrpc":"2.0"}"#,
+        r#"{"id":7,"jsonrpc":"2.0","method":"input","params":{"kind":"fit"}}"#,
+        r#"{"jsonrpc":"2.0","method":"other","params":{},"id":7}"#,
+        r#"{"jsonrpc":"1.0","method":"show","params":{},"id":7}"#] {
+        assert parse(bad) is .Invalid { id: 7 }
+    }
+}
+
+test "catalog decodes integers, fractions and exponents as normalized coordinates" {
+    let move_event = catalog_input(r#"{"kind":"move","x":0,"y":1}"#)
+    let .InputEvent { kind, data } = move_event else { assert false; return }
+    assert kind == "move" && data.x == 0.0 && data.y == 1.0 && data.index == NONE
+    let wheel = catalog_input(r#"{"kind":"wheel","x":0.5,"y":1e-1,"delta":-1.25e1}"#)
+    assert wheel is .InputEvent { data: d, .. } && d.x == 0.5 && d.y == 0.1 && d.delta == -12.5
+    assert catalog_input(r#"{"kind":"resize","w":3840,"h":1}"#) is .InputEvent { data: r, .. } && r.w == 3840 && r.h == 1
+    assert catalog_input(r#"{"kind":"focus","index":0}"#) is .InputEvent { data: f, .. } && f.index == 0
+    for kind_only in ["leave", "cancel", "fit", "pause", "global", "one", "two", "trace", "open", "hide", "resume"] {
+        assert catalog_input("{\"kind\":\"$kind_only\"}") is .InputEvent { kind: k, .. } && k == kind_only
+    }
+}
+
+test "catalog cancels a drag on up without coordinates" {
+    assert catalog_input(r#"{"kind":"up"}"#) is .InputEvent { kind, .. } && kind == "cancel"
+    assert catalog_input(r#"{"kind":"up","x":0}"#) is .Invalid { id: 0 }
+    assert catalog_input(r#"{"kind":"up","y":1}"#) is .Invalid { id: 0 }
+    assert catalog_input(r#"{"kind":"up","x":null,"y":null}"#) is .Invalid { id: 0 }
+}
+
+test "catalog rejects missing, ambiguous or out-of-range event fields" {
+    for bad in ["{}", "null", r#"{"kind":"other"}"#, r#"{"kind":"fit","k\u0069nd":"pause"}"#,
+        r#"{"kind":"move","x":0}"#, r#"{"kind":"down"}"#,
+        r#"{"kind":"move","x":-0.01,"y":0}"#, r#"{"kind":"up","x":1,"y":1.1}"#,
+        r#"{"kind":"wheel"}"#, r#"{"kind":"wheel","delta":1e999}"#, r#"{"kind":"wheel","delta":"1"}"#,
+        r#"{"kind":"resize","w":1}"#, r#"{"kind":"resize","w":0,"h":1}"#, r#"{"kind":"resize","w":1,"h":2161}"#,
+        r#"{"kind":"focus"}"#, r#"{"kind":"focus","index":50000}"#, r#"{"kind":"focus","index":1.0}"#,
+        r#"{"kind":"fit","x":null}"#, r#"{"kind":"fit","x":1e400}"#] {
+        assert catalog_input(bad) is .Invalid { id: 0 }
+    }
+}
+
+test "catalog admits the full graph budget and rejects one excess node or edge" {
+    let names = "[\"a\""
+    let flags = "[0"
+    let edges = "[[0,49999]"
+    for _ in 1..50000 {
+        names.push(",\"a\"")
+        flags.push(",0")
+    }
+    for _ in 1..100000 { edges.push(",[49999,0]") }
+    let full = catalog_show("$names]", "$flags]", "$edges]", "1", "1")
+    assert full is .Show { graph, .. } && graph.names.len() == 50000 && graph.edges.len() == 100000
+    assert catalog_show("$names,\"b\"]", "$flags,1]", "[]", "1", "1") is .Invalid { id: 37 }
+    assert catalog_show("$names]", "$flags]", "$edges,[1,1]]", "1", "1") is .Invalid { id: 37 }
+}
+
+test "catalog show requires a positive unsigned integer id and version 2.0" {
+    let params = r#"{"names":["a"],"books":[0],"edges":[],"w":1,"h":1}"#
+    for bad in ["0", "-1", "null", "true", "1.0", "\"7\"", "18446744073709551616"] {
+        let line = "{\"id\":$bad,\"method\":\"show\",\"jsonrpc\":\"2.0\",\"params\":$params}"
+        assert parse(line) is .Invalid { id: 0 }
+    }
+    let valid = "{\"params\":$params,\"method\":\"show\",\"jsonrpc\":\"2.0\",\"id\":8}"
+    assert parse(valid) is .Show { id: 8, .. }
+    assert parse(valid.replace("2.0", "1.0")) is .Invalid { id: 8 }
+    assert parse(valid.replace("show", "load")) is .Invalid { id: 8 }
+    assert parse(valid.replace("names", "paths")) is .Invalid { id: 8 }
+}
+
+test "catalog accepts both pointer boundaries and signed wheel deltas" {
+    for pointer in ["move", "down", "up"] {
+        let event = catalog_input("{\"kind\":\"$pointer\",\"x\":1.0,\"y\":0.0}")
+        assert event is .InputEvent { kind, data } && kind == pointer && data.x == 1.0 && data.y == 0.0
+    }
+    assert catalog_input(r#"{"kind":"wheel","delta":1}"#) is .InputEvent { data, .. } && data.delta == 1.0
+    assert catalog_input(r#"{"kind":"focus","index":49999}"#) is .InputEvent { data: f, .. } && f.index == 49999
+}

@@ -1,0 +1,255 @@
+namespace stars
+
+priv fn gesture_filter(visible: Vec<bool>) -> Filter {
+    Filter { visible: visible.clone(), path: [], nearby: [], degree: [] }
+}
+
+test "gesture fits visible points and tracks settling while stationary" {
+    let c = Controls {}
+    let pos: Vec<Point> = [Point { x: -500.0 }, Point { x: 500.0 }, Point {}]
+    let f = gesture_filter([true, true, true])
+    assert !follow(mut c, pos, [], f, 0.0)
+    assert c.view.zoom > 0.0 && c.view.zoom < 1.0
+    assert control(mut c, mut pos, [], f, "move", Input { x: 0.5, y: 0.5 }, 0.0) == NONE
+    assert !follow(mut c, pos, [], f, 0.0)
+    assert c.active.hover == 2
+    pos[2] = Point { x: 700.0 }
+    assert follow(mut c, pos, [], f, 0.02)
+    assert c.active.hover == NONE
+    assert !follow(mut c, pos, [], f, 2.0)
+    assert c.view.center.x == 100.0
+}
+
+priv fn gesture_click(mut c: Controls, mut pos: Vec<Point>, f: Filter, p: Input, now: f64) -> u64 {
+    let _ = control(mut c, mut pos, [], f, "down", p, now)
+    control(mut c, mut pos, [], f, "up", p, now)
+}
+
+test "gesture only opens a fresh pair on the same visible node" {
+    let c = Controls {}
+    let pos: Vec<Point> = [Point {}, Point { x: 100.0 }]
+    let f = gesture_filter([true, true])
+    let p = Input { x: 0.5, y: 0.5 }
+    let q = Input { x: 0.6, y: 0.5 }
+    assert control(mut c, mut pos, [], f, "open", Input {}, 0.0) == NONE
+    assert control(mut c, mut pos, [], f, "up", p, 0.0) == NONE
+    assert gesture_click(mut c, mut pos, f, p, 0.1) == NONE
+    assert c.active.selected == 0
+    assert gesture_click(mut c, mut pos, f, p, 1.0) == NONE
+    assert gesture_click(mut c, mut pos, f, q, 1.1) == NONE
+    assert gesture_click(mut c, mut pos, f, q, 1.2) == 1
+    assert gesture_click(mut c, mut pos, f, q, 1.3) == NONE
+    assert control(mut c, mut pos, [], f, "leave", p, 1.4) == NONE
+    assert gesture_click(mut c, mut pos, f, q, 1.5) == NONE
+    assert control(mut c, mut pos, [], f, "open", Input {}, 1.6) == 1
+}
+
+test "gesture rechecks the release hit when simulation moves or filter changes" {
+    let c = Controls {}
+    let pos: Vec<Point> = [Point {}]
+    let f = gesture_filter([true])
+    let p = Input { x: 0.5, y: 0.5 }
+    assert control(mut c, mut pos, [], f, "down", p, 0.0) == NONE
+    pos[0] = Point { x: 80.0 }
+    assert control(mut c, mut pos, [], f, "up", p, 0.1) == NONE
+    assert c.active.selected == NONE
+    pos[0] = Point {}
+    assert control(mut c, mut pos, [], f, "down", p, 0.2) == NONE
+    assert control(mut c, mut pos, [], gesture_filter([false]), "up", p, 0.3) == NONE
+    assert c.active.selected == NONE
+}
+
+test "gesture drag preserves offset and cancels without a click" {
+    let c = Controls {}
+    let pos: Vec<Point> = [Point { x: 3.0 }]
+    let f = gesture_filter([true])
+    let p = Input { x: 0.5, y: 0.5 }
+    assert control(mut c, mut pos, [], f, "down", p, 0.0) == NONE
+    assert c.pin == NONE
+    assert control(mut c, mut pos, [], f, "move", Input { x: 0.501, y: 0.5 }, 0.1) == NONE
+    assert c.pin == NONE
+    assert control(mut c, mut pos, [], f, "move", Input { x: 0.75, y: 0.5 }, 0.2) == NONE
+    assert c.pin == 0 && pos[0].x == 253.0
+    assert control(mut c, mut pos, [], f, "up", Input { x: 1.1 }, 0.3) == NONE
+    assert c.pin == NONE && pos[0].x == 253.0 && c.active.selected == NONE
+    assert control(mut c, mut pos, [], f, "down", Input { x: 0.75, y: 0.5 }, 0.4) == NONE
+    assert control(mut c, mut pos, [], f, "cancel", p, 0.5) == NONE
+    assert control(mut c, mut pos, [], f, "up", p, 0.6) == NONE
+    assert c.active.selected == NONE && c.pin == NONE
+}
+
+test "gesture trace keeps its origin while selection changes" {
+    let c = Controls {}
+    let pos: Vec<Point> = [Point {}, Point { x: 100.0 }]
+    let f = gesture_filter([true, true])
+    assert control(mut c, mut pos, [], f, "trace", Input {}, 0.0) == NONE
+    assert c.active.start == NONE
+    assert gesture_click(mut c, mut pos, f, Input { x: 0.5, y: 0.5 }, 0.1) == NONE
+    assert control(mut c, mut pos, [], f, "trace", Input {}, 0.2) == NONE
+    assert gesture_click(mut c, mut pos, f, Input { x: 0.6, y: 0.5 }, 0.3) == NONE
+    assert c.active.start == 0 && c.active.selected == 1
+    assert control(mut c, mut pos, [], f, "trace", Input {}, 0.4) == NONE
+    assert c.active.start == NONE
+}
+
+test "gesture paused refit uses the new projection and terminates" {
+    let c = Controls {}
+    let pos: Vec<Point> = [Point {}, Point { x: 2000.0 }]
+    let f = gesture_filter([true, true])
+    let local = gesture_filter([true, false])
+    assert gesture_click(mut c, mut pos, f, Input { x: 0.5, y: 0.5 }, 0.0) == NONE
+    assert !follow(mut c, pos, [], f, 0.0)
+    assert c.view.center.x == 1000.0
+    assert control(mut c, mut pos, [], f, "pause", Input {}, 0.1) == NONE
+    assert control(mut c, mut pos, [], f, "one", Input {}, 5.0) == NONE
+    assert c.active.paused && c.active.depth == 1
+    assert follow(mut c, pos, [], local, 5.0)
+    assert follow(mut c, pos, [], local, 5.04)
+    assert c.view.center.x > 0.0 && c.view.center.x < 1000.0
+    assert !follow(mut c, pos, [], local, 6.0)
+    assert c.view.center.x == 0.0 && c.active.hover == 0
+    assert control(mut c, mut pos, [], local, "two", Input {}, 6.0) == NONE
+    assert c.active.depth == 2
+    assert control(mut c, mut pos, [], local, "global", Input {}, 6.1) == NONE
+    assert c.active.depth == 0 && follow(mut c, pos, [], f, 6.1)
+    assert !follow(mut c, pos, [], f, 7.1)
+    assert c.view.center.x == 1000.0
+}
+
+test "gesture focus reveals hidden node and rejects invalid indices" {
+    let c = Controls { active: Active { selected: 0, depth: 2 } }
+    let pos: Vec<Point> = [Point {}, Point { x: 300.0, y: -50.0 }]
+    let f = gesture_filter([true, false])
+    assert control(mut c, mut pos, [], f, "focus", Input { index: 2 }, 0.0) == NONE
+    assert c.active.selected == 0 && c.active.depth == 2
+    assert control(mut c, mut pos, [], f, "focus", Input { index: 1 }, 0.1) == NONE
+    assert c.active.selected == 1 && c.active.depth == 0
+    let all = gesture_filter([true, true])
+    assert follow(mut c, pos, [], all, 0.11)
+    assert !follow(mut c, pos, [], all, 1.1)
+    assert c.view.center.x == 300.0 && c.view.center.y == -50.0
+}
+
+test "gesture pan suspends fit until requested" {
+    let c = Controls {}
+    let pos: Vec<Point> = [Point {}]
+    let f = gesture_filter([true])
+    assert control(mut c, mut pos, [], f, "down", Input { x: 0.25, y: 0.25 }, 0.0) == NONE
+    assert control(mut c, mut pos, [], f, "up", Input { x: 0.5, y: 0.5 }, 0.1) == NONE
+    assert c.view.center.x == -250.0 && c.view.center.y == -170.0
+    pos[0] = Point { x: 150.0 }
+    assert !follow(mut c, pos, [], f, 2.0)
+    assert c.view.center.x == -250.0
+    assert control(mut c, mut pos, [], f, "fit", Input {}, 2.0) == NONE
+    assert follow(mut c, pos, [], f, 2.0)
+    assert !follow(mut c, pos, [], f, 3.0)
+    assert c.view.center.x == 150.0
+}
+
+test "gesture wheel holds the cursor anchor and settles even when paused" {
+    let c = Controls { active: Active { paused: true } }
+    let pos: Vec<Point> = [Point { x: 250.0 }]
+    let f = gesture_filter([true])
+    let p = Input { x: 0.75, y: 0.5, delta: 1.0 }
+    assert control(mut c, mut pos, [], f, "wheel", p, 1.0) == NONE
+    assert follow(mut c, pos, [], f, 1.02)
+    assert c.view.zoom > 1.0 && c.active.hover == 0
+    assert !follow(mut c, pos, [], f, 2.0)
+    assert (c.view.center.x + 250.0 / c.view.zoom - 250.0).abs() < 0.0001
+    let scale = c.view.zoom
+    assert control(mut c, mut pos, [], f, "wheel", Input { delta: std.f64.NAN }, 2.1) == NONE
+    assert !follow(mut c, pos, [], f, 2.2)
+    assert c.view.zoom == scale
+    assert control(mut c, mut pos, [], f, "wheel", Input { delta: -100000.0 }, 3.0) == NONE
+    assert !follow(mut c, pos, [], f, 4.0)
+    assert c.view.zoom > 0.0 && c.view.zoom < 1.0
+}
+
+test "gesture resize validates dimensions and refits by height" {
+    let c = Controls {}
+    let pos: Vec<Point> = [Point {}, Point { y: 400.0 }]
+    let f = gesture_filter([true, true])
+    assert control(mut c, mut pos, [], f, "resize", Input { w: 0, h: 10 }, 0.0) == NONE
+    assert control(mut c, mut pos, [], f, "resize", Input { w: 3841, h: 10 }, 0.0) == NONE
+    assert c.view.w == 1000 && c.view.h == 680
+    assert control(mut c, mut pos, [], f, "resize", Input { w: 500, h: 200 }, 0.0) == NONE
+    assert !follow(mut c, pos, [], f, 0.0)
+    assert c.view.w == 500 && c.view.h == 200
+    assert c.view.zoom > 0.0 && c.view.zoom < 0.5
+}
+
+test "gesture keeps an expanding layout on screen between frames" {
+    let c = Controls {}
+    let pos: Vec<Point> = [Point {}, Point { x: 200.0 }]
+    let f = gesture_filter([true, true])
+    assert !follow(mut c, pos, [], f, 1.0)
+    pos[1] = Point { x: 600.0 }
+    assert follow(mut c, pos, [], f, 1.016)
+    assert (pos[1].x - c.view.center.x) * c.view.zoom < 500.0
+    assert !follow(mut c, pos, [], f, 2.0)
+    assert c.view.center.x == 300.0
+}
+
+test "gesture rejects an empty projection and repairs invalid zoom" {
+    let c = Controls { view: View { zoom: std.f64.NAN } }
+    let pos: Vec<Point> = [Point {}]
+    let f = gesture_filter([])
+    assert !follow(mut c, pos, [], f, 0.0)
+    assert c.view.zoom == 1.0 && c.active.hover == NONE
+    c.view.zoom = 0.0
+    assert gesture_click(mut c, mut pos, f, Input { x: 0.5, y: 0.5 }, 0.1) == NONE
+    assert c.view.zoom == 1.0 && c.active.selected == NONE
+}
+
+test "gesture pauses local refit so the second click opens the same node" {
+    let c = Controls { active: Active { paused: true } }
+    let pos: Vec<Point> = [Point {}, Point { x: 55.0 }, Point { x: 110.0 }]
+    let all = gesture_filter([true, true, true])
+    let local = gesture_filter([true, true, false])
+    assert control(mut c, mut pos, [], all, "focus", Input { index: 0 }, 0.0) == NONE
+    assert !follow(mut c, pos, [], all, 1.0)
+    assert control(mut c, mut pos, [], all, "one", Input {}, 1.0) == NONE
+    assert !follow(mut c, pos, [], local, 2.0)
+    assert c.view.zoom == 5.0
+    let p = Input { x: 0.6375, y: 0.5 }
+    assert gesture_click(mut c, mut pos, local, p, 2.0) == NONE
+    assert c.active.selected == 1
+    assert follow(mut c, pos, [], all, 2.0)
+    assert follow(mut c, pos, [], all, 2.1)
+    assert gesture_click(mut c, mut pos, all, p, 2.1) == 1
+    assert follow(mut c, pos, [], all, 2.3)
+    assert c.view.center.x == 27.5 && c.active.hover == 1
+    assert follow(mut c, pos, [], all, 2.36)
+    assert c.view.center.x > 27.5 && c.view.center.x < 35.0
+    assert !follow(mut c, pos, [], all, 3.5)
+    assert c.view.center.x == 55.0
+}
+
+test "gesture single local click refits after the window unless overridden" {
+    let pos: Vec<Point> = [Point {}, Point { x: 100.0 }, Point { x: 200.0 }]
+    let local = gesture_filter([true, true, false])
+    let all = gesture_filter([true, true, true])
+    let active = Active { selected: 0, depth: 1, paused: true }
+    let p = Input { x: 0.6, y: 0.5 }
+    let c = Controls { active }
+    assert gesture_click(mut c, mut pos, local, p, 0.0) == NONE
+    assert follow(mut c, pos, [], all, 0.35)
+    assert c.view.center.x == 0.0 && c.view.zoom == 1.0
+    assert follow(mut c, pos, [], all, 0.36)
+    assert c.view.center.x > 0.0 && c.view.center.x < 20.0
+    assert !follow(mut c, pos, [], all, 1.5)
+    assert c.view.center.x == 100.0
+
+    let pan = Controls { active }
+    assert gesture_click(mut pan, mut pos, local, p, 0.0) == NONE
+    assert control(mut pan, mut pos, [], all, "down", Input { x: 0.25, y: 0.25 }, 0.1) == NONE
+    assert control(mut pan, mut pos, [], all, "up", Input { x: 0.5, y: 0.25 }, 0.2) == NONE
+    assert !follow(mut pan, pos, [], all, 1.0)
+    assert pan.view.center.x == -250.0
+
+    let fit = Controls { active }
+    assert gesture_click(mut fit, mut pos, local, p, 0.0) == NONE
+    assert control(mut fit, mut pos, [], all, "fit", Input {}, 0.1) == NONE
+    assert follow(mut fit, pos, [], all, 0.15)
+    assert fit.view.center.x > 0.0
+}

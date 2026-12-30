@@ -1,0 +1,123 @@
+namespace stars
+
+priv fn layout_fixture(n: u64, move edges: Vec<Edge>) -> Catalog {
+    Catalog { names: Vec.filled(n, ""), books: Vec.filled(n, false), edges }
+}
+
+priv fn layout_distance(a: Point, b: Point) -> f64 {
+    let x = a.x - b.x
+    let y = a.y - b.y
+    std.f64.sqrt(x * x + y * y)
+}
+
+priv fn settled_layout(g: Catalog) -> Vec<Point> {
+    let pos = seed(g)
+    let velocity = Vec.filled(pos.len(), Point {})
+    for step in 0..220 {
+        relax(g, mut pos, mut velocity, NONE, 1.0 - step.to_f64() / 220.0)
+    }
+    pos
+}
+
+test "layout releases overlapping nodes and freezes motion at zero heat" {
+    let g = layout_fixture(2, [])
+    let pos = Vec.filled(2, Point {})
+    let v = Vec.filled(2, Point { x: 1.0 })
+    relax(g, mut pos, mut v, 0, 1.0)
+    assert pos[0].x == 0.0 && pos[0].y == 0.0
+    assert v[0].x == 0.0 && v[0].y == 0.0
+    assert layout_distance(pos[0], pos[1]) > 1.0
+    let old = pos[1]
+    relax(g, mut pos, mut v, NONE, 0.0)
+    assert layout_distance(pos[1], old) == 0.0
+    assert v[1].x == 0.0 && v[1].y == 0.0
+}
+
+test "layout pulls long links across cells and ignores self loops" {
+    let g = layout_fixture(2, [Edge { a: 0, b: 0 }, Edge { a: 1, b: 0 }])
+    let pos: Vec<Point> = [Point { x: -500.0 }, Point { x: 500.0 }]
+    let v = Vec.filled(2, Point {})
+    relax(g, mut pos, mut v, NONE, 1.0)
+    assert pos[0].x > -500.0 && pos[1].x < 500.0
+    assert pos[0].x == -pos[1].x
+}
+
+test "layout seeds interleaved components locally and settles deterministically" {
+    let edges: Vec<Edge> = []
+    for i in 2..20 { edges.push(Edge { a: i % 2, b: i }) }
+    let g = layout_fixture(24, move edges)
+    let start = seed(g)
+    assert layout_distance(start[0], start[18]) < layout_distance(start[0], start[1])
+    let a = settled_layout(g)
+    let b = settled_layout(g)
+    assert a.len() == 24
+    for i in 0..24 {
+        assert layout_distance(a[i], b[i]) == 0.0
+        for j in 0..i { assert layout_distance(a[i], a[j]) > 15.0 }
+    }
+    for i in 2..20 {
+        let spoke = layout_distance(a[i], a[i % 2])
+        assert spoke > 40.0 && spoke < 105.0
+        assert spoke < layout_distance(a[i], a[1 - i % 2])
+    }
+}
+
+test "layout bounds motion for a full catalog with duplicate hub edges" {
+    let edges: Vec<Edge> = Vec.with_capacity(100000)
+    for i in 0..50000 {
+        edges.push(Edge { a: 0, b: i })
+        edges.push(Edge { a: i, b: 0 })
+    }
+    let g = layout_fixture(50000, move edges)
+    let pos = seed(g)
+    let v = Vec.filled(pos.len(), Point {})
+    relax(g, mut pos, mut v, NONE, 1.0)
+    assert pos.len() == 50000
+    for i in 0..pos.len() {
+        assert layout_distance(pos[i], Point {}) < 10000.0
+        assert layout_distance(v[i], Point {}) <= 12.00001
+    }
+}
+
+test "layout keeps a bridge between distinct hub neighborhoods" {
+    let edges: Vec<Edge> = [Edge { a: 20, b: 21 }]
+    for i in 0..20 { edges.push(Edge { a: i, b: 20 + i % 2 }) }
+    let g = layout_fixture(22, move edges)
+    let start = seed(g)
+    let end = settled_layout(g)
+    for i in 0..20 {
+        let own = 20 + i % 2
+        let other = 21 - i % 2
+        assert layout_distance(start[i], start[own]) < layout_distance(start[i], start[other])
+        assert layout_distance(end[i], end[own]) < layout_distance(end[i], end[other])
+    }
+}
+
+test "layout preserves the smaller hub across an asymmetric bridge" {
+    let edges: Vec<Edge> = [Edge { a: 0, b: 1 }]
+    for i in 6..16 { edges.push(Edge { a: 0, b: i }) }
+    for i in 2..6 { edges.push(Edge { a: 1, b: i }) }
+    let g = layout_fixture(16, move edges)
+    let pos = seed(g)
+    for i in 2..16 {
+        let own: u64 = if i < 6 { 1 } else { 0 }
+        assert layout_distance(pos[i], pos[own]) < layout_distance(pos[i], pos[1 - own])
+    }
+}
+
+priv fn collapsed_step(n: u64) -> Vec<Point> {
+    let g = layout_fixture(n, [])
+    let pos = Vec.filled(n, Point {})
+    let v = Vec.filled(n, Point {})
+    relax(g, mut pos, mut v, NONE, 1.0)
+    pos
+}
+
+test "layout limits repulsion in a collapsed bucket" {
+    // After 24 neighbors the first point falls outside the traversal window.
+    let prefix = collapsed_step(25)
+    let full = collapsed_step(50000)
+    assert layout_distance(full[0], Point {}) > 0.0
+    assert layout_distance(full[0], prefix[0]) == 0.0
+    for p in full { assert layout_distance(p, Point {}) <= 12.00001 }
+}

@@ -1,0 +1,65 @@
+name: Test
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          path: constellation
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: romacs-org/romacs
+          ref: 3b30d58b2ef51e90c9410d48d991c617f1cef583
+          path: romacs
+          persist-credentials: false
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang libclang-dev pkg-config zlib1g-dev libfreetype-dev libfontconfig-dev \
+            libpango1.0-dev libglib2.0-dev libcairo2-dev fonts-noto-core fonts-dejavu-core
+      - name: Install Blood 0.0.25
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o blood.tar.gz
+          echo '0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz' | sha256sum -c -
+          mkdir blood
+          tar xzf blood.tar.gz -C blood
+          echo "$PWD/blood" >> "$GITHUB_PATH"
+      - name: Check, test and build the graph service
+        working-directory: constellation
+        env:
+          BLOOD_DB: ${{ runner.temp }}/blood-db
+          BLOOD_OFFLINE: '1'
+          BLOOD_NO_VERDICT_CACHE: '1'
+        run: |
+          blood --version
+          blood check
+          blood lint
+          blood test --release
+          mkdir -p bin
+          blood build --release -o "$PWD/bin/constellation"
+      - name: Build the Romacs host
+        working-directory: romacs
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          rustup toolchain install
+          cargo build --locked -j 3 -p romacs-vm-gui --bin romacs-vm-gui \
+            --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.build-override.opt-level=0'
+      - name: Run Romacs integration tests
+        working-directory: constellation
+        run: |
+          export HOME="$(mktemp -d)"
+          export XDG_RUNTIME_DIR="$HOME"
+          ../romacs/target/debug/romacs-vm-gui --batch -Q -L "$PWD" \
+            -l constellation.el -l data-tests.el -l buffer-tests.el \
+            --eval '(ert-run-tests-batch-and-exit "^constellation-")'

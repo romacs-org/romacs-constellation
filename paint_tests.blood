@@ -1,0 +1,83 @@
+namespace stars
+
+priv fn sample_chart(active: Active, path: Vec<u64>, time: f64, show_book: bool) -> Vec<u8> {
+    let v = View { w: 120, h: 80, center: Point { x: 10.0 }, zoom: 2.0 }
+    let g = Catalog {
+        names: ["a", "b", "c"], books: [false, true, false],
+        edges: [Edge { a: 0, b: 1 }, Edge { a: 2, b: 2 }],
+    }
+    let pos: Vec<Point> = [Point { x: -10.0 }, Point { x: 30.0 }, Point { x: 10.0, y: 12.0 }]
+    let f = Filter {
+        visible: [true, show_book, true], degree: [1, 1, 2],
+        nearby: [true, true, false], path: path.clone(),
+    }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut pixels, g, pos, v, active, f, time)
+    pixels
+}
+
+test "opaque BGRA, mint core, amber tips and anti-aliased falloff" {
+    let p = sample_chart(Active {}, [], 0.0, true)
+    for i in 0..9600 { assert p[i * 4 + 3] == 255 }
+    let note: u64 = 4 * (120 * 40 + 20)
+    let book: u64 = 4 * (120 * 40 + 100)
+    assert p[note + 1] > 240 && p[note] > p[note + 2]
+    assert p[book + 6 * 4 + 2] > 230 && p[book + 6 * 4] < 100
+    assert p[book + (4 * 120 + 4) * 4 + 2] < 120
+    assert p[note - 12 + 1] > p[note - 16 + 1]
+    assert p[note - 16 + 1] > p[note - 20 + 1]
+    assert p[note - 20 + 1] > p[note - 40 + 1]
+}
+
+test "focus dims unrelated stars and trace pulses in violet with a pearl selection ring" {
+    let normal = sample_chart(Active {}, [], 0.0, true)
+    let hover = sample_chart(Active { hover: 0 }, [], 0.0, true)
+    let trace = sample_chart(Active { selected: 0 }, [0, 1], 0.0, true)
+    let pulse = sample_chart(Active { selected: 0 }, [0, 1], 0.75, true)
+    let other: u64 = 4 * (64 * 120 + 60)
+    let mid: u64 = 4 * (40 * 120 + 60)
+    let rim: u64 = 4 * (40 * 120 + 11)
+    assert hover[other + 1] < normal[other + 1] / 2
+    assert hover[mid + 1] > normal[mid + 1]
+    let wing: u64 = 4 * (42 * 120 + 89)
+    assert hover[wing + 1] > normal[wing + 1] + 70
+    assert trace[mid] > trace[mid + 1] && trace[mid] > 225
+    assert pulse[mid + 1] > trace[mid + 1]
+    assert trace[rim + 2] > 160 && normal[rim + 2] < 60
+}
+
+test "hidden endpoints remove their links and self loops stay visible" {
+    let p = sample_chart(Active {}, [], 0.0, false)
+    let full = sample_chart(Active {}, [], 0.0, true)
+    let mid: u64 = 4 * (40 * 120 + 60)
+    let arc: u64 = 4 * (59 * 120 + 75)
+    assert p[mid] < full[mid]
+    assert p[mid + 160 + 2] < 90
+    assert p[arc + 1] > 40
+}
+
+test "subpixel link across a tiny odd frame clips both distant endpoints" {
+    let v = View { w: 3, h: 1 }
+    let g = Catalog { names: ["a", "b"], books: [false, false], edges: [Edge { a: 0, b: 1 }] }
+    let pos: Vec<Point> = [Point { x: -1.0e8 }, Point { x: 1.0e8 }]
+    let f = Filter { visible: [true, true], path: [], nearby: [false, false], degree: [1, 1] }
+    let p = Vec.filled<u8>(12, 0)
+    paint(mut p, g, pos, v, Active {}, f, 0.0)
+    for x in 0..3 {
+        assert p[x * 4 + 3] == 255
+        assert p[x * 4 + 1] > 25
+    }
+}
+
+test "a zero length edge between distinct nodes draws no loop" {
+    let v = View { w: 48, h: 48 }
+    let g = Catalog { names: ["a", "b"], books: [false, false], edges: [] }
+    let pos: Vec<Point> = [Point {}, Point {}]
+    let f = Filter { visible: [true, true], path: [], nearby: [false, false], degree: [1, 1] }
+    let baseline = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut baseline, g, pos, v, Active {}, f, 0.0)
+    g.edges.push(Edge { a: 0, b: 1 })
+    let linked = Vec.filled<u8>(baseline.len(), 0)
+    paint(mut linked, g, pos, v, Active {}, f, 0.0)
+    for i in 0..linked.len() { assert linked[i] == baseline[i] }
+}

@@ -1,0 +1,38 @@
+namespace stars
+
+pub struct Catalog {
+    pub names: Vec<str>,
+    pub books: Vec<bool>,
+    pub edges: Vec<Edge>,
+}
+
+@derive(Copy)
+pub struct Edge { pub a: u64, pub b: u64 }
+
+@derive(Copy)
+pub struct Point { pub x: f64 = 0.0, pub y: f64 = 0.0 }
+
+@derive(Copy)
+pub struct View {
+    pub w: u64 = 1000, pub h: u64 = 680,
+    pub center: Point = Point {}, pub zoom: f64 = 1.0,
+}
+
+pub const NONE: u64 = std.u64.MAX
+
+pub struct Filter {
+    pub visible: Vec<bool>, pub path: Vec<u64>,
+    pub nearby: Vec<bool>, pub degree: Vec<u64>,
+}
+
+@derive(Copy)
+pub struct Input {
+    pub x: f64 = 0.0, pub y: f64 = 0.0, pub delta: f64 = 0.0,
+    pub index: u64 = NONE, pub w: u64 = 0, pub h: u64 = 0,
+}
+
+@derive(Copy)
+pub struct Active {
+    pub selected: u64 = NONE, pub hover: u64 = NONE,
+    pub depth: u64 = 0, pub start: u64 = NONE, pub paused: bool = false,
+}

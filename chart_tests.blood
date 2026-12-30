@@ -1,0 +1,193 @@
+namespace stars
+
+priv fn tiny_chart() -> Chart {
+    let c = Chart {}
+    let g = Catalog {
+        names: ["Sun", "Earth", "Moon"], books: [false, false, false],
+        edges: [Edge { a: 0, b: 1 }, Edge { a: 1, b: 2 }],
+    }
+    chart_init(mut c, move g, 1000, 680)
+    c.heat = 0.0
+    advance(mut c, 0.0)
+    c
+}
+
+test "chart selection pulses after cooling then idles and respects visibility and frame ownership" {
+    let c = tiny_chart()
+    assert wait_ms(c, true, 1.0) < 0
+    let _ = interact(mut c, "focus", Input { index: 0 }, 1.0)
+    advance(mut c, 2.0)
+    assert wait_ms(c, true, 2.1) == 0
+    assert wait_ms(c, false, 2.1) < 0
+    let _ = interact(mut c, "hide", Input {}, 2.1)
+    assert wait_ms(c, true, 2.2) < 0
+    let _ = interact(mut c, "resume", Input {}, 2.2)
+    advance(mut c, 2.2)
+    assert wait_ms(c, true, 2.3) == 0
+    advance(mut c, 9.0)
+    assert wait_ms(c, true, 9.1) < 0
+}
+
+test "chart reprojection preserves a double click on a neighbour before the camera moves" {
+    let c = tiny_chart()
+    let _ = interact(mut c, "pause", Input {}, 0.1)
+    let _ = interact(mut c, "focus", Input { index: 0 }, 0.2)
+    let _ = interact(mut c, "one", Input {}, 0.3)
+    advance(mut c, 1.5)
+    assert c.lens.visible == [true, true, false] && c.lens.path.is_empty()
+    let v = c.camera.view
+    let p = c.positions[1]
+    let cursor = Input {
+        x: 0.5 + (p.x - v.center.x) * v.zoom / 1000.0,
+        y: 0.5 + (p.y - v.center.y) * v.zoom / 680.0,
+    }
+    let _ = interact(mut c, "down", cursor, 2.0)
+    let _ = interact(mut c, "up", cursor, 2.02)
+    assert c.lens.visible == [true, true, true]
+    advance(mut c, 2.1)
+    let _ = interact(mut c, "down", cursor, 2.11)
+    assert interact(mut c, "up", cursor, 2.12) == 1
+}
+
+priv fn same_picture(mut c: Chart, at: f64) -> bool needs { LabelText } {
+    advance(mut c, at)
+    draw_chart(mut c)
+    let before = c.pixels.clone()
+    let _ = interact(mut c, "move", Input { x: 0.01, y: 0.01 }, at + 0.4)
+    advance(mut c, at + 0.4)
+    draw_chart(mut c)
+    before == c.pixels
+}
+
+test "chart does not advance paused or completed trails on unrelated pointer input" {
+    provide { LabelText } {
+        let c = tiny_chart()
+        let _ = interact(mut c, "focus", Input { index: 0 }, 1.0)
+        let _ = interact(mut c, "pause", Input {}, 1.1)
+        assert same_picture(mut c, 2.0)
+        let _ = interact(mut c, "pause", Input {}, 2.5)
+        assert same_picture(mut c, 9.0)
+    }
+}
+
+test "overview keeps graph geometry legible while active titles and trace status remain available" {
+    let n: u64 = 3544
+    let g = Catalog { names: Vec.filled(n, "Note"), books: Vec.filled(n, false), edges: [Edge { a: 0, b: 1 }] }
+    let pos = Vec.filled(n, Point {})
+    let v = View { zoom: 0.22 }
+    let a = Active { selected: 1, start: 0 }
+    let f = project(g, a)
+    let labels = label_candidates(g, pos, v, a, f)
+    assert labels.len() == 1 && labels[0].index == 1
+    assert scope_text(g, a, f).contains("1 link ")
+    a.selected = 2
+    assert scope_text(g, a, project(g, a)).contains("No path")
+    a.selected = 0
+    assert scope_text(g, a, project(g, a)).contains("destination")
+}
+
+test "long pause preserves remaining pulse time and resumes without a phase jump" {
+    let c = tiny_chart()
+    let _ = interact(mut c, "focus", Input { index: 1 }, 1.0)
+    advance(mut c, 2.0)
+    let before = c.phase
+    let _ = interact(mut c, "pause", Input {}, 2.0)
+    advance(mut c, 2.1)
+    assert wait_ms(c, true, 9.0) < 0 && c.phase == before
+    let _ = interact(mut c, "pause", Input {}, 9.0)
+    advance(mut c, 9.0)
+    assert wait_ms(c, true, 9.1) == 0 && c.phase == before
+    advance(mut c, 10.0)
+    assert c.phase > before && wait_ms(c, true, 10.1) == 0
+    advance(mut c, 11.1)
+    assert wait_ms(c, true, 11.2) < 0
+}
+
+priv fn drag_focused(intermediate: bool) -> Chart {
+    let c = tiny_chart()
+    let _ = interact(mut c, "focus", Input { index: 0 }, 1.0)
+    advance(mut c, 2.0)
+    c.velocity[0] = Point { x: 1.0 }
+    let _ = interact(mut c, "down", Input { x: 0.5, y: 0.5 }, 6.0)
+    if intermediate {
+        let _ = interact(mut c, "move", Input { x: 0.53, y: 0.5 }, 6.01)
+        assert c.camera.pin == 0
+    }
+    let _ = interact(mut c, "up", Input { x: 0.56, y: 0.5 }, 6.02)
+    c
+}
+
+test "release alone carries final drag motion and reheats a cooled graph" {
+    let a = drag_focused(false)
+    let b = drag_focused(true)
+    assert a.heat > 0.0 && a.heat == b.heat
+    assert a.camera.pin == NONE && b.camera.pin == NONE
+    assert a.velocity[0].x == 0.0 && b.velocity[0].x == 0.0
+    assert a.positions[0].x == b.positions[0].x
+}
+
+test "manually positioning a search result releases the tracking camera" {
+    let c = drag_focused(true)
+    let _ = interact(mut c, "pause", Input {}, 6.03)
+    advance(mut c, 7.0)
+    let v = c.camera.view
+    assert ((c.positions[0].x - v.center.x) * v.zoom - 60.0).abs() < 0.1
+}
+
+test "hover and drag grab painted source tips but leave background outside the diamond free" {
+    let c = Chart {}
+    let g = Catalog { names: ["Book", "Note"], books: [true, false],
+                      edges: Vec.filled(36, Edge { a: 1, b: 0 }) }
+    chart_init(mut c, move g, 1000, 680)
+    c.camera.view.zoom = 3.0
+    c.camera.active.paused = true
+    c.positions = [Point {}, Point { x: 90.0 }]
+    let tip = Input { x: 0.514, y: 0.5 }
+    let _ = interact(mut c, "down", tip, 0.0)
+    advance(mut c, 0.0)
+    assert c.camera.active.hover == 0
+    let _ = interact(mut c, "move", Input { x: 0.529, y: 0.5 }, 0.03)
+    assert c.camera.pin == 0 && (c.positions[0].x - 5.0).abs() < 0.01
+    let _ = interact(mut c, "up", Input { x: 0.529, y: 0.5 }, 0.04)
+    let _ = interact(mut c, "down", Input { x: 0.527, y: 0.518 }, 0.1)
+    let _ = interact(mut c, "move", Input { x: 0.555, y: 0.518 }, 0.14)
+    assert c.camera.pin == NONE && c.camera.view.center.x < 0.0
+}
+
+test "global clears a traced local selection and restores every star and link" {
+    let c = tiny_chart()
+    let _ = interact(mut c, "pause", Input {}, 0.1)
+    let _ = interact(mut c, "focus", Input { index: 1 }, 0.2)
+    let _ = interact(mut c, "trace", Input {}, 0.3)
+    let _ = interact(mut c, "focus", Input { index: 0 }, 0.4)
+    let _ = interact(mut c, "one", Input {}, 0.5)
+    assert c.lens.path == [1, 0] && !c.lens.visible[2]
+    let _ = interact(mut c, "move", Input { x: 0.5, y: 0.5 }, 0.6)
+    let _ = interact(mut c, "global", Input {}, 0.7)
+    advance(mut c, 2.0)
+    let a = c.camera.active
+    assert a.selected == NONE && a.hover == NONE && a.start == NONE && a.depth == 0
+    assert a.paused && c.lens.visible == [true, true, true] && c.lens.path.is_empty()
+    assert interact(mut c, "open", Input {}, 2.1) == NONE
+    let restored = Vec.filled<u8>(1000 * 680 * 4, 0)
+    let original = restored.clone()
+    paint(mut restored, c.g, c.positions, c.camera.view, a, c.lens, c.phase)
+    paint(mut original, c.g, c.positions, c.camera.view, Active {}, project(c.g, Active {}), 0.0)
+    assert restored == original
+}
+
+test "pan retains selection and an empty click clears it without moving the camera" {
+    let c = tiny_chart()
+    let _ = interact(mut c, "focus", Input { index: 1 }, 0.1)
+    advance(mut c, 1.0)
+    let sky = Input { x: 0.02, y: 0.02 }
+    let _ = interact(mut c, "down", sky, 1.1)
+    let _ = interact(mut c, "up", Input { x: 0.09, y: 0.08 }, 1.2)
+    assert c.camera.active.selected == 1
+    let v = c.camera.view
+    let _ = interact(mut c, "down", sky, 1.3)
+    let _ = interact(mut c, "up", sky, 1.4)
+    advance(mut c, 2.0)
+    assert c.camera.active.selected == NONE
+    assert v.zoom == c.camera.view.zoom && v.center.x == c.camera.view.center.x && v.center.y == c.camera.view.center.y
+}

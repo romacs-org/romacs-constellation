@@ -1,0 +1,252 @@
+namespace stars
+
+@derive(Copy)
+priv struct Ink { r: f64, g: f64, b: f64 }
+
+@derive(Copy)
+priv struct Star {
+    at: Point, radius: f64, book: bool, dim: bool, path: u64,
+}
+
+priv const MINT: Ink = Ink { r: 79.0, g: 235.0, b: 210.0 }
+priv const AMBER: Ink = Ink { r: 255.0, g: 184.0, b: 68.0 }
+priv const PEARL: Ink = Ink { r: 247.0, g: 254.0, b: 255.0 }
+priv const VIOLET: Ink = Ink { r: 185.0, g: 141.0, b: 255.0 }
+
+pub fn star_radius(degree: u64, zoom: f64) -> f64 {
+    let mass = std.num.min(6.0, degree.to_f64().sqrt())
+    (2.1 + mass * 0.79) * std.num.clamp(zoom.sqrt(), 0.43, 1.65)
+}
+
+priv fn marker_radius(radius: f64, book: bool) -> f64 {
+    if book { radius + 0.6 } else { radius }
+}
+
+priv const DIAMOND_AXIS: f64 = 0.7071
+priv const EDGE_PAD: f64 = 0.6
+priv const PICK_RADIUS: f64 = 12.0
+
+priv fn diamond_distance(dx: f64, dy: f64) -> f64 {
+    (dx.abs() + dy.abs()) * DIAMOND_AXIS
+}
+
+priv fn pick_reach(radius: f64, book: bool) -> f64 {
+    let extent = if book { (radius + EDGE_PAD) / DIAMOND_AXIS } else { radius + EDGE_PAD }
+    extent.max(PICK_RADIUS)
+}
+
+priv fn tint(a: Ink, b: Ink, t: f64) -> Ink {
+    Ink { r: a.r + t * (b.r - a.r), g: a.g + t * (b.g - a.g), b: a.b + t * (b.b - a.b) }
+}
+
+priv fn blend(mut p: Vec<u8>, i: u64, c: Ink, alpha: f64) {
+    let rest = 1.0 - alpha
+    p[i] = (rest * p[i].to_f64() + alpha * c.b + 0.5).to_u8()
+    p[i + 1] = (rest * p[i + 1].to_f64() + alpha * c.g + 0.5).to_u8()
+    p[i + 2] = (rest * p[i + 2].to_f64() + alpha * c.r + 0.5).to_u8()
+}
+
+priv fn bloom(x: f64, y: f64) -> f64 {
+    let d = 1.0 + x * x + y * y
+    1.0 / (d * d)
+}
+
+priv fn nebula(x: f64, y: f64) -> Ink {
+    let cool = bloom((x - 0.28) * 2.4, (y + 0.42 * x - 0.49) * 2.7)
+    let dusk = bloom((x - 0.8) * 2.8, (y + 0.6 * x - 1.1) * 3.2)
+    let haze = bloom((x - 0.52) * 1.3, (y - 0.52) * 1.6)
+    Ink { r: 4.0 + 16.0 * dusk + 3.0 * haze,
+          g: 7.0 + 16.0 * cool + 6.0 * haze,
+          b: 17.0 + 14.0 * cool + 24.0 * dusk + 10.0 * haze }
+}
+
+priv fn sky(mut p: Vec<u8>, v: View) {
+    let row = Vec.filled<u8>(v.w * 4, 255)
+    for y in 0..((v.h + 7) / 8) {
+        for x in 0..((v.w + 3) / 4) {
+            let c = nebula((4 * x + 2).to_f64() / v.w.to_f64(), (8 * y + 4).to_f64() / v.h.to_f64())
+            for k in (x * 4)..std.num.min(v.w, x * 4 + 4) {
+                let dither = ((k * 17 + y * 7) % 31).to_f64() / 31.0
+                row[k * 4] = (c.b + dither).to_u8()
+                row[k * 4 + 1] = (c.g + dither).to_u8()
+                row[k * 4 + 2] = (c.r + dither).to_u8()
+            }
+        }
+        for j in (y * 8)..std.num.min(v.h, y * 8 + 8) {
+            p.copy_from_slice(j * row.len(), row, 0, row.len())
+        }
+    }
+    let seed: u64 = 317
+    for _ in 0..(v.w * v.h / 690) {
+        seed = (seed * 48271) % 2147483647
+        let strength = (seed % 100).to_f64() * 0.01
+        blend(mut p, 4 * (seed % (v.w * v.h)), PEARL, 0.05 + strength * strength * 0.36)
+    }
+}
+
+priv fn bound(x: f64, size: u64) -> u64 {
+    std.num.clamp(x, 0.0, size.to_f64()).to_u64()
+}
+
+priv fn ring(mut p: Vec<u8>, v: View, at: Point, r: f64, c: Ink, alpha: f64) {
+    for y in bound(at.y - r - 2.0, v.h)..bound(at.y + r + 2.0, v.h) {
+        let dy = y.to_f64() - at.y
+        for x in bound(at.x - r - 2.0, v.w)..bound(at.x + r + 2.0, v.w) {
+            let dx = x.to_f64() - at.x
+            let d = ((dx * dx + dy * dy).sqrt() - r).abs()
+            if d < 1.25 {
+                blend(mut p, 4 * (y * v.w + x), c, alpha * std.num.min(1.0, 1.25 - d))
+            }
+        }
+    }
+}
+
+priv fn jewel(mut p: Vec<u8>, v: View, at: Point, r: f64, book: bool, c: Ink, alpha: f64) {
+    let reach = r * 3.2 + 0.6
+    let scale = 1.0 / (reach * reach)
+    for y in bound(at.y - reach, v.h)..bound(at.y + reach + 1.0, v.h) {
+        let dy = (y.to_f64() - at.y).abs()
+        for x in bound(at.x - reach, v.w)..bound(at.x + reach + 1.0, v.w) {
+            let dx = (x.to_f64() - at.x).abs()
+            let d2 = dx * dx + dy * dy
+            let fall = 1.0 - d2 * scale
+            if fall < 0.22 { continue }
+            let glow = 0.31 * fall * fall * fall * fall
+            let i = 4 * (y * v.w + x)
+            if d2 > (r + EDGE_PAD) * (r + EDGE_PAD) * (if book { 2.0 } else { 1.0 }) {
+                blend(mut p, i, c, alpha * glow)
+                continue
+            }
+            let d = if book { diamond_distance(dx, dy) } else { d2.sqrt() }
+            let body = std.num.clamp(r + EDGE_PAD - d, 0.0, 1.0)
+            let weight = glow + body * (1.0 - glow)
+            let light = std.num.max(0.0, 0.94 - d / r)
+            blend(mut p, i, tint(c, PEARL, light * light), alpha * weight)
+        }
+    }
+}
+
+priv fn stroke(mut p: Vec<u8>, v: View, a: Point, b: Point, c: Ink, alpha: f64) {
+    if (a.x < -1.0 && b.x < -1.0) || (a.y < -1.0 && b.y < -1.0) { return }
+    if (a.x >= v.w.to_f64() && b.x >= v.w.to_f64()) || (a.y >= v.h.to_f64() && b.y >= v.h.to_f64()) { return }
+    let steep = (a.y - b.y).abs() > (a.x - b.x).abs()
+    let x0 = if steep { a.y } else { a.x }
+    let y0 = if steep { a.x } else { a.y }
+    let x1 = if steep { b.y } else { b.x }
+    let y1 = if steep { b.x } else { b.y }
+    if x0 == x1 { return }
+    let width = if steep { v.h } else { v.w }
+    let height = if steep { v.w } else { v.h }
+    let slope = (y1 - y0) / (x1 - x0)
+    let first = bound(std.num.min(x0, x1) + 0.5, width)
+    let end = bound(std.num.max(x0, x1) + 1.5, width)
+    let stride: u64 = if steep { 4 } else { 4 * v.w }
+    for x in first..end {
+        let y = y0 + (x.to_f64() - x0) * slope
+        if y <= -1.0 || y >= height.to_f64() { continue }
+        let j = std.num.max(0.0, y).to_u64()
+        let i = 4 * (if steep { j + x * v.w } else { x + j * v.w })
+        let t = y - j.to_f64()
+        blend(mut p, i, c, alpha * (1.0 - t.abs()))
+        if t > 0.0 && j + 1 < height {
+            blend(mut p, i + stride, c, alpha * t)
+        }
+    }
+}
+
+priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64) {
+    let dx = b.at.x - a.at.x
+    let dy = b.at.y - a.at.y
+    let len = (dx * dx + dy * dy).sqrt()
+    let gap = len - a.radius - b.radius
+    if gap < 6.0 { return }
+    let ux = dx / len
+    let uy = dy / len
+    let tip = Point { x: b.at.x - ux * (b.radius + 3.0), y: b.at.y - uy * (b.radius + 3.0) }
+    let back = Point { x: tip.x - 4.5 * ux, y: tip.y - 4.5 * uy }
+    stroke(mut p, v, tip, Point { x: back.x + uy * 2.5, y: back.y - ux * 2.5 }, c, 0.96)
+    stroke(mut p, v, tip, Point { x: back.x - uy * 2.5, y: back.y + ux * 2.5 }, c, 0.96)
+    let t = phase - phase.floor()
+    let dist = a.radius + gap * t
+    let at = Point { x: a.at.x + ux * dist, y: a.at.y + uy * dist }
+    jewel(mut p, v, at, 1.85, false, tint(c, PEARL, 0.65), std.num.min(1.0, 6.0 * t * (1.0 - t)))
+}
+
+priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, e: Edge, focus: bool, time: f64) {
+    let a = stars[e.a]
+    let b = stars[e.b]
+    let trail = a.path != NONE && b.path != NONE && (a.path + 1 == b.path || b.path + 1 == a.path)
+    let lit = trail || focus
+    let c = if trail { VIOLET } else if focus { MINT }
+            else if a.book || b.book { Ink { r: 166.0, g: 145.0, b: 242.0 } }
+            else { Ink { r: 62.0, g: 177.0, b: 194.0 } }
+    let alpha = if lit { 0.96 } else if a.dim || b.dim { 0.08 } else { 0.35 }
+    if e.a == e.b {
+        let r = a.radius + 3.0
+        ring(mut p, v, Point { x: a.at.x + r, y: a.at.y - r * 0.65 }, r, c, alpha)
+        return
+    }
+    stroke(mut p, v, a.at, b.at, c, alpha)
+    if lit {
+        let shift = if trail { 0.0 } else { (a.at.x + b.at.y) * 0.003 }
+        arrow(mut p, v, a, b, c, time * 0.67 + shift)
+    }
+}
+
+priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u64) -> Vec<Star> {
+    let stars = Vec.with_capacity<Star>(pos.len())
+    for i in 0..pos.len() {
+        let at = Point {
+            x: (pos[i].x - v.center.x) * v.zoom + v.w.to_f64() * 0.5,
+            y: (pos[i].y - v.center.y) * v.zoom + v.h.to_f64() * 0.5,
+        }
+        stars.push(Star {
+            at: at, radius: star_radius(f.degree[i], v.zoom), book: g.books[i],
+            dim: focus != NONE && !f.nearby[i], path: NONE,
+        })
+    }
+    for i in 0..f.path.len() {
+        stars[f.path[i]].path = i
+        stars[f.path[i]].dim = false
+    }
+    stars
+}
+
+priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, selected: bool, hover: bool) {
+    let core = if s.book { AMBER } else { MINT }
+    let alpha = if s.dim && !selected && !hover { 0.25 } else { 1.0 }
+    let radius = marker_radius(s.radius, s.book)
+    jewel(mut p, v, s.at, radius, s.book, core, alpha)
+    if selected || hover || s.path != NONE {
+        let c = if selected { PEARL } else if hover { core } else { VIOLET }
+        ring(mut p, v, s.at, radius + 4.5, c, 0.96)
+        if selected { ring(mut p, v, s.at, radius + 8.0, core, 0.35) }
+    }
+}
+
+pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, active: Active, filter: Filter, time: f64) {
+    sky(mut pixels, view)
+    let selected = if active.selected < pos.len() && filter.visible[active.selected] { active.selected } else { NONE }
+    let focus = if active.hover < pos.len() && filter.visible[active.hover] { active.hover } else { selected }
+    let stars = constellation(pos, g, view, filter, focus)
+    for layer in 0..2 {
+        for e in g.edges {
+            if !filter.visible[e.a] || !filter.visible[e.b] { continue }
+            let incident = e.a == focus || e.b == focus
+            if (incident || (stars[e.a].path != NONE && stars[e.b].path != NONE)) == (layer == 1) {
+                connect(mut pixels, view, stars, e, incident, time)
+            }
+        }
+    }
+    for i in 0..stars.len() {
+        if filter.visible[i] && i != active.selected && i != active.hover {
+            draw_star(mut pixels, view, stars[i], false, false)
+        }
+    }
+    if focus != NONE && focus != selected {
+        draw_star(mut pixels, view, stars[focus], false, true)
+    }
+    if selected != NONE {
+        draw_star(mut pixels, view, stars[selected], true, false)
+    }
+}

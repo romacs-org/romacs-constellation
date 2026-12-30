@@ -1,0 +1,234 @@
+namespace stars
+
+@derive(Copy)
+priv struct SeedGroup {
+    root: u64,
+    size: u64 = 1,
+    hub: bool = false,
+}
+
+priv fn seed_root(groups: Vec<SeedGroup>, i: u64) -> u64 {
+    let r = i
+    while groups[r].root != r { r = groups[r].root }
+    r
+}
+
+priv fn layout_degree(edges: Vec<Edge>, n: u64) -> Vec<f64> {
+    let mass = Vec.filled<f64>(n, 0.0)
+    for edge in edges {
+        if edge.a == edge.b { continue }
+        mass[edge.a] += 1.0
+        mass[edge.b] += 1.0
+    }
+    mass
+}
+
+priv const HUB_SPOKES: u64 = 4
+
+// Count direct choices before following chains through a larger neighbor.
+priv fn protect_hubs(mut groups: Vec<SeedGroup>) {
+    let spokes = Vec.filled<u64>(groups.len(), 0)
+    for i in 0..groups.len() {
+        let parent = groups[i].root
+        if parent != i { spokes[parent] += 1 }
+    }
+    for i in 0..groups.len() {
+        if spokes[i] >= HUB_SPOKES {
+            groups[i].root = i
+            groups[i].hub = true
+        }
+    }
+}
+
+priv fn seed_spokes(g: Catalog) -> Vec<SeedGroup> {
+    let degree = layout_degree(g.edges, g.names.len())
+    let groups: Vec<SeedGroup> = Vec.with_capacity(degree.len())
+    for i in 0..degree.len() { groups.push(SeedGroup { root: i }) }
+    for edge in g.edges {
+        let a = edge.a
+        let b = edge.b
+        if degree[b] > 2.0 * degree[a] && degree[b] > degree[groups[a].root] {
+            groups[a].root = b
+        }
+        if degree[a] > 2.0 * degree[b] && degree[a] > degree[groups[b].root] {
+            groups[b].root = a
+        }
+    }
+    protect_hubs(mut groups)
+    for i in 0..degree.len() {
+        let r = seed_root(groups, i)
+        if r != i {
+            groups[i].root = r
+            groups[r].size += 1
+            if groups[r].size > HUB_SPOKES { groups[r].hub = true }
+        }
+    }
+    groups
+}
+
+// Grow small neighborhoods first so one early bridge cannot absorb a whole region.
+priv fn seed_groups(g: Catalog) -> Vec<SeedGroup> {
+    let groups = seed_spokes(g)
+    let limit: u64 = 2
+    while limit <= 128 {
+        for edge in g.edges {
+            let a = seed_root(groups, edge.a)
+            let b = seed_root(groups, edge.b)
+            if a == b || groups[a].size + groups[b].size > limit { continue }
+            if groups[a].hub && groups[b].hub { continue }
+            if groups[a].size < groups[b].size {
+                let t = a
+                a = b
+                b = t
+            }
+            groups[a].hub = groups[a].hub || groups[b].hub
+            groups[a].size += groups[b].size
+            groups[b].root = a
+        }
+        limit *= 2
+    }
+    groups
+}
+
+priv fn spiral_offset(radius: f64, ordinal: u64) -> Point {
+    let angle = ordinal.to_f64() * 2.399963229728653
+    Point { x: radius * std.f64.cos(angle), y: radius * std.f64.sin(angle) }
+}
+
+// Allocate area by membership, with isolated nodes around the outskirts.
+priv fn seed_centers(groups: Vec<SeedGroup>) -> Vec<Point> {
+    let roots: Vec<u64> = []
+    for i in 0..groups.len() {
+        if groups[i].root == i { roots.push(i) }
+    }
+    roots.sort_by { a, b =>
+        if groups[a].size == groups[b].size { a.cmp(b) } else { groups[b].size.cmp(groups[a].size) }
+    }
+    let centers = Vec.filled(groups.len(), Point {})
+    let area: u64 = 0
+    let angle = 0.0
+    for i in 0..roots.len() {
+        let r = roots[i]
+        let radius = 36.0 * std.f64.sqrt(area.to_f64())
+        centers[r] = Point { x: radius * std.f64.cos(angle), y: radius * std.f64.sin(angle) }
+        if i == 0 { area += groups[r].size }
+        angle += 1.77 * std.f64.sqrt(groups[r].size.to_f64() / (area + groups[r].size).to_f64())
+        area += groups[r].size
+    }
+    centers
+}
+
+pub fn seed(g: Catalog) -> Vec<Point> {
+    let groups = seed_groups(g)
+    let centers = seed_centers(groups)
+    let count = Vec.filled<u64>(groups.len(), 0)
+    let pos: Vec<Point> = Vec.with_capacity(groups.len())
+    for i in 0..groups.len() {
+        let r = seed_root(groups, i)
+        if i == r {
+            pos.push(centers[r])
+            continue
+        }
+        count[r] += 1
+        let offset = spiral_offset(25.0 * std.f64.sqrt(count[r].to_f64()), count[r] + r)
+        pos.push(Point { x: centers[r].x + offset.x, y: centers[r].y + offset.y })
+    }
+    pos
+}
+
+priv fn pair_force(mut force: Vec<Point>, a: u64, b: u64, x: f64, y: f64) {
+    force[a].x += x
+    force[a].y += y
+    force[b].x -= x
+    force[b].y -= y
+}
+
+priv fn spring_forces(edges: Vec<Edge>, pos: Vec<Point>) -> Vec<Point> {
+    let force = Vec.filled(pos.len(), Point {})
+    let mass = layout_degree(edges, pos.len())
+    for m in mut mass { m = std.f64.sqrt(std.f64.max(1.0, m)) }
+    for edge in edges {
+        let a = edge.a
+        let b = edge.b
+        if a == b { continue }
+        let x = pos[b].x - pos[a].x
+        let y = pos[b].y - pos[a].y
+        let d = std.f64.sqrt(x * x + y * y + 0.01)
+        let rest = 40.0 + 2.0 * (mass[a] + mass[b])
+        let pull = std.f64.min(9.0, 0.045 * (d - rest)) / d
+        pair_force(mut force, a, b, x * pull, y * pull)
+    }
+    for i in 0..pos.len() {
+        force[i].x /= mass[i]
+        force[i].y /= mass[i]
+    }
+    force
+}
+
+priv const CELL_WIDTH: f64 = 76.0
+
+priv fn repel_pair(mut force: Vec<Point>, pos: Vec<Point>, i: u64, j: u64) {
+    let x = pos[i].x - pos[j].x
+    let y = pos[i].y - pos[j].y
+    let squared = x * x + y * y
+    if squared >= CELL_WIDTH * CELL_WIDTH { return }
+    if squared < 0.0001 {
+        let kick = spiral_offset(6.0, i + j)
+        pair_force(mut force, i, j, kick.x, kick.y)
+        return
+    }
+    let d = std.f64.sqrt(squared)
+    let gap = CELL_WIDTH - d
+    let push = 0.001 * gap * gap / d
+    pair_force(mut force, i, j, x * push, y * push)
+}
+
+priv fn cell_index(x: f64) -> u64 {
+    std.f64.floor(std.f64.max(0.0, std.f64.min(2000000.0, x / CELL_WIDTH + 1000000.0))).to_u64()
+}
+
+// Index only earlier points. Distance rejects aliases, and a chain limit bounds
+// the work even when a drag or a collapsed hub fills a single bucket.
+priv fn repel(mut force: Vec<Point>, pos: Vec<Point>) {
+    let stride = 2 * pos.len().isqrt() + 5
+    let buckets = stride * stride
+    let head = Vec.filled(buckets, NONE)
+    let next = Vec.filled(pos.len(), NONE)
+    for i in 0..pos.len() {
+        let key = cell_index(pos[i].x) + stride * cell_index(pos[i].y)
+        for row in 0..3 {
+            let start = key + row * stride
+            for col in 0..3 {
+                let j = head[(start + col) % buckets]
+                let visits: u64 = 0
+                while j != NONE && visits < 24 {
+                    repel_pair(mut force, pos, i, j)
+                    j = next[j]
+                    visits += 1
+                }
+            }
+        }
+        let bucket = (key + stride + 1) % buckets
+        next[i] = head[bucket]
+        head[bucket] = i
+    }
+}
+
+priv fn drift(p: Point, v: Point, force: Point, heat: f64) -> Point {
+    let x = 0.68 * v.x + (force.x - 0.000035 * p.x) * heat
+    let y = 0.68 * v.y + (force.y - 0.000035 * p.y) * heat
+    let scale = std.f64.min(1.0, 12.0 * heat / std.f64.sqrt(x * x + y * y + 0.000001))
+    Point { x: x * scale, y: y * scale }
+}
+
+/// Advance one step with caller-supplied heat cooling from 1 to 0.
+pub fn relax(g: Catalog, mut pos: Vec<Point>, mut velocity: Vec<Point>, pin: u64, heat: f64) {
+    let force = spring_forces(g.edges, pos)
+    repel(mut force, pos)
+    for i in 0..pos.len() {
+        let v = if i == pin { Point {} } else { drift(pos[i], velocity[i], force[i], heat) }
+        velocity[i] = v
+        pos[i].x += v.x
+        pos[i].y += v.y
+    }
+}

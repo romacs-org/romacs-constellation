@@ -1,0 +1,85 @@
+namespace stars
+
+priv struct LensLinks {
+    offsets: Vec<u64>,
+    targets: Vec<u64>,
+}
+
+priv fn lens_links(edges: Vec<Edge>, degree: Vec<u64>) -> LensLinks {
+    let offsets: Vec<u64> = Vec.with_capacity(degree.len() + 1)
+    offsets.push(0)
+    let total: u64 = 0
+    for count in degree {
+        offsets.push(total)
+        total += count
+    }
+    // Each cursor advances from its row's start to the next row's start.
+    let targets: Vec<u64> = Vec.filled(total, 0)
+    for edge in edges {
+        targets[offsets[edge.a + 1]] = edge.b
+        offsets[edge.a + 1] += 1
+        targets[offsets[edge.b + 1]] = edge.a
+        offsets[edge.b + 1] += 1
+    }
+    LensLinks { offsets, targets }
+}
+
+priv fn lens_tree(links: LensLinks, selected: u64, depth: u64) -> Vec<u64> {
+    let n = links.offsets.len() - 1
+    let parent = Vec.filled(n, NONE)
+    parent[selected] = selected
+    let queue: Vec<u64> = Vec.with_capacity(n)
+    queue.push(selected)
+    let head: u64 = 0
+    let layer: u64 = 0
+    while head < queue.len() && (depth == 0 || layer < depth) {
+        let end = queue.len()
+        for i in head..end {
+            let node = queue[i]
+            for j in links.offsets[node]..links.offsets[node + 1] {
+                let next = links.targets[j]
+                if parent[next] == NONE {
+                    parent[next] = node
+                    queue.push(next)
+                }
+            }
+        }
+        head = end
+        layer += 1
+    }
+    parent
+}
+
+priv fn lens_path(parent: Vec<u64>, start: u64) -> Vec<u64> {
+    if start >= parent.len() || parent[start] == NONE { return [] }
+    let path: Vec<u64> = [start]
+    let node = start
+    while parent[node] != node {
+        node = parent[node]
+        path.push(node)
+    }
+    path
+}
+
+pub fn project(g: Catalog, active: Active) -> Filter {
+    let n = g.names.len()
+    let focus = if active.hover < n { active.hover } else { active.selected }
+    let nearby = Vec.filled(n, false)
+    if focus < n { nearby[focus] = true }
+    let degree: Vec<u64> = Vec.filled(n, 0)
+    for edge in g.edges {
+        degree[edge.a] += 1
+        degree[edge.b] += 1
+        if edge.a == focus { nearby[edge.b] = true }
+        if edge.b == focus { nearby[edge.a] = true }
+    }
+
+    let limited = active.selected < n && active.depth != 0
+    let trace = active.selected < n && active.start < n
+    let parent = if limited || trace {
+        lens_tree(lens_links(g.edges, degree), active.selected, active.depth)
+    } else { [] }
+    let visible = Vec.from_fn(n) { i => !limited || parent[i] != NONE }
+    let path = lens_path(parent, active.start)
+    Filter { visible, path, nearby, degree }
+}

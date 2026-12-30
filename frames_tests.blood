@@ -1,0 +1,211 @@
+namespace stars
+
+priv shareable extern service FramePeer {
+    fn socketpair(domain: i32, kind: i32, protocol: i32, @ptr mut socks: [i32]) -> i32 = "socketpair"
+    fn recvmsg(fd: i32, mut msg: FrameMsg, flags: i32) -> i64 = "recvmsg"
+    fn pread(fd: i32, mut buf: [u8], offset: i64) -> i64 = "pread"
+}
+
+priv fn frame_fixture() -> Vec<u8> {
+    let bytes: Vec<u8> = [
+        0,0,0,0,0,0,0,0, 0,0,0,0, 78,0,0,0,
+        82,79,77,65,67,83,82,10, 148,171,170,227,128,150,8,247,
+        0,0,0,0,0,0,0,0, 42,0,0,0, 2,0,
+        4,0,5,0,5,0,14,0,0,0,
+    ]
+    bytes.push_bytes("browser-frames")
+    bytes.push_bytes([5,0,1,0,1,0,14,0,0,0])
+    bytes.push_bytes("surface-frames")
+    bytes
+}
+
+test "frame hello requires complete matching class and framing" {
+    let wire = frame_fixture()
+    assert frame_hello_size(wire[..16]) == 78
+    assert frame_agrees(wire[16..])
+    for n in 16..wire.len() {
+        assert !frame_agrees(wire[16..n])
+    }
+    for i in [0u64, 8, 10, 15] {
+        wire[i] = 2
+        assert frame_hello_size(wire[..16]) == 0
+        wire[i] = 0
+    }
+    for i in [16u64, 24, 32, 44, 70, 72, 76, 80] {
+        let old = wire[i]
+        wire[i] = 3
+        assert !frame_agrees(wire[16..])
+        wire[i] = old
+    }
+    wire.push(0)
+    assert !frame_agrees(wire[16..])
+}
+
+priv fn receive_frame_map(peer: i32) -> i32 needs { FrameSys, FramePeer, std.Unsafe } {
+    let base = FrameSys.calloc(1, 72)
+    assert base != 0
+    defer FrameSys.free(base)
+    std.ffi.MutPtr.from_raw<FrameIov>(base).write(FrameIov { base: base + 40, len: 32 })
+    let msg = FrameMsg { iov: base, control: base + 16 }
+    let got = FramePeer.recvmsg(peer, mut msg, 1073741888)
+    assert got == 32 && (msg.flags & 40) == 0 && msg.controllen == 24
+    let rights = std.ffi.Ptr.from_raw<FrameRights>(base + 16).read()
+    assert rights.len == 20 && rights.level == 1 && rights.kind == 1 && rights.fd >= 0
+    let map = std.ffi.Ptr.from_raw<FrameMap>(base + 40).read()
+    assert map.seq == 1 && map.class == 5 && map.kind == 1 && map.len == 16
+    assert map.region_id == 1 && map.size == 33177600
+    let seals = FrameSys.fcntl(rights.fd, 1034, 0i32)
+    assert seals == 6
+    let denied = FrameSys.ftruncate(rights.fd, 4)
+    assert denied == -1
+    rights.fd
+}
+
+priv fn start_frame_fixture(mut f: Frames, fd: i32, peer: i32) -> i32 needs { FrameSys, FramePeer, std.Unsafe } {
+    let wire = frame_fixture()
+    let sent = FrameSys.send(peer, wire, 16384)
+    assert sent == 94
+    let started = frame_start(mut f, fd)
+    assert started && frame_ready(f)
+    let hello: [u8; 70] = [0; 70]
+    let got = FrameSys.recv(peer, mut hello, 64)
+    assert got == 70
+    wire[12] = 54
+    wire[44] = 1
+    assert hello[..40] == wire[..40]
+    let r = std.bytes.Reader.new(hello[40..44])
+    let pid = FrameSys.getpid()
+    assert r.u32_le() == .Some(pid.to_u32())
+    assert hello[44..46] == wire[44..46]
+    assert hello[46..] == wire[70..]
+    receive_frame_map(peer)
+}
+
+priv fn expect_frame(peer: i32, seq: u8, width: u8) needs { FrameSys } {
+    let expected: [u8; 64] = [
+        seq + 1,0,0,0,0,0,0,0, 5,0,3,0,48,0,0,0,
+        1,0,0,0,0,0,0,0, seq,0,0,0,0,0,0,0,
+        1,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
+        width,0,0,0, 1,0,0,0, width * 4,0,0,0, 2,0,0,0,
+    ]
+    let data: [u8; 64] = [0; 64]
+    let got = FrameSys.recv(peer, mut data, 64)
+    assert got == 64 && data == expected
+}
+
+priv fn send_frame_ack(peer: i32, seq: u8, producer: u8, paint: u8) needs { FrameSys } {
+    let data: [u8; 32] = [
+        seq,0,0,0,0,0,0,0, 5,0,5,0,16,0,0,0,
+        producer,0,0,0,0,0,0,0, paint,0,0,0,0,0,0,0,
+    ]
+    let sent = FrameSys.send(peer, data, 16384)
+    assert sent == 32
+}
+
+priv fn exercise_frames(mut f: Frames, fd: i32, peer: i32, rx: i32) needs { FrameSys, FramePeer } {
+    let first: [u8; 4] = [1,2,3,255]
+    let next: [u8; 8] = [4,5,6,255,7,8,9,255]
+    let wrong = frame_push(mut f, fd, first, 2, 1)
+    let huge = frame_push(mut f, fd, first, std.u64.MAX, 1)
+    assert !wrong && !huge
+    let sent = frame_push(mut f, fd, first, 1, 1)
+    assert sent && !frame_ready(f)
+    expect_frame(peer, 1, 1)
+    send_frame_ack(peer, 1, 2, 1)
+    let foreign = frame_ack(mut f, fd)
+    send_frame_ack(peer, 1, 1, 2)
+    let future = frame_ack(mut f, fd)
+    send_frame_ack(peer, 2, 1, 1)
+    let wrong_header = frame_ack(mut f, fd)
+    assert !wrong_header && !frame_ready(f)
+    let blocked = frame_push(mut f, fd, next, 2, 1)
+    assert !foreign && !future && !blocked && !frame_ready(f)
+    let readback: [u8; 4] = [0; 4]
+    let count = FramePeer.pread(rx, mut readback, 0)
+    assert count == 4 && readback == first
+    send_frame_ack(peer, 1, 1, 1)
+    let accepted = frame_ack(mut f, fd)
+    assert accepted && frame_ready(f)
+    let resized = frame_push(mut f, fd, next, 2, 1)
+    assert resized
+    expect_frame(peer, 2, 2)
+    send_frame_ack(peer, 1, 1, 1)
+    let replay = frame_ack(mut f, fd)
+    assert !replay && !frame_ready(f)
+}
+
+test "mapped slot remains owned until ACK and survives sender close" {
+    provide { FrameSys, FramePeer, std.Unsafe } {
+        let pair: [i32; 2] = [-1; 2]
+        let result = FramePeer.socketpair(1, 1, 0, mut pair)
+        assert result == 0
+        let f = Frames {}
+        assert !frame_ready(f)
+        let rx = start_frame_fixture(mut f, pair[0], pair[1])
+        let tx = f.slot
+        assert tx != rx
+        exercise_frames(mut f, pair[0], pair[1], rx)
+        frame_close(mut f)
+        frame_close(mut f)
+        assert !frame_ready(f)
+        let closed = FrameSys.fcntl(tx, 1, 0i32)
+        assert closed == -1
+        let bytes: [u8; 8] = [0; 8]
+        let count = FramePeer.pread(rx, mut bytes, 0)
+        assert count == 8 && bytes == [4,5,6,255,7,8,9,255]
+        let _ = FrameSys.close(rx)
+        let a = FrameSys.close(pair[0])
+        let b = FrameSys.close(pair[1])
+        assert a == 0 && b == 0
+    }
+}
+
+test "full size paint reaches the last byte and a short ACK cannot release it" {
+    provide { FrameSys, FramePeer, std.Unsafe } {
+        let pair: [i32; 2] = [-1; 2]
+        let result = FramePeer.socketpair(1, 1, 0, mut pair)
+        assert result == 0
+        let f = Frames {}
+        let rx = start_frame_fixture(mut f, pair[0], pair[1])
+        let pixels = std.bytes.Bytes.zeroed(33177600)
+        pixels.put_u32_le(33177596, 0xff030201)
+        let pushed = frame_push(mut f, pair[0], pixels, 3840, 2160)
+        assert pushed
+        let last: [u8; 4] = [0; 4]
+        let got = FramePeer.pread(rx, mut last, 33177596)
+        assert got == 4 && last == [1,2,3,255]
+        let paint: [u8; 64] = [0; 64]
+        let size = FrameSys.recv(pair[1], mut paint, 64)
+        assert size == 64 && paint[48..] == [0,15,0,0,112,8,0,0,0,60,0,0,2,0,0,0]
+        let sent = FrameSys.send(pair[1], [1,0,0,0], 16384)
+        assert sent == 4
+        let _ = FrameSys.close(pair[1])
+        let acked = frame_ack(mut f, pair[0])
+        assert !acked && !frame_ready(f)
+        frame_close(mut f)
+        let _ = FrameSys.close(rx)
+        let _ = FrameSys.close(pair[0])
+    }
+}
+
+test "bad peer hello and disconnected peer fail without taking socket ownership" {
+    provide { FrameSys, FramePeer, std.Unsafe } {
+        let pair: [i32; 2] = [-1; 2]
+        let result = FramePeer.socketpair(1, 1, 0, mut pair)
+        assert result == 0
+        let f = Frames {}
+        let wire = frame_fixture()
+        wire[72] = 2
+        wire[74] = 2
+        let sent = FrameSys.send(pair[1], wire, 16384)
+        assert sent == 94
+        let started = frame_start(mut f, pair[0])
+        assert !started && !frame_ready(f)
+        frame_close(mut f)
+        let _ = FrameSys.close(pair[1])
+        let closed = frame_start(mut f, pair[0])
+        assert !closed && !frame_ready(f)
+        let result_close = FrameSys.close(pair[0])
+        assert result_close == 0
+    }
+}

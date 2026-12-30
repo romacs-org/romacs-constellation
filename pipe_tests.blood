@@ -1,0 +1,115 @@
+namespace stars
+
+test "private listener preserves an existing socket, times out and unlinks on request" {
+    provide { std.os.Libc, PipeOptions } {
+        let root = std.os.temp_dir("/tmp", "stars_pipe")?
+        defer { let _ = (try std.os.remove_all(root)).ok() }
+        let path = std.path.join(root, "control")
+        let listener = listen_at(path)
+        assert listener >= 0
+        defer close_fd(listener)
+        assert (std.os.Libc.fcntl(listener, std.os.F_GETFL, 0)? & std.os.O_NONBLOCK) == 0
+        assert (std.sys.stat_mode(std.os.lstat(path)?) & 0o7777) == 0o600
+        assert listen_at(path) < 0
+        let start = seconds()
+        assert accept_for(listener, 5) < 0
+        assert seconds() > start
+        let client = std.os.unix_connect(path)?
+        defer std.os.close_quiet(move client)
+        let peer = accept_for(listener, 100)
+        assert peer >= 0
+        defer close_fd(peer)
+        assert (std.os.Libc.fcntl(peer, std.os.F_GETFL, 0)? & std.os.O_NONBLOCK) == 0
+        assert one_second(peer, SO_RCVTIMEO)?
+        assert one_second(peer, SO_SNDTIMEO)?
+        unlink_at(path)
+        assert (try std.os.lstat(path)).is_err()
+    }
+}
+
+priv fn one_second(fd: i32, name: i32) -> bool needs { std.os.Libc } fails { std.os.Errno } {
+    let value = std.os.SockValue { bytes: [0; 128] }
+    let size = std.os.SockLen { len: 16 }
+    let _ = std.os.Libc.getsockopt(fd, std.os.SOL_SOCKET, name, mut value, mut size)?
+    size.len == 16 && value.bytes[0] == 1 && value.bytes[1..16].eq([0; 15])
+}
+
+test "poll reports each channel independently and together, including EOF" {
+    provide { std.os.Libc, PipeOptions } {
+        let root = std.os.temp_dir("/tmp", "stars_pipe")?
+        defer { let _ = (try std.os.remove_all(root)).ok() }
+        let path = std.path.join(root, "stream")
+        let listener = listen_at(path)
+        assert listener >= 0
+        defer close_fd(listener)
+        let sender = std.os.unix_connect(path)?
+        defer std.os.close_quiet(move sender)
+        let frames = accept_for(listener, 100)
+        assert frames >= 0
+        defer close_fd(frames)
+        let client = std.os.into_raw(std.os.unix_connect(path)?)
+        let control = accept_for(listener, 100)
+        assert control >= 0
+        defer close_fd(control)
+        assert poll_pair(control, frames, 0) == 0
+        assert transmit(client, "one")
+        assert poll_pair(control, frames, 100) == 1
+        std.os.send_all(sender, b"two")?
+        assert poll_pair(control, frames, 100) == 3
+        let buf: [u8; 16] = [0; 16]
+        assert receive(control, mut buf) == 3 && buf[0..3].eq(b"one")
+        assert poll_pair(control, frames, 100) == 2
+        assert receive(frames, mut buf) == 3 && buf[0..3].eq(b"two")
+        close_fd(client)
+        assert poll_pair(control, frames, 100) == 1
+        assert receive(control, mut buf) == 0
+        assert !transmit(control, "broken")
+    }
+}
+
+test "transmit preserves UTF-8 bytes and adds no delimiters" {
+    provide { std.os.Libc, PipeOptions } {
+        let root = std.os.temp_dir("/tmp", "stars_pipe")?
+        defer { let _ = (try std.os.remove_all(root)).ok() }
+        let path = std.path.join(root, "stream")
+        let listener = listen_at(path)
+        assert listener >= 0
+        defer close_fd(listener)
+        let client = std.os.unix_connect(path)?
+        defer std.os.close_quiet(move client)
+        let peer = accept_for(listener, 100)
+        assert peer >= 0
+        let text = "α\0β\n星"
+        assert transmit(peer, "")
+        assert transmit(peer, text)
+        close_fd(peer)
+        let buf: [u8; 32] = [0; 32]
+        let n = std.os.recv(client, mut buf)?
+        assert n == text.len() && buf[0..n].eq(text)
+        assert std.os.recv(client, mut buf)? == 0
+    }
+}
+
+test "listener leaves existing files intact and rejects invalid paths" {
+    provide { std.os.Libc, std.sys.SystemFs } {
+        let root = std.os.temp_dir("/tmp", "stars_pipe")?
+        defer { let _ = (try std.os.remove_all(root)).ok() }
+        let path = std.path.join(root, "taken")
+        std.sys.write_text(path, "keep")?
+        assert listen_at(path) < 0
+        assert std.sys.Fs.read_text(path)? == "keep"
+        assert listen_at("") < 0
+        assert listen_at("$path\0suffix") < 0
+    }
+}
+
+test "invalid descriptors fail without a wait" {
+    provide { std.os.Libc, PipeOptions } {
+        let buf: [u8; 1] = [0]
+        assert accept_for(-1, 0) < 0
+        assert poll_pair(-1, -1, 0) < 0
+        assert poll_pair(std.i32.MAX, std.i32.MAX, 0) < 0
+        assert receive(-1, mut buf) < 0
+        assert !transmit(-1, "x")
+    }
+}

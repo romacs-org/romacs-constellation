@@ -1,0 +1,159 @@
+namespace stars
+
+test "labels reserve both active titles at viewport corners" {
+    let v = View { w: 200, h: 96 }
+    let size = LabelRect { w: 184, h: 28 }
+    for x in [0i32, 199i32] {
+        for y in [0i32, 95i32] {
+            let item = LabelCandidate { x, y, pinned: true }
+            let first = label_place(item, size, 10, v, []) ?? LabelRect {}
+            let second = label_place(item, size, 10, v, [first]) ?? LabelRect {}
+            for r in [first, second] {
+                assert r.w == size.w && r.x >= 2 && r.x + r.w <= 198
+                assert r.h == size.h && r.y >= 2 && r.y + r.h <= 94
+            }
+            assert label_clear(first, [second])
+            assert first.y + first.h == second.y || second.y + second.h == first.y
+        }
+    }
+}
+
+test "Greek title paints opaque BGRA without touching the border" {
+    let v = View { w: 168, h: 72 }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    for i in 0..v.w * v.h { pixels[i * 4 + 3] = 255 }
+    let g = Catalog { names: ["Ἀθήνα · κόσμος"], books: [false], edges: [] }
+    let f = Filter { visible: [true], path: [], nearby: [false], degree: [4] }
+    provide { LabelText } {
+        labels(mut pixels, g, [Point { x: 83.0, y: -36.0 }], v, Active { selected: 0 }, f)
+    }
+    let bright = 0u64
+    for i in 0..v.w * v.h {
+        assert pixels[i * 4 + 3] == 255
+        if i % v.w == 0 || i % v.w == v.w - 1 || i / v.w == 0 || i / v.w == v.h - 1 {
+            assert pixels[i * 4] == 0
+        }
+        if pixels[i * 4 + 2] > 170 { bright += 1 }
+    }
+    assert bright > 50
+}
+
+test "label shaping covers polytonic Greek and mixed scripts" {
+    provide { LabelText } {
+        let pixels = Vec.filled<u8>(128 * 32 * 4, 0)
+        let s = LabelText.image(mut pixels, 0, 128, 32, 512)
+        defer LabelText.drop_surface(s)
+        let c = LabelText.create(s)
+        defer LabelText.destroy(c)
+        let l = LabelText.layout(c)
+        defer LabelText.unref(l)
+        let font = LabelText.font(c"Noto Sans 12px")
+        defer LabelText.free(font)
+        LabelText.select(l, font)
+        LabelText.single(l, 1)
+        LabelText.ellipsis(l, 3)
+        let r = label_shape(l, "Ἀθήνα · κόσμος Кириллица العربية", 512)
+        assert r.w > 100 && r.h > 8
+        assert LabelText.missing(l) == 0
+        let small = label_shape(l, "Ἀθήνα · κόσμος\nΚωνσταντινούπολις", 72)
+        assert small.w <= 74 && small.h <= r.h
+    }
+}
+
+test "dense cells keep selected, hovered and highest visible degree" {
+    let n: u64 = 50000
+    let g = Catalog { names: Vec.filled(n, "α"), books: Vec.filled(n, false), edges: [] }
+    let pos = Vec.filled(n, Point {})
+    let f = Filter { visible: Vec.filled(n, true), nearby: Vec.filled(n, false), degree: Vec.filled(n, 1), path: [] }
+    f.degree[123] = 900
+    f.degree[456] = 901
+    f.visible[456] = false
+    let a = Active { selected: 42, hover: 10 }
+    let v = View { w: 3840, h: 2160, zoom: 2.0 }
+    let dense = label_candidates(g, pos, v, a, f)
+    assert dense.len() == 3
+    assert dense[0].index == 42 && dense[1].index == 10 && dense[2].index == 123
+    for i in 0..n {
+        pos[i] = Point { x: (i % 250).to_f64() * 7.0 - 875.0, y: (i / 250).to_f64() * 5.0 - 500.0 }
+    }
+    let spread = label_candidates(g, pos, v, a, f)
+    let far = label_candidates(g, pos, View { w: 3840, h: 2160, zoom: 0.3 }, a, f)
+    assert spread.len() <= 242 && spread.len() > far.len()
+}
+
+test "partially visible active stars keep their titles beyond each edge" {
+    let v = View { w: 200, h: 96 }
+    let g = Catalog { names: ["Ἀθήνα"], books: [false], edges: [] }
+    let f = Filter { visible: [true], path: [], nearby: [false], degree: [4] }
+    for p in [Point { x: -101.0 }, Point { x: 101.0 }, Point { y: -49.0 }, Point { y: 49.0 }] {
+        for a in [Active { hover: 0 }, Active { selected: 0 }] {
+            let items = label_candidates(g, [p], v, a, f)
+            assert items.len() == 1 && items[0].pinned
+        }
+        assert label_candidates(g, [p], v, Active {}, f).is_empty()
+    }
+    let distant = Point { x: -150.0 }
+    assert label_candidates(g, [distant], v, Active { selected: 0 }, f).is_empty()
+}
+
+test "hover fits beside selection in a shallow viewport" {
+    let v = View { w: 200, h: 80 }
+    let selected = LabelCandidate { x: 90, y: 15, pinned: true }
+    let hover = LabelCandidate { x: 110, y: 15, pinned: true }
+    let first = label_place(selected, LabelRect { w: 90, h: 28 }, 10, v, []) ?? LabelRect {}
+    assert first.x == 45 && first.y == 25
+    let size = LabelRect { w: 60, h: 28 }
+    let second = label_place(hover, size, 10, v, [first]) ?? LabelRect {}
+    assert second.x == 135 && second.y == 2 && second.w == 60
+    assert label_clear(second, [first])
+    let mirrored = label_place(hover, LabelRect { w: 90, h: 28 }, 10, v, []) ?? LabelRect {}
+    let left = label_place(selected, size, 10, v, [mirrored]) ?? LabelRect {}
+    assert left.x == 5 && left.y == 2 && left.w == 60
+    assert label_clear(left, [mirrored])
+}
+
+test "status moves to another corner when the selection sits underneath it" {
+    let v = View { w: 1000, h: 680 }
+    let f = Filter { visible: [true], path: [], nearby: [false], degree: [36] }
+    let pos: Vec<Point> = [Point { x: -425.0, y: 306.0 }]
+    for title in ["A", ""] {
+        let g = Catalog { names: [title.clone()], books: [false], edges: [] }
+        for a in [Active { selected: 0 }, Active { hover: 0 }] {
+            let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+            provide { LabelText } { labels(mut pixels, g, pos, v, a, f) }
+            assert pixels[4 * (646 * v.w + 75) + 3] == 0
+            assert pixels[4 * (36 * v.w + 75) + 3] > 0
+        }
+    }
+}
+
+test "the selected title and the hovered title both leave the two active stars visible" {
+    let v = View { w: 480, h: 320 }
+    let g = Catalog { names: ["Selected", "Hover"], books: [false, true], edges: [] }
+    let a = Active { selected: 0, hover: 1 }
+    let pos: Vec<Point> = [Point {}, Point { y: 26.0 }]
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    provide { LabelText } { labels(mut pixels, g, pos, v, a, project(g, a)) }
+    for y in [160u64, 186u64] {
+        assert pixels[4 * (y * v.w + 240) + 3] == 0
+    }
+    let rows = 0u64
+    for y in 0..v.h {
+        if pixels[4 * (y * v.w + 240) + 3] != 0 { rows += 1 }
+    }
+    assert rows > 30
+}
+
+test "the visible tip of a clipped Library diamond is both pickable and labelled" {
+    let v = View { w: 998, h: 680, zoom: 3.0 }
+    let g = Catalog { names: ["Book"], books: [true], edges: [] }
+    let pos: Vec<Point> = [Point { x: -172.0 }]
+    let f = Filter { visible: [true], path: [], nearby: [false], degree: [36] }
+    let i = gesture_pick(v, Point { y: 0.5 }, pos, g.books, f)
+    assert i == 0
+    let items = label_candidates(g, pos, v, Active { hover: i }, f)
+    assert items.len() == 1 && items[0].pinned
+    pos[0].x -= 2.0
+    assert gesture_pick(v, Point { y: 0.5 }, pos, g.books, f) == NONE
+    assert label_candidates(g, pos, v, Active { hover: i }, f).is_empty()
+}

@@ -1,0 +1,311 @@
+namespace stars
+
+@derive(Copy)
+priv enum GestureCamera {
+    Fit,
+    Refit,
+    DelayedRefit(f64),
+    Fixed,
+    Focus(u64),
+    Zoom(Point, f64),
+}
+
+@derive(Copy)
+priv struct GesturePress {
+    priv at: Point,
+    priv node: u64,
+    priv origin: Point,
+    priv dragging: bool = false,
+}
+
+pub struct Controls {
+    pub view: View = View {},
+    pub active: Active = Active {},
+    pub pin: u64 = NONE,
+    // A release can carry the final movement after the held pin is gone.
+    pub moved: u64 = NONE,
+    priv pointer: Option<Point> = .None,
+    priv press: Option<GesturePress> = .None,
+    priv clicked: u64 = NONE,
+    priv clicked_at: f64 = 0.0,
+    priv camera: GestureCamera = .Fit,
+    priv frame: Option<f64> = .None,
+}
+
+priv const GESTURE_MIN_ZOOM: f64 = 0.000001
+priv const GESTURE_MAX_ZOOM: f64 = 16.0
+priv const GESTURE_DOUBLE_CLICK: f64 = 0.35
+
+priv fn gesture_size(w: u64, h: u64) -> bool {
+    w > 0 && h > 0 && w <= 3840 && h <= 2160
+}
+
+priv fn gesture_validate(mut v: View) -> bool {
+    if !(v.zoom >= GESTURE_MIN_ZOOM && v.zoom <= GESTURE_MAX_ZOOM) { v.zoom = 1.0 }
+    gesture_size(v.w, v.h)
+}
+
+priv fn gesture_visible(filter: Filter, i: u64) -> bool {
+    i < filter.visible.len() && filter.visible[i]
+}
+
+priv fn gesture_offset(v: View, p: Point) -> Point {
+    Point { x: (p.x - 0.5) * v.w.to_f64(), y: (p.y - 0.5) * v.h.to_f64() }
+}
+
+priv fn gesture_pick(v: View, p: Point, pos: Vec<Point>, books: [bool], filter: Filter) -> u64 {
+    let offset = gesture_offset(v, p)
+    let best = NONE
+    let reach = pick_reach(marker_radius(star_radius(std.u64.MAX, v.zoom), true), true)
+    let limit = reach * reach
+    for i in 0..pos.len() {
+        if !gesture_visible(filter, i) { continue }
+        let dx = (pos[i].x - v.center.x) * v.zoom - offset.x
+        let dy = (pos[i].y - v.center.y) * v.zoom - offset.y
+        let distance = dx * dx + dy * dy
+        if distance >= limit { continue }
+        if distance >= PICK_RADIUS * PICK_RADIUS {
+            if i >= books.len() || !books[i] { continue }
+            let r = marker_radius(star_radius(filter.degree[i], v.zoom), true)
+            if diamond_distance(dx, dy) >= r + EDGE_PAD { continue }
+        }
+        best = i
+        limit = distance
+    }
+    best
+}
+
+priv fn gesture_clear(mut c: Controls) {
+    c.press = .None
+    c.pin = NONE
+    c.clicked = NONE
+}
+
+priv fn gesture_drag(mut c: Controls, mut pos: Vec<Point>, p: Point, filter: Filter) {
+    let .Some(press) = c.press else { return }
+    let dx = (p.x - press.at.x) * c.view.w.to_f64()
+    let dy = (p.y - press.at.y) * c.view.h.to_f64()
+    if !press.dragging && dx * dx + dy * dy < 16.0 { return }
+    press.dragging = true
+    c.press = .Some(press)
+    c.clicked = NONE
+    c.camera = .Fixed
+    if press.node == NONE {
+        c.view.center = Point {
+            x: press.origin.x - dx / c.view.zoom,
+            y: press.origin.y - dy / c.view.zoom,
+        }
+    } else if press.node < pos.len() && gesture_visible(filter, press.node) {
+        c.pin = press.node
+        c.moved = press.node
+        pos[press.node] = Point {
+            x: press.origin.x + dx / c.view.zoom,
+            y: press.origin.y + dy / c.view.zoom,
+        }
+    } else {
+        gesture_clear(mut c)
+    }
+}
+
+priv fn gesture_deselect(mut c: Controls) {
+    c.active = Active { paused: c.active.paused }
+    c.pointer = .None
+}
+
+priv fn gesture_release(mut c: Controls, hit: u64, now: f64) -> u64 {
+    let previous = c.clicked
+    let held = c.press
+    gesture_clear(mut c)
+    let .Some(press) = held else { return NONE }
+    if press.dragging || press.node != hit { return NONE }
+    if hit == NONE {
+        if c.active.selected != NONE {
+            gesture_deselect(mut c)
+            c.camera = .Fixed
+        }
+        return NONE
+    }
+    if c.active.selected != hit {
+        c.active.selected = hit
+        if c.active.depth != 0 { c.camera = .DelayedRefit(now + GESTURE_DOUBLE_CLICK) }
+        else if c.camera is .Focus(_) { c.camera = .Fixed }
+    }
+    if previous == hit && now >= c.clicked_at && now <= c.clicked_at + GESTURE_DOUBLE_CLICK {
+        return hit
+    }
+    c.clicked = hit
+    c.clicked_at = now
+    NONE
+}
+
+priv fn gesture_wheel(mut c: Controls, p: Point, delta: f64, now: f64) {
+    if !delta.is_finite() || delta == 0.0 { return }
+    gesture_clear(mut c)
+    let base = match c.camera {
+        .Zoom(_, target) => target,
+        _ => c.view.zoom,
+    }
+    let factor = (delta.clamp(-8.0, 8.0) * 0.2).exp()
+    let target = (base * factor).clamp(GESTURE_MIN_ZOOM, GESTURE_MAX_ZOOM)
+    if !(c.camera is .Zoom(_, _)) { c.frame = .Some(now) }
+    c.camera = .Zoom(p, target)
+}
+
+priv fn gesture_pointer(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filter, kind: str, data: Input, now: f64) -> u64 {
+    if !(data.x >= 0.0 && data.x <= 1.0 && data.y >= 0.0 && data.y <= 1.0) {
+        gesture_clear(mut c)
+        c.pointer = .None
+        c.active.hover = NONE
+        return NONE
+    }
+    let p = Point { x: data.x, y: data.y }
+    c.pointer = .Some(p)
+    if kind == "down" {
+        if c.press.is_some() { gesture_clear(mut c) }
+        if c.camera is .Zoom(_, _) { c.camera = .Fixed }
+        let node = gesture_pick(c.view, p, pos, books, filter)
+        let origin = if node == NONE { c.view.center } else { pos[node] }
+        c.press = .Some(GesturePress { at: p, node, origin })
+    } else if kind == "wheel" {
+        gesture_wheel(mut c, p, data.delta, now)
+    } else {
+        gesture_drag(mut c, mut pos, p, filter)
+        if kind == "up" {
+            let hit = gesture_pick(c.view, p, pos, books, filter)
+            return gesture_release(mut c, hit, now)
+        }
+    }
+    NONE
+}
+
+pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filter, kind: str, data: Input, now: f64) -> u64 {
+    c.moved = NONE
+    if kind == "resize" {
+        if !gesture_size(data.w, data.h) { return NONE }
+        c.view.w = data.w
+        c.view.h = data.h
+    }
+    if !gesture_validate(mut c.view) { return NONE }
+    if kind == "down" || kind == "move" || kind == "up" || kind == "wheel" {
+        return gesture_pointer(mut c, mut pos, books, filter, kind, data, now)
+    }
+    let selected = c.active.selected
+    gesture_clear(mut c)
+    if kind == "leave" || kind == "cancel" || kind == "resize" {
+        c.pointer = .None
+        c.active.hover = NONE
+    } else if kind == "pause" {
+        c.active.paused = !c.active.paused
+    } else if kind == "trace" {
+        if c.active.start != NONE { c.active.start = NONE }
+        else if selected < pos.len() { c.active.start = selected }
+    } else if kind == "open" && selected < pos.len() {
+        return selected
+    } else if kind == "focus" && data.index < pos.len() {
+        if !gesture_visible(filter, data.index) { c.active.depth = 0 }
+        c.active.selected = data.index
+        c.camera = .Focus(data.index)
+        c.frame = .Some(now)
+    } else if kind == "global" || kind == "fit" || ((kind == "one" || kind == "two") && selected < pos.len()) {
+        if kind == "global" { gesture_deselect(mut c) }
+        if kind == "one" { c.active.depth = 1 }
+        if kind == "two" { c.active.depth = 2 }
+        c.camera = .Refit
+        c.frame = .Some(now)
+    }
+    NONE
+}
+
+priv fn gesture_fit(v: View, pos: Vec<Point>, filter: Filter) -> View {
+    let lo = Point { x: std.f64.MAX, y: std.f64.MAX }
+    let hi = Point { x: -std.f64.MAX, y: -std.f64.MAX }
+    for i in 0..pos.len() {
+        if !gesture_visible(filter, i) { continue }
+        let p = pos[i]
+        if !p.x.is_finite() || !p.y.is_finite() { continue }
+        lo.x = lo.x.min(p.x)
+        lo.y = lo.y.min(p.y)
+        hi.x = hi.x.max(p.x)
+        hi.y = hi.y.max(p.y)
+    }
+    if hi.x < lo.x { return v }
+    let zx = v.w.to_f64() / (hi.x - lo.x).max(1.0)
+    let zy = v.h.to_f64() / (hi.y - lo.y).max(1.0)
+    let center = Point { x: lo.x * 0.5 + hi.x * 0.5, y: lo.y * 0.5 + hi.y * 0.5 }
+    View { w: v.w, h: v.h, center, zoom: (0.82 * zx.min(zy)).clamp(GESTURE_MIN_ZOOM, 5.0) }
+}
+
+priv fn gesture_goal(c: Controls, pos: Vec<Point>, filter: Filter) -> View {
+    let v = c.view
+    match c.camera {
+        .Fit | .Refit => return gesture_fit(v, pos, filter),
+        .Focus(i) if i < pos.len() && pos[i].x.is_finite() && pos[i].y.is_finite() => {
+            v.center = pos[i]
+            v.zoom = v.zoom.max(1.5)
+        },
+        .Zoom(_, target) => v.zoom = target,
+        _ => (),
+    }
+    v
+}
+
+// The fitted bounds occupy at most 82% of either axis. Reserve room for
+// the moving center while easing, even when the simulation expands faster.
+priv fn gesture_contain(v: View, goal: View) -> f64 {
+    let dx = (goal.center.x - v.center.x).abs() / v.w.to_f64()
+    let dy = (goal.center.y - v.center.y).abs() / v.h.to_f64()
+    let limit = 0.48 / (0.41 / goal.zoom + dx.max(dy))
+    v.zoom.min(limit.max(GESTURE_MIN_ZOOM))
+}
+
+priv fn gesture_ease(mut c: Controls, goal: View, elapsed: f64) -> bool {
+    let v = c.view
+    let t = 1.0 - (-16.0 * elapsed.max(0.0)).exp()
+    let zoom = v.zoom.lerp(goal.zoom, t)
+    let span = std.num.max(v.w, v.h).to_f64()
+    let scaling = (zoom / goal.zoom - 1.0).abs() * span > 0.1
+    c.view.zoom = if scaling { zoom } else { goal.zoom }
+    if c.camera is .Zoom(p, _) {
+        let offset = gesture_offset(v, p)
+        let shift = 1.0 / v.zoom - 1.0 / c.view.zoom
+        c.view.center.x += offset.x * shift
+        c.view.center.y += offset.y * shift
+        if !scaling { c.camera = .Fixed }
+        return scaling
+    }
+    let x = v.center.x.lerp(goal.center.x, t)
+    let y = v.center.y.lerp(goal.center.y, t)
+    let error = (goal.center.x - x).abs().max((goal.center.y - y).abs())
+    if !scaling && error * c.view.zoom <= 0.1 {
+        c.view = goal
+        if c.camera is .Refit { c.camera = .Fit }
+        return false
+    }
+    c.view.center = Point { x, y }
+    if c.camera is .Fit { c.view.zoom = gesture_contain(c.view, goal) }
+    true
+}
+
+priv fn gesture_advance(mut c: Controls, pos: Vec<Point>, filter: Filter, now: f64) -> bool {
+    if c.camera is .DelayedRefit(deadline) {
+        if now <= deadline { return true }
+        c.camera = .Refit
+        c.frame = .Some(deadline)
+    }
+    if c.press.is_some() || c.camera is .Fixed { return false }
+    let goal = gesture_goal(c, pos, filter)
+    if c.frame is .Some(last) { return gesture_ease(mut c, goal, now - last) }
+    c.view = goal
+    false
+}
+
+pub fn follow(mut c: Controls, pos: Vec<Point>, books: [bool], filter: Filter, now: f64) -> bool {
+    if !gesture_validate(mut c.view) { return false }
+    let animating = gesture_advance(mut c, pos, filter, now)
+    c.frame = .Some(now)
+    c.active.hover = match c.pointer {
+        .Some(p) => gesture_pick(c.view, p, pos, books, filter),
+        .None => NONE,
+    }
+    animating
+}

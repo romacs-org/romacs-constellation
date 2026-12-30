@@ -1,0 +1,80 @@
+namespace stars
+
+priv const SO_RCVTIMEO: i32 = 20
+priv const SO_SNDTIMEO: i32 = 21
+priv const POLLNVAL: i16 = 32
+
+@derive(Copy)
+@repr(C)
+priv struct Timeval { sec: i64, usec: i64 }
+
+priv extern service PipeOptions {
+    fn set_timeout(fd: i32, level: i32, name: i32, value: Timeval, len: u32) -> i32 = "setsockopt"
+}
+
+pub fn listen_at(path: str) -> i32 needs { std.os.Libc } {
+    let listener = std.os.unix_listen_with_mode(path, 1, 0o600) ?? return -1
+    std.os.into_raw(move listener)
+}
+
+priv fn readiness(control: i16, frames: i16) -> i32 {
+    if ((control | frames) & (POLLNVAL | std.os.POLLERR)) != 0 { return -1 }
+    let readable = std.os.POLLIN | std.os.POLLHUP
+    let a: i32 = if (control & readable) != 0 { 1 } else { 0 }
+    let b: i32 = if (frames & readable) != 0 { 2 } else { 0 }
+    a | b
+}
+
+priv fn wait_readable(control: i32, frames: i32, timeout_ms: i32) -> i32 needs { std.os.Libc } {
+    let fds = std.os.poll_batch(control, std.os.POLLIN)
+    fds.items[1] = std.os.PollFd { fd: frames, events: std.os.POLLIN, revents: 0 }
+    let count = std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(2), timeout_ms) ?? -1
+    if count <= 0 { return count }
+    readiness(fds.items[0].revents, fds.items[1].revents)
+}
+
+pub fn poll_pair(control: i32, frames: i32, timeout_ms: i32) -> i32 needs { std.os.Libc } {
+    if control < 0 || frames < 0 { return -1 }
+    wait_readable(control, frames, timeout_ms)
+}
+
+pub fn accept_for(fd: i32, timeout_ms: i32) -> i32 needs { std.os.Libc, PipeOptions } {
+    if fd < 0 { return -1 }
+    if wait_readable(fd, -1, timeout_ms) != 1 { return -1 }
+    let listener = std.os.from_raw(fd)
+    defer { let _ = std.os.into_raw(move listener) }
+    let peer = std.os.unix_accept(listener) ?? return -1
+    let raw = peer.borrow().raw_fd()
+    let timeout = Timeval { sec: 1, usec: 0 }
+    if PipeOptions.set_timeout(raw, std.os.SOL_SOCKET, SO_RCVTIMEO, timeout, 16) < 0 ||
+        PipeOptions.set_timeout(raw, std.os.SOL_SOCKET, SO_SNDTIMEO, timeout, 16) < 0 {
+        std.os.close_quiet(move peer)
+        return -1
+    }
+    std.os.into_raw(move peer)
+}
+
+pub fn receive(fd: i32, mut buf: [u8]) -> i64 needs { std.os.Libc } {
+    let peer = std.os.from_raw(fd)
+    defer { let _ = std.os.into_raw(move peer) }
+    let n = std.os.recv(peer, mut buf) ?? return -1
+    n.to_i64()
+}
+
+pub fn transmit(fd: i32, text: str) -> bool needs { std.os.Libc } {
+    let peer = std.os.from_raw(fd)
+    defer { let _ = std.os.into_raw(move peer) }
+    (try std.os.send_all(peer, text)).is_ok()
+}
+
+pub fn close_fd(fd: i32) needs { std.os.Libc } {
+    std.os.close_quiet(std.os.from_raw(fd))
+}
+
+pub fn unlink_at(path: str) needs { std.os.Libc } {
+    std.os.unlink_quiet(path)
+}
+
+pub fn seconds() -> f64 {
+    std.perf.now_ns().to_f64() / 1_000_000_000.0
+}

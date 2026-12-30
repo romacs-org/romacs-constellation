@@ -1,0 +1,126 @@
+namespace stars
+
+pub enum Request {
+    Show { id: u64, graph: Catalog, w: u64, h: u64 },
+    InputEvent { kind: str, data: Input },
+    Invalid { id: u64 },
+}
+
+@derive(Copy)
+priv struct BadRequest {}
+
+priv const MAX_NODES: u64 = 50000
+priv const MAX_EDGES: u64 = 100000
+priv const MAX_WIDTH: u64 = 3840
+priv const MAX_HEIGHT: u64 = 2160
+priv const MAX_LINE: u64 = 16777216
+
+pub fn parse(line: str) -> Request {
+    if line.len() > MAX_LINE { return .Invalid { id: 0 } }
+    let stream = std.json.Cursor.new(line)
+    let .Some(root) = stream.next_doc() ?? .None else { return .Invalid { id: 0 } }
+    let id = root.u64_or("id", 0) ?? 0
+    if !stream.at_end() { return .Invalid { id } }
+    control_request(root, id) ?? .Invalid { id }
+}
+
+priv fn control_request(root: std.json.Cursor, id: u64) -> Request fails { std.json.Bad, BadRequest } {
+    check_keys(root, ["jsonrpc", "method", "id", "params"])?
+    if root.field("jsonrpc")?.as_str()? != "2.0" { fail BadRequest {} }
+    let params = root.field("params")?
+    let method = root.field("method")?.as_str()?
+    if method == "show" && id > 0 { return show_request(params, id)? }
+    if method == "input" && root.get_field("id")?.is_none() { return input_request(params)? }
+    fail BadRequest {}
+}
+
+priv fn check_keys(obj: std.json.Cursor, allowed: Vec<str>) fails { std.json.Bad, BadRequest } {
+    let fields = obj
+    let seen: Vec<str> = []
+    while fields.next_field()? is .Some(field) {
+        let key = field.key_str()?
+        if !allowed.contains(key) || seen.contains(key) { fail BadRequest {} }
+        seen.push(key)
+    }
+}
+
+priv fn pixels(value: std.json.Cursor, limit: u64) -> u64 fails { std.json.Bad, BadRequest } {
+    let size = value.as_u64()?
+    if size == 0 || size > limit { fail BadRequest {} }
+    size
+}
+
+priv fn show_request(params: std.json.Cursor, id: u64) -> Request fails { std.json.Bad, BadRequest } {
+    check_keys(params, ["names", "books", "edges", "w", "h"])?
+    let w = pixels(params.field("w")?, MAX_WIDTH)?
+    let h = pixels(params.field("h")?, MAX_HEIGHT)?
+    let titles = params.field("names")?
+    let flags = params.field("books")?
+    let names: Vec<str> = []
+    let books: Vec<bool> = []
+    while titles.next_elem()? is .Some(title) {
+        if names.len() >= MAX_NODES { fail BadRequest {} }
+        let .Some(flag) = flags.next_elem()? else { fail BadRequest {} }
+        let book = flag.as_u64()?
+        if book > 1 { fail BadRequest {} }
+        names.push(title.as_str()?)
+        books.push(book == 1)
+    }
+    if names.is_empty() || flags.next_elem()?.is_some() { fail BadRequest {} }
+    let edges = read_edges(params.field("edges")?, names.len())?
+    .Show { id, graph: Catalog { names, books, edges }, w, h }
+}
+
+priv fn read_edges(array: std.json.Cursor, count: u64) -> Vec<Edge> fails { std.json.Bad, BadRequest } {
+    let items = array
+    let edges: Vec<Edge> = []
+    while items.next_elem()? is .Some(pair) {
+        if edges.len() >= MAX_EDGES { fail BadRequest {} }
+        let ends = pair
+        let .Some(first) = ends.next_elem()? else { fail BadRequest {} }
+        let .Some(second) = ends.next_elem()? else { fail BadRequest {} }
+        let a = first.as_u64()?
+        let b = second.as_u64()?
+        if a >= count || b >= count || ends.next_elem()?.is_some() { fail BadRequest {} }
+        edges.push(Edge { a, b })
+    }
+    edges
+}
+
+priv fn coordinate(value: std.json.Cursor) -> f64 fails { std.json.Bad, BadRequest } {
+    let n = value.as_f64()?
+    if !std.f64.is_finite(n) || n < 0.0 || n > 1.0 { fail BadRequest {} }
+    n
+}
+
+priv fn input_request(params: std.json.Cursor) -> Request fails { std.json.Bad, BadRequest } {
+    check_keys(params, ["kind", "x", "y", "delta", "index", "w", "h"])?
+    let kind = params.field("kind")?.as_str()?
+    let data = Input {}
+    let x = params.get_field("x")?
+    let y = params.get_field("y")?
+    let delta = params.get_field("delta")?
+    if x is .Some(v) { data.x = coordinate(v)? }
+    if y is .Some(v) { data.y = coordinate(v)? }
+    if delta is .Some(v) {
+        data.delta = v.as_f64()?
+        if !std.f64.is_finite(data.delta) { fail BadRequest {} }
+    }
+    if params.get_field("index")? is .Some(v) {
+        data.index = v.as_u64()?
+        if data.index >= MAX_NODES { fail BadRequest {} }
+    }
+    if params.get_field("w")? is .Some(v) { data.w = pixels(v, MAX_WIDTH)? }
+    if params.get_field("h")? is .Some(v) { data.h = pixels(v, MAX_HEIGHT)? }
+    if kind == "up" && x.is_none() && y.is_none() { kind = "cancel" }
+    let valid = match kind {
+        "move" | "down" | "up" => x.is_some() && y.is_some(),
+        "wheel" => delta.is_some(),
+        "resize" => data.w > 0 && data.h > 0,
+        "focus" => data.index != NONE,
+        "leave" | "cancel" | "fit" | "pause" | "global" | "one" | "two" | "trace" | "open" | "hide" | "resume" => true,
+        _ => false,
+    }
+    if !valid { fail BadRequest {} }
+    .InputEvent { kind, data }
+}

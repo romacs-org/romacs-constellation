@@ -1,0 +1,98 @@
+namespace stars
+
+priv struct Chart {
+    g: Catalog = Catalog { names: [], books: [], edges: [] },
+    positions: Vec<Point> = [],
+    velocity: Vec<Point> = [],
+    pixels: Vec<u8> = [],
+    lens: Filter = Filter { visible: [], path: [], nearby: [], degree: [] },
+    camera: Controls = Controls {},
+    hidden: bool = false,
+    dirty: bool = false,
+    heat: f64 = 0.0,
+    pulse_left: f64 = 0.0,
+    pulse_at: f64 = 0.0,
+    phase: f64 = 0.0,
+    next: f64 = 0.0,
+}
+
+priv fn chart_init(mut chart: Chart, move g: Catalog, w: u64, h: u64) {
+    chart.positions = seed(g)
+    chart.velocity = Vec.filled<Point>(g.names.len(), Point {})
+    chart.camera.view = View { w: w, h: h }
+    chart.lens = project(g, chart.camera.active)
+    chart.g = move g
+    chart.heat = 1.65
+    chart.dirty = true
+}
+
+priv fn refilter(mut chart: Chart, old: Active, now: f64) {
+    let a = chart.camera.active
+    if old.paused != a.paused { chart.pulse_at = now }
+    if old.selected != a.selected || old.hover != a.hover || old.start != a.start || old.depth != a.depth {
+        chart.lens = project(chart.g, a)
+        chart.pulse_left = 3.0
+        chart.pulse_at = now
+    }
+}
+
+priv fn interact(mut chart: Chart, kind: str, data: Input, now: f64) -> u64 {
+    if kind == "hide" || kind == "resume" {
+        chart.hidden = kind == "hide"
+        chart.pulse_at = now
+        chart.dirty = true
+        if chart.hidden {
+            let _ = interact(mut chart, "cancel", Input {}, now)
+        }
+        return NONE
+    }
+    let old = chart.camera.active
+    let open = control(mut chart.camera, mut chart.positions, chart.g.books, chart.lens, kind, data, now)
+    refilter(mut chart, old, now)
+    let moved = chart.camera.moved
+    if moved != NONE {
+        chart.velocity[moved] = Point {}
+        if chart.heat < 0.35 { chart.heat = 0.35 }
+    }
+    chart.dirty = true
+    open
+}
+
+priv fn warming(chart: Chart) -> bool {
+    chart.heat > 0.0 && !chart.camera.active.paused
+}
+
+priv fn wait_ms(chart: Chart, ready: bool, now: f64) -> i32 {
+    if chart.hidden || !ready { return -1 }
+    let a = chart.camera.active
+    let pulse = !a.paused && (a.hover != NONE || a.selected != NONE) && chart.pulse_left > 0.0
+    if !chart.dirty && !warming(chart) && !pulse { return -1 }
+    if chart.next <= now { return 0 }
+    ((chart.next - now) * 1000.0 + 0.99).to_i32()
+}
+
+priv fn advance(mut chart: Chart, now: f64) {
+    if warming(chart) {
+        let power = if chart.heat > 1.0 { 1.0 } else { chart.heat }
+        relax(chart.g, mut chart.positions, mut chart.velocity, chart.camera.pin, power)
+        chart.heat -= 0.008
+    }
+    let old = chart.camera.active
+    chart.dirty = follow(mut chart.camera, chart.positions, chart.g.books, chart.lens, now)
+    refilter(mut chart, old, now)
+    if !chart.camera.active.paused && chart.pulse_left > 0.0 {
+        let dt = (now - chart.pulse_at).clamp(0.0, chart.pulse_left)
+        chart.phase += dt
+        chart.pulse_left -= dt
+        chart.pulse_at = now
+    }
+    chart.next = now + if chart.dirty || warming(chart) { 1.0 / 60.0 } else { 1.0 / 30.0 }
+}
+
+priv fn draw_chart(mut chart: Chart) needs { LabelText } {
+    let v = chart.camera.view
+    let n = 4 * v.w * v.h
+    if chart.pixels.len() != n { chart.pixels = Vec.filled<u8>(n, 0) }
+    paint(mut chart.pixels, chart.g, chart.positions, v, chart.camera.active, chart.lens, chart.phase)
+    labels(mut chart.pixels, chart.g, chart.positions, v, chart.camera.active, chart.lens)
+}

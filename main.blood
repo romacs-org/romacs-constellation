@@ -1,0 +1,117 @@
+namespace stars
+
+priv const HELLO: str = "{\"hello\":\"constellation\",\"protocol_min\":1,\"protocol_max\":1,\"max_line\":16777216,\"capabilities\":[\"show\",\"input\"]}\n"
+
+priv fn rejected(fd: i32, id: u64) -> bool needs { std.os.Libc } {
+    let key = if id == 0 { "null" } else { "$id" }
+    transmit(fd, "{\"jsonrpc\":\"2.0\",\"id\":$key,\"error\":{\"code\":-32602,\"message\":\"Invalid request\"}}\n")
+}
+
+priv fn emit_node(fd: i32, method: str, index: u64) -> bool needs { std.os.Libc } {
+    let value = if index == NONE { "null" } else { "$index" }
+    transmit(fd, "{\"jsonrpc\":\"2.0\",\"method\":\"$method\",\"params\":{\"index\":$value}}\n")
+}
+
+priv fn dispatch(mut chart: Chart, fd: i32, line: str) -> bool needs { std.os.Libc } {
+    let request = parse(line)
+    match move request {
+        .Invalid { id } => rejected(fd, id),
+        .Show { id, graph, w, h } => {
+            if !chart.g.names.is_empty() { return rejected(fd, id) }
+            let count = graph.names.len()
+            chart_init(mut chart, move graph, w, h)
+            transmit(fd, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"count\":$count}}\n")
+        },
+        .InputEvent { kind, data } => {
+            if chart.g.names.is_empty() { return true }
+            let before = chart.camera.active.selected
+            let visit = interact(mut chart, kind, data, seconds())
+            let after = chart.camera.active.selected
+            if after != before && !emit_node(fd, "select", after) { return false }
+            visit == NONE || emit_node(fd, "open", visit)
+        },
+    }
+}
+
+priv fn feed(mut chart: Chart, fd: i32, mut pending: std.bytes.Bytes, chunk: [u8]) -> bool needs { std.os.Libc } {
+    let begin = 0u64
+    for i in 0..chunk.len() {
+        if chunk[i] == 10 {
+            if pending.len() + i - begin > 16777216 { return false }
+            pending.push_bytes(chunk[begin..i])
+            let line = pending.to_str() ?? ""
+            pending.clear()
+            if !dispatch(mut chart, fd, line) { return false }
+            begin = i + 1
+        }
+    }
+    if pending.len() + chunk.len() - begin > 16777216 { return false }
+    pending.push_bytes(chunk[begin..chunk.len()])
+    true
+}
+
+priv fn stream(fd: i32, display: i32, mut frames: Frames) -> bool needs { std.os.Libc, FrameSys, LabelText } {
+    let pending = std.bytes.Bytes.new()
+    let buf = Vec.filled<u8>(65536, 0)
+    let chart = Chart {}
+    while true {
+        let delay = wait_ms(chart, frame_ready(frames), seconds())
+        let flags = poll_pair(fd, display, delay)
+        if flags < 0 { return false }
+        if (flags & 2) != 0 && !frame_ack(mut frames, display) { return false }
+        if (flags & 1) != 0 {
+            let got = receive(fd, mut buf)
+            if got <= 0 { return got == 0 }
+            if !feed(mut chart, fd, mut pending, buf[0..got.to_u64()]) { return false }
+        }
+        let now = seconds()
+        if wait_ms(chart, frame_ready(frames), now) == 0 {
+            advance(mut chart, now)
+            draw_chart(mut chart)
+            let v = chart.camera.view
+            if !frame_push(mut frames, display, chart.pixels, v.w, v.h) { return false }
+        }
+    }
+    false
+}
+
+priv fn accept_once(path: str) -> i32 needs { std.os.Libc, PipeOptions } {
+    let listener = listen_at(path)
+    if listener < 0 { return -1 }
+    defer unlink_at(path)
+    defer close_fd(listener)
+    accept_for(listener, 10000)
+}
+
+priv fn connect_pair(path: str) -> Option<(i32, i32)> needs { std.os.Libc, PipeOptions } {
+    let pictures = "${path}.frames"
+    let screen = listen_at(pictures)
+    if screen < 0 { return .None }
+    defer unlink_at(pictures)
+    defer close_fd(screen)
+    let fd = accept_once(path)
+    if fd < 0 { return .None }
+    if transmit(fd, HELLO) {
+        let display = accept_for(screen, 10000)
+        if display >= 0 { return .Some((fd, display)) }
+    }
+    close_fd(fd)
+    .None
+}
+
+priv fn serve(path: str) -> bool needs { std.os.Libc, FrameSys, LabelText, PipeOptions, std.Unsafe } {
+    let .Some((fd, display)) = connect_pair(path) else { return false }
+    defer close_fd(fd)
+    defer close_fd(display)
+    let frames = Frames {}
+    defer frame_close(mut frames)
+    frame_start(mut frames, display) && stream(fd, display, mut frames)
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    let args = std.os.args()
+    if args.len() != 2 || args[0] != "--socket" || !args[1].starts_with("/") { return 2 }
+    provide { std.os.Libc, FrameSys, LabelText, PipeOptions, std.Unsafe } {
+        if serve(args[1]) { 0 } else { 1 }
+    }
+}

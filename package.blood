@@ -1,0 +1,9 @@
+Package {
+    name: "stars"
+    toolchain: "0.0.25"
+    entry: "stars.main"
+    ffi: Ffi {
+        symbols: ["pango_*", "cairo_*", "g_object_unref", "setsockopt", "getpid", "send", "recv", "calloc", "free", "memfd_create", "ftruncate", "pwrite", "fcntl", "sendmsg", "close", "socketpair", "recvmsg", "pread"]
+        linux: Link { libs: ["pangocairo-1.0", "pango-1.0", "cairo", "gobject-2.0"] }
+    }
+}

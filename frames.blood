@@ -1,0 +1,197 @@
+namespace stars
+
+// One owner per connection. Copying an fd would give two callers authority to close it.
+pub struct Frames {
+    priv slot: i32 = -1,
+    priv paint: u64 = 0,
+    priv pending: bool = false,
+}
+
+priv const FRAME_BYTES: u64 = 3840 * 2160 * 4
+priv const FRAME_HASH: u64 = 0xf7089680e3aaab94
+priv const FRAME_CLASS: u16 = 5
+
+priv fn frame_header(seq: u64, class: u16, kind: u16, size: u32) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(16 + size.to_u64())
+    out.push_u64_le(seq)
+    out.push_u16_le(class)
+    out.push_u16_le(kind)
+    out.push_u32_le(size)
+    out
+}
+
+priv fn frame_hello(pid: u32) -> Vec<u8> {
+    let out = frame_header(0, 0, 0, 54)
+    out.push_bytes("ROMACSR\n")
+    out.push_u64_le(FRAME_HASH)
+    out.push_u64_le(0)
+    out.push_u32_le(pid)
+    out.push_u16_le(1)
+    out.push_u16_le(FRAME_CLASS)
+    out.push_u16_le(1)
+    out.push_u16_le(1)
+    out.push_u32_le(14)
+    out.push_bytes("surface-frames")
+    out
+}
+
+priv fn frame_hello_size(header: [u8]) -> u64 {
+    let r = std.bytes.Reader.new(header)
+    if r.u64_le() != .Some(0) || r.u32_le() != .Some(0) { return 0 }
+    let size = (r.u32_le() ?? 0).to_u64()
+    if size < 54 || size > 16777216 { return 0 }
+    size
+}
+
+priv fn frame_agrees(body: [u8]) -> bool {
+    let r = std.bytes.Reader.new(body)
+    let .Some(magic) = r.take(8) else { return false }
+    if magic != b"ROMACSR\n" || r.u64_le() != .Some(FRAME_HASH) { return false }
+    if r.u64_le() != .Some(0) || r.skip(4).is_none() { return false }
+    let .Some(count) = r.u16_le() else { return false }
+    let found = false
+    for _ in 0..count.to_u64() {
+        let .Some(id) = r.u16_le() else { return false }
+        let .Some(low) = r.u16_le() else { return false }
+        let .Some(high) = r.u16_le() else { return false }
+        let .Some(len) = r.u32_le() else { return false }
+        let .Some(name) = r.take(len.to_u64()) else { return false }
+        if low > high || (try std.bytes.validate_utf8(name)).is_err() { return false }
+        if id == FRAME_CLASS {
+            if found || name != b"surface-frames" || low > 1 || high < 1 { return false }
+            found = true
+        }
+    }
+    found && r.is_empty()
+}
+
+priv fn frame_paint(seq: u64, w: u64, h: u64) -> Vec<u8> {
+    let out = frame_header(seq + 1, FRAME_CLASS, 3, 48)
+    out.push_u64_le(1)
+    out.push_u64_le(seq)
+    out.push_u64_le(1)
+    out.push_u64_le(0)
+    out.push_u32_le(w.to_u32())
+    out.push_u32_le(h.to_u32())
+    out.push_u32_le((w * 4).to_u32())
+    out.push_u32_le(2)
+    out
+}
+
+priv fn frame_matches(data: [u8], seq: u64) -> bool {
+    let r = std.bytes.Reader.new(data)
+    r.u64_le() == .Some(seq) && r.u16_le() == .Some(FRAME_CLASS) &&
+        r.u16_le() == .Some(5) && r.u32_le() == .Some(16) &&
+        r.u64_le() == .Some(1) && r.u64_le() == .Some(seq) && r.is_empty()
+}
+
+// Linux x86_64 msghdr, iovec and CMSG_SPACE(sizeof(int)).
+@derive(Copy)
+@repr(C)
+priv struct FrameMsg {
+    name: u64 = 0, namelen: u32 = 0, pad0: u32 = 0,
+    iov: u64, iovlen: u64 = 1,
+    control: u64, controllen: u64 = 24, flags: i32 = 0, pad1: i32 = 0,
+}
+
+@derive(Copy)
+@repr(C)
+priv struct FrameIov { base: u64, len: u64 }
+
+@derive(Copy)
+@repr(C)
+priv struct FrameRights { len: u64, level: i32, kind: i32, fd: i32, pad: i32 }
+
+@derive(Copy)
+@repr(C)
+priv struct FrameMap { seq: u64, class: u16, kind: u16, len: u32, region_id: u64, size: u64 }
+
+priv shareable extern service FrameSys {
+    fn getpid() -> i32 = "getpid"
+    fn send(fd: i32, data: [u8], flags: i32) -> i64 = "send"
+    fn recv(fd: i32, mut data: [u8], flags: i32) -> i64 = "recv"
+    fn calloc(n: u64, size: u64) -> u64 = "calloc"
+    fn free(addr: u64) = "free"
+    fn memfd_create(name: std.ffi.CStr, flags: u32) -> i32 = "memfd_create"
+    fn ftruncate(fd: i32, size: i64) -> i32 = "ftruncate"
+    fn pwrite(fd: i32, buf: [u8], offset: i64) -> i64 = "pwrite"
+    fn fcntl(fd: i32, cmd: i32, ...arg: i32) -> i32 = "fcntl"
+    fn sendmsg(fd: i32, msg: FrameMsg, flags: i32) -> i64 = "sendmsg"
+    fn close(fd: i32) -> i32 = "close"
+}
+
+priv const FRAME_NOSIGNAL: i32 = 16384
+priv const FRAME_WAITALL: i32 = 256
+
+priv fn frame_map(fd: i32, slot: i32) -> bool needs { FrameSys, std.Unsafe } {
+    // One aligned allocation holds disjoint iovec, rights and record until sendmsg returns.
+    let base = FrameSys.calloc(1, 72)
+    if base == 0 { return false }
+    defer FrameSys.free(base)
+    std.ffi.MutPtr.from_raw<FrameIov>(base).write(FrameIov { base: base + 40, len: 32 })
+    std.ffi.MutPtr.from_raw<FrameRights>(base + 16).write(FrameRights {
+        len: 20, level: 1, kind: 1, fd: slot, pad: 0,
+    })
+    std.ffi.MutPtr.from_raw<FrameMap>(base + 40).write(FrameMap {
+        seq: 1, class: FRAME_CLASS, kind: 1, len: 16, region_id: 1, size: FRAME_BYTES,
+    })
+    let msg = FrameMsg { iov: base, control: base + 16 }
+    FrameSys.sendmsg(fd, msg, FRAME_NOSIGNAL) == 32
+}
+
+priv fn frame_handshake(fd: i32) -> bool needs { FrameSys } {
+    let hello = frame_hello(FrameSys.getpid().to_u32())
+    if FrameSys.send(fd, hello, FRAME_NOSIGNAL) != hello.len().to_i64() { return false }
+    let header: [u8; 16] = [0; 16]
+    if FrameSys.recv(fd, mut header, FRAME_WAITALL) != 16 { return false }
+    let size = frame_hello_size(header)
+    if size == 0 { return false }
+    let body = std.bytes.Bytes.zeroed(size)
+    FrameSys.recv(fd, mut body.slice_mut(0, size), FRAME_WAITALL) == size.to_i64() &&
+        frame_agrees(body)
+}
+
+pub fn frame_start(mut f: Frames, fd: i32) -> bool needs { FrameSys, std.Unsafe } {
+    if f.slot >= 0 || !frame_handshake(fd) { return false }
+    let slot = FrameSys.memfd_create(c"constellation", 3)
+    if slot < 0 { return false }
+    if FrameSys.ftruncate(slot, FRAME_BYTES.to_i64()) != 0 ||
+        FrameSys.fcntl(slot, 1033, 6i32) != 0 || !frame_map(fd, slot) {
+        let _ = FrameSys.close(slot)
+        return false
+    }
+    f.slot = slot
+    true
+}
+
+pub fn frame_ready(f: Frames) -> bool {
+    f.slot >= 0 && !f.pending && f.paint < std.u64.MAX - 1
+}
+
+pub fn frame_push(mut f: Frames, fd: i32, pixels: [u8], w: u64, h: u64) -> bool needs { FrameSys } {
+    if !frame_ready(f) || w == 0 || h == 0 || w > 3840 || h > 2160 ||
+        pixels.len() != w * h * 4 { return false }
+    let seq = f.paint + 1
+    let record = frame_paint(seq, w, h)
+    if FrameSys.pwrite(f.slot, pixels, 0) != pixels.len().to_i64() { return false }
+    if FrameSys.send(fd, record, FRAME_NOSIGNAL) != 64 { return false }
+    f.paint = seq
+    f.pending = true
+    true
+}
+
+pub fn frame_ack(mut f: Frames, fd: i32) -> bool needs { FrameSys } {
+    if !f.pending { return false }
+    let data: [u8; 32] = [0; 32]
+    if FrameSys.recv(fd, mut data, FRAME_WAITALL) != 32 { return false }
+    if !frame_matches(data, f.paint) { return false }
+    f.pending = false
+    true
+}
+
+pub fn frame_close(mut f: Frames) needs { FrameSys } {
+    if f.slot >= 0 {
+        let _ = FrameSys.close(f.slot)
+        f = Frames {}
+    }
+}

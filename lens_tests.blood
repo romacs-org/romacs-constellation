@@ -1,0 +1,88 @@
+namespace stars
+
+priv fn navigation_notes() -> Catalog {
+    Catalog {
+        names: ["Meridian", "Navigator's handbook", "Clocks", "Longitude",
+                "Ship's log", "Tides", "Unfiled"],
+        books: [false, true, false, false, true, false, false],
+        edges: [
+            Edge { a: 3, b: 4 }, Edge { a: 3, b: 2 }, Edge { a: 1, b: 3 },
+            Edge { a: 0, b: 1 }, Edge { a: 2, b: 0 }, Edge { a: 0, b: 1 },
+            Edge { a: 5, b: 4 }, Edge { a: 2, b: 2 },
+        ],
+    }
+}
+
+test "lens keeps the whole catalog until selection and counts both ends of each edge" {
+    let f = project(navigation_notes(), Active { depth: 1, start: 3 })
+    assert f.visible == [true, true, true, true, true, true, true]
+    assert f.nearby == [false, false, false, false, false, false, false]
+    assert f.degree == [3, 3, 4, 3, 2, 1, 0]
+    assert f.path.is_empty()
+}
+
+test "lens limits traversal in both directions and excludes a hidden trail start" {
+    let g = navigation_notes()
+    let one = project(g, Active { selected: 0, depth: 1, start: 3 })
+    assert one.visible == [true, true, true, false, false, false, false]
+    assert one.nearby == one.visible
+    assert one.path.is_empty()
+    assert one.degree == [3, 3, 4, 3, 2, 1, 0]
+    let two = project(g, Active { selected: 0, depth: 2, start: 3 })
+    assert two.visible == [true, true, true, true, false, false, false]
+    assert two.nearby == one.nearby
+    assert two.path == [3, 1, 0]
+}
+
+test "lens hover takes precedence without moving the selection or trail" {
+    let g = navigation_notes()
+    let f = project(g, Active { selected: 3, hover: 4, start: 0 })
+    assert f.nearby == [false, false, false, true, true, true, false]
+    assert f.visible == [true, true, true, true, true, true, true]
+    assert f.path == [0, 2, 3]
+    let hover = project(g, Active { hover: 6, depth: 2 })
+    assert hover.nearby == [false, false, false, false, false, false, true]
+    assert hover.visible == f.visible
+}
+
+test "lens traces an inclusive shortest path across cycles and reversed citations" {
+    let g = navigation_notes()
+    let f = project(g, Active { selected: 0, start: 5 })
+    assert f.path == [5, 4, 3, 1, 0]
+    g.edges.push(Edge { a: 4, b: 2 })
+    assert project(g, Active { selected: 0, start: 5 }).path == [5, 4, 2, 0]
+    assert project(g, Active { selected: 6, start: 6, depth: 1 }).path == [6]
+    assert project(g, Active { selected: 6, start: 0 }).path.is_empty()
+}
+
+test "lens ignores stale indices" {
+    let g = navigation_notes()
+    let f = project(g, Active { selected: 7, depth: 2, start: 0 })
+    assert f.visible == [true, true, true, true, true, true, true]
+    assert f.path.is_empty()
+    let valid = project(g, Active { selected: 4, hover: 8, start: 7 })
+    assert valid.nearby == [false, false, false, true, true, true, false]
+    assert valid.path.is_empty()
+}
+
+test "lens handles a full catalog and a 50000 node trail without recursion" {
+    let n: u64 = 50000
+    let edges: Vec<Edge> = Vec.with_capacity(2 * n)
+    for i in 1..n {
+        edges.push(Edge { a: i, b: i - 1 })
+        edges.push(Edge { a: i, b: i - 1 })
+    }
+    edges.push(Edge { a: 0, b: 0 })
+    edges.push(Edge { a: n - 1, b: n - 1 })
+    let g = Catalog {
+        names: Vec.from_fn(n) { i => "Meridian $i" },
+        books: Vec.filled(n, false),
+        edges,
+    }
+    let f = project(g, Active { selected: n - 1, start: 0 })
+    assert f.path.len() == n
+    for i in 0..n {
+        assert f.path[i] == i
+        assert f.degree[i] == 4
+    }
+}
