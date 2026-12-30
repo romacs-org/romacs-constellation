@@ -484,3 +484,56 @@ test "overview hover lights the group and its direct neighbors without inventing
         if x == 560 { assert lit < base } else { assert lit >= base }
     }
 }
+
+test "connected group titles stay bright even when the hovered note only links inside its group" {
+    let c = shared_hubs()
+    let a = Active { hover: 241 }
+    let v = View { w: 1100, h: 800, zoom: 0.2 }
+    let f = project(c.g, a)
+    let items = label_scan(c.g, c.positions, v, a, f).titles
+    let visible = 0u64
+    for item in items {
+        if item.landmark && !item.dim { visible += 1 }
+    }
+    assert f.degree[241] == 1
+    assert visible == 3
+}
+
+test "other hub titles wait for the group flight to settle" {
+    let c = shared_hubs()
+    let a = Active { browsing: 0 }
+    let v = View { w: 1100, h: 800, center: c.positions[0], zoom: 0.8, traveling: true }
+    let items = label_scan(c.g, c.positions, v, a, c.lens).titles
+    assert items.len() == 1 && items[0].index == 0
+    v.traveling = false
+    assert label_scan(c.g, c.positions, v, a, c.lens).titles.len() >= 5
+}
+
+test "the overview places the hovered note title outside its cluster when space allows" {
+    let c = shared_hubs()
+    let g = c.g
+    let a = Active { hover: 241 }
+    let f = project(g, a)
+    let group = g.groups.regions[g.groups.id[a.hover]]
+    let v = View { w: 1100, h: 800, center: group.center, zoom: 0.25 }
+    let pos = Vec.filled(g.names.len(), Point { x: group.center.x + 4500.0 })
+    pos[241] = group.center
+    let pixels = provide { LabelText } { title_pixels(g, pos, v, a, f) }
+    assert title_ink(pixels, v, 500, 350, 100, 100) == 0
+    assert title_ink(pixels, v, 384, 220, 332, 360) > 60
+    let text = group_status(g, a, f, true)
+    assert text.contains("2 linked groups") && text.contains("1 link on this note")
+}
+
+test "zooming to a note preserves the marker of a nearby hub before secondary titles arrive" {
+    let c = shared_hubs()
+    let a = Active { selected: 241 }
+    let v = View { w: 800, h: 400, zoom: 1.0, traveling: true }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1500.0 })
+    pos[241] = Point {}
+    pos[240] = Point { y: 26.0 }
+    let f = project(c.g, a)
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert p[4 * (226 * v.w + 400) + 3] == 0
+    assert title_ink(p, v, 320, 140, 160, 50) > 40
+}

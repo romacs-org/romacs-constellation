@@ -396,8 +396,11 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     if active.browsing < stars.len() { stars[active.browsing].active = true }
     let bundle = active.depth == 0 && overview_scale(pos.len(), view) && !g.groups.id.is_empty()
     if bundle {
-        let preview = focus != NONE && selected == NONE && active.start == NONE && active.browsing == NONE
-        paint_bridges(mut pixels, view, g.groups, focus, preview, mut stars)
+        let preview = group_preview(filter, active, view)
+        if preview {
+            for s in mut stars { if filter.related[s.group.to_u64()] { s.dim = false } }
+        }
+        paint_bridges(mut pixels, view, g.groups, focus, preview)
     }
     for layer in 0..2 {
         for e in g.edges {
@@ -429,11 +432,9 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
 
 // A pair of groups has one overview stroke. Directed and traced connections
 // are still painted individually on top of it.
-priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64, preview: bool, mut stars: Vec<Star>) {
+priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64, preview: bool) {
     let source = if focus == NONE { NONE } else { g.id[focus] }
-    let linked = if preview { Vec.filled(g.regions.len(), false) } else { [] }
     if preview {
-        linked[source] = true
         let area = g.regions[source]
         let at = Point { x: (area.center.x - v.center.x) * v.zoom + 0.5 * v.w.to_f64(),
                          y: (area.center.y - v.center.y) * v.zoom + 0.5 * v.h.to_f64() }
@@ -450,10 +451,6 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64, preview:
         let x = (a.center.x - v.center.x) * v.zoom + 0.5 * v.w.to_f64()
         let y = (a.center.y - v.center.y) * v.zoom + 0.5 * v.h.to_f64()
         let related = source == link.a || source == link.b
-        if preview && related {
-            linked[link.a] = true
-            linked[link.b] = true
-        }
         let ink = tint(note_ink(a.hue.to_u8()), note_ink(b.hue.to_u8()), 0.5)
         let gain = if related { 1.65 } else if focus != NONE { 0.36 }
                    else if link.weight == 1 { 0.45 } else { 0.70 }
@@ -470,9 +467,6 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64, preview:
             if j > 0 { stroke(mut p, v, prev, at, ink, weight) }
             prev = at
         }
-    }
-    if preview {
-        for s in mut stars { if linked[s.group.to_u64()] { s.dim = false } }
     }
 }
 

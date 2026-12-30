@@ -114,6 +114,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
     let mapped = !g.groups.id.is_empty()
     let overview = overview_scale(pos.len(), v) && (!mapped || a.depth == 0)
     let regional = overview && !g.groups.id.is_empty() && a.depth == 0
+    let preview = group_preview(f, a, v)
     let budget = std.num.clamp(v.w * v.h / 30000, 4, 48)
     let pitch = (v.w + 7) / 8
     let occupied = if overview || !g.groups.id.is_empty() { Vec.filled(pitch * ((v.h + 7) / 8), false) } else { [] }
@@ -144,7 +145,6 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         let landmark = representative && !pinned
         if landmark { rank = HUB_RANK + area.size }
         if mapped && !regional && g.books[i] && rank < HUB_RANK { rank = HUB_RANK - 1 }
-        if mapped && v.traveling && regional && !pinned { continue }
         // Active titles clear every hub, including those omitted at this zoom.
         if (active || a.browsing != NONE) && !pinned && (rank >= HUB_RANK || (mapped && g.books[i])) {
             let gap = label_gap(LabelCandidate { index: i }, g, v, f)
@@ -153,6 +153,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
                 hubs.push(label_marker(at, gap))
             }
         }
+        if mapped && v.traveling && !pinned { continue }
         if mapped && a.browsing < pos.len() && !pinned && !regional &&
            g.groups.id[a.browsing] != g.groups.id[i] && !f.nearby[i] { continue }
         if regional && !pinned && !landmark { continue }
@@ -198,6 +199,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         for item in mut titles {
             if item.pinned { continue }
             let area = g.groups.regions[g.groups.id[item.index]]
+            if preview { item.dim = !f.related[g.groups.id[item.index]] }
             item.x = ((area.center.x - v.center.x) * v.zoom + v.w.to_f64() * 0.5).round().to_i32()
             item.y = ((area.center.y - v.center.y) * v.zoom + v.h.to_f64() * 0.5).round().to_i32()
             item.cluster = (area.radius * v.zoom * 0.90).to_i32()
@@ -646,7 +648,8 @@ priv fn label_layout(c: LabelContext) -> LabelLayout needs { LabelText } {
 }
 
 priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandidate>, gaps: Vec<i32>,
-                     markers: Vec<LabelRect>, avoid: Vec<LabelRect>, f: Filter, inset: i32) -> Vec<LabelRect> needs { LabelText } {
+                     markers: Vec<LabelRect>, avoid: Vec<LabelRect>, f: Filter,
+                     obstacles: LabelObstacles, preview: bool) -> Vec<LabelRect> needs { LabelText } {
     let second = if markers.len() == 2 { label_layout(b.c) } else { b.l }
     defer { if markers.len() == 2 { LabelText.unref(second) } }
     let layouts = [b.l, second]
@@ -662,7 +665,15 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandida
         }
         titles.push(t)
     }
-    let positions = label_positions(titles, v, markers, avoid, inset)
+    if preview && titles.len() == 1 {
+        let t = titles[0]
+        if preview_caption(g, v, t, avoid, obstacles) is .Some(choice) {
+            landmark_line(b, t.item, choice.stem)
+            label_draw(b.c, b.l, t.item, choice.rect, t.ink, g.books[t.item.index])
+            return [choice.rect]
+        }
+    }
+    let positions = label_positions(titles, v, markers, avoid, obstacles.inset)
     let placed: Vec<LabelRect> = []
     for i in 0..titles.len() {
         let .Some(r) = positions[i] else { continue }
@@ -706,7 +717,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
         avoid.push(pin_clearance(plan.caption.rect))
         avoid.push(pin_clearance(stem_bounds(plan.caption.stem)))
     }
-    let placed = label_active(brush, g, v, items, gaps, taken, avoid, f, inset)
+    let placed = label_active(brush, g, v, items, gaps, taken, avoid, f, obstacles, group_preview(f, active, v))
     for r in placed {
         if !g.groups.id.is_empty() {
             taken.push(pin_clearance(r))
@@ -827,10 +838,11 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
                       taken: Vec<LabelRect>, trace: Vec<LabelRect>) -> Option<LabelRect> needs { LabelText } {
     if v.w < 360 || v.h < 240 { return .None }
     let grouped = !g.groups.id.is_empty()
-    let text = scope_text(g, a, f)
+    let preview = group_preview(f, a, v)
+    let text = if preview { group_status(g, a, f, true) } else { scope_text(g, a, f) }
     let plate = place_readout(b, v, a, taken, trace, grouped, text)
     if plate is .Some(_) || !grouped || a.start != NONE || a.depth != 0 { return plate }
-    let counts = scope_summary(g, a, f, false)
+    let counts = if preview { group_status(g, a, f, false) } else { scope_summary(g, a, f, false) }
     if counts == text { return .None }
     place_readout(b, v, a, taken, trace, grouped, counts)
 }

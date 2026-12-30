@@ -98,6 +98,27 @@ priv fn landmark_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filte
     label_readout(b, g, v, a, f, taken, trace)
 }
 
+priv fn landmark_line(b: LabelBrush, item: LabelCandidate, line: LabelRect) needs { LabelText } {
+    label_color(b.c, item.tone, 0.82)
+    LabelText.weight(b.c, 1.5)
+    LabelText.at(b.c, line.x.to_f64(), line.y.to_f64())
+    LabelText.line(b.c, (line.x + line.w).to_f64(), (line.y + line.h).to_f64())
+    LabelText.stroke(b.c)
+}
+
+// Aim for the nearest free side of the group, keeping the stem attached
+// to the same axis as the hovered note. A dragged note may be outside it.
+priv fn preview_caption(g: Catalog, v: View, t: LabelTitle, avoid: Vec<LabelRect>,
+                        obstacles: LabelObstacles) -> Option<Caption> {
+    let area = g.groups.regions[g.groups.id[t.item.index]]
+    let x = (area.center.x - v.center.x) * v.zoom + 0.5 * v.w.to_f64() - t.item.x.to_f64()
+    let y = (area.center.y - v.center.y) * v.zoom + 0.5 * v.h.to_f64() - t.item.y.to_f64()
+    let available = area.radius * v.zoom * 0.90 - (x*x + y*y).sqrt()
+    let anchor = t.item
+    anchor.cluster = std.num.max(t.gap, available.to_i32())
+    region_caption(anchor, t.size, v, avoid, obstacles)
+}
+
 priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLandmark>,
                        mut taken: Vec<LabelRect>, mut map: Vec<Landmark>) needs { LabelText } {
     for plan in plans {
@@ -106,14 +127,27 @@ priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLan
         let line = plan.caption.stem
         if !label_clear(rect, taken) || !label_clear(stem_bounds(line), taken) { continue }
         let .Some(t) = label_measure(b, g, v, item, 0) else { continue }
-        label_color(b.c, item.tone, 0.82)
-        LabelText.weight(b.c, 1.5)
-        LabelText.at(b.c, line.x.to_f64(), line.y.to_f64())
-        LabelText.line(b.c, (line.x + line.w).to_f64(), (line.y + line.h).to_f64())
-        LabelText.stroke(b.c)
+        landmark_line(b, item, line)
         label_draw(b.c, b.l, item, rect, t.ink, g.books[item.index])
         let area = g.groups.regions[g.groups.id[item.index]]
         map.push(Landmark { index: item.index, rect, center: area.center, radius: area.radius })
         taken.push(rect)
     }
+}
+
+priv fn group_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
+    let area = g.groups.regions[g.groups.id[a.hover]]
+    let count = 0u64
+    for related in f.related { if related { count += 1 } }
+    // The preview includes its own group.
+    let groups = if count == 2 { "1 linked group" } else { "${count - 1} linked groups" }
+    let status = groups
+    if full {
+        let n = f.degree[a.hover]
+        let links = if n == 1 { "1 link" } else { "$n links" }
+        let kind = if g.books[a.hover] { "source" } else { "note" }
+        let size = if area.size == 1 { "1 item" } else { "${area.size} items" }
+        status = "${g.names[area.leader]}   ·   $size   ·   $groups     /     $links on this $kind   ·   Scroll to zoom"
+    }
+    if a.paused { "$status   ·   Paused" } else { status }
 }

@@ -23,6 +23,7 @@ pub struct View {
 pub const NONE: u64 = std.u64.MAX
 
 pub struct Filter {
+    priv related: Vec<bool> = [],
     pub visible: Vec<bool>, pub path: Vec<u64>,
     pub nearby: Vec<bool>, pub degree: Vec<u64>,
 }
