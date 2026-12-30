@@ -65,9 +65,11 @@ priv fn gesture_pick(v: View, p: Point, pos: Vec<Point>, books: [bool], filter: 
         let distance = dx * dx + dy * dy
         if distance >= limit { continue }
         if distance >= PICK_RADIUS * PICK_RADIUS {
-            if i >= books.len() || !books[i] { continue }
-            let r = marker_radius(star_radius(filter.degree[i], v.zoom), true)
-            if diamond_distance(dx, dy) >= r + EDGE_PAD { continue }
+            if i >= filter.degree.len() { continue }
+            let book = i < books.len() && books[i]
+            let r = marker_radius(star_radius(filter.degree[i], v.zoom), book)
+            let d = if book { diamond_distance(dx, dy) } else { distance.sqrt() }
+            if d >= r + EDGE_PAD { continue }
         }
         best = i
         limit = distance

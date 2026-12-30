@@ -5,7 +5,7 @@ priv struct Ink { r: f64, g: f64, b: f64 }
 
 @derive(Copy)
 priv struct Star {
-    at: Point, radius: f64, book: bool, dim: bool, path: u64,
+    at: Point, radius: f64, degree: u64, book: bool, dim: bool, active: bool, path: u64,
 }
 
 priv const MINT: Ink = Ink { r: 79.0, g: 235.0, b: 210.0 }
@@ -14,8 +14,8 @@ priv const PEARL: Ink = Ink { r: 247.0, g: 254.0, b: 255.0 }
 priv const VIOLET: Ink = Ink { r: 185.0, g: 141.0, b: 255.0 }
 
 pub fn star_radius(degree: u64, zoom: f64) -> f64 {
-    let mass = std.num.min(6.0, degree.to_f64().sqrt())
-    (2.1 + mass * 0.79) * std.num.clamp(zoom.sqrt(), 0.43, 1.65)
+    let nominal = 2.0 + 2.0 * (1.0 + 0.5 * degree.to_f64()).ln().min(6.0)
+    nominal * zoom.sqrt().clamp(0.5, 1.65)
 }
 
 priv fn marker_radius(radius: f64, book: bool) -> f64 {
@@ -30,9 +30,24 @@ priv fn diamond_distance(dx: f64, dy: f64) -> f64 {
     (dx.abs() + dy.abs()) * DIAMOND_AXIS
 }
 
+priv fn marker_extent(radius: f64, book: bool) -> f64 {
+    if book { (radius + EDGE_PAD) / DIAMOND_AXIS } else { radius + EDGE_PAD }
+}
+
 priv fn pick_reach(radius: f64, book: bool) -> f64 {
-    let extent = if book { (radius + EDGE_PAD) / DIAMOND_AXIS } else { radius + EDGE_PAD }
-    extent.max(PICK_RADIUS)
+    marker_extent(radius, book).max(PICK_RADIUS)
+}
+
+priv fn ring_radius(radius: f64, book: bool) -> f64 {
+    (radius + 4.5).max(marker_extent(radius, book) + 2.0)
+}
+
+priv fn halo_reach(radius: f64) -> f64 {
+    radius * 3.2 + 0.6
+}
+
+priv fn on_screen(at: Point, v: View, reach: f64) -> bool {
+    at.x >= -reach && at.y >= -reach && at.x < v.w.to_f64() + reach && at.y < v.h.to_f64() + reach
 }
 
 priv fn tint(a: Ink, b: Ink, t: f64) -> Ink {
@@ -89,6 +104,7 @@ priv fn bound(x: f64, size: u64) -> u64 {
 }
 
 priv fn ring(mut p: Vec<u8>, v: View, at: Point, r: f64, c: Ink, alpha: f64) {
+    if !on_screen(at, v, r + 2.0) { return }
     for y in bound(at.y - r - 2.0, v.h)..bound(at.y + r + 2.0, v.h) {
         let dy = y.to_f64() - at.y
         for x in bound(at.x - r - 2.0, v.w)..bound(at.x + r + 2.0, v.w) {
@@ -101,8 +117,10 @@ priv fn ring(mut p: Vec<u8>, v: View, at: Point, r: f64, c: Ink, alpha: f64) {
     }
 }
 
-priv fn jewel(mut p: Vec<u8>, v: View, at: Point, r: f64, book: bool, c: Ink, alpha: f64) {
-    let reach = r * 3.2 + 0.6
+priv fn jewel(mut p: Vec<u8>, v: View, at: Point, r: f64, book: bool, c: Ink, alpha: f64, halo: f64) {
+    let reach = halo_reach(r)
+    if !on_screen(at, v, reach) { return }
+    let extent = marker_extent(r, book)
     let scale = 1.0 / (reach * reach)
     for y in bound(at.y - reach, v.h)..bound(at.y + reach + 1.0, v.h) {
         let dy = (y.to_f64() - at.y).abs()
@@ -111,9 +129,9 @@ priv fn jewel(mut p: Vec<u8>, v: View, at: Point, r: f64, book: bool, c: Ink, al
             let d2 = dx * dx + dy * dy
             let fall = 1.0 - d2 * scale
             if fall < 0.22 { continue }
-            let glow = 0.31 * fall * fall * fall * fall
+            let glow = halo * fall * fall * fall * fall
             let i = 4 * (y * v.w + x)
-            if d2 > (r + EDGE_PAD) * (r + EDGE_PAD) * (if book { 2.0 } else { 1.0 }) {
+            if d2 > extent * extent {
                 blend(mut p, i, c, alpha * glow)
                 continue
             }
@@ -154,22 +172,31 @@ priv fn stroke(mut p: Vec<u8>, v: View, a: Point, b: Point, c: Ink, alpha: f64) 
     }
 }
 
+priv fn arrow_clearance(s: Star) -> f64 {
+    if s.active || s.path != NONE { ring_radius(s.radius, s.book) + 5.0 }
+    else { marker_extent(s.radius, s.book) + 1.0 }
+}
+
 priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64) {
     let dx = b.at.x - a.at.x
     let dy = b.at.y - a.at.y
     let len = (dx * dx + dy * dy).sqrt()
-    let gap = len - a.radius - b.radius
-    if gap < 6.0 { return }
+    let start = marker_extent(a.radius, a.book)
+    let stop = len - marker_extent(b.radius, b.book)
+    if stop - start < 6.0 { return }
     let ux = dx / len
     let uy = dy / len
-    let tip = Point { x: b.at.x - ux * (b.radius + 3.0), y: b.at.y - uy * (b.radius + 3.0) }
-    let back = Point { x: tip.x - 4.5 * ux, y: tip.y - 4.5 * uy }
-    stroke(mut p, v, tip, Point { x: back.x + uy * 2.5, y: back.y - ux * 2.5 }, c, 0.96)
-    stroke(mut p, v, tip, Point { x: back.x - uy * 2.5, y: back.y + ux * 2.5 }, c, 0.96)
+    let end = arrow_clearance(b)
+    if len >= arrow_clearance(a) + end + 5.0 {
+        let tip = Point { x: b.at.x - ux * end, y: b.at.y - uy * end }
+        let back = Point { x: tip.x - 4.5 * ux, y: tip.y - 4.5 * uy }
+        stroke(mut p, v, tip, Point { x: back.x + uy * 2.5, y: back.y - ux * 2.5 }, c, 0.96)
+        stroke(mut p, v, tip, Point { x: back.x - uy * 2.5, y: back.y + ux * 2.5 }, c, 0.96)
+    }
     let t = phase - phase.floor()
-    let dist = a.radius + gap * t
+    let dist = start.lerp(stop, t)
     let at = Point { x: a.at.x + ux * dist, y: a.at.y + uy * dist }
-    jewel(mut p, v, at, 1.85, false, tint(c, PEARL, 0.65), std.num.min(1.0, 6.0 * t * (1.0 - t)))
+    jewel(mut p, v, at, 1.85, false, tint(c, PEARL, 0.65), std.num.min(1.0, 6.0 * t * (1.0 - t)), 0.31)
 }
 
 priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, e: Edge, focus: bool, time: f64) {
@@ -193,15 +220,21 @@ priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, e: Edge, focus: bool,
     }
 }
 
-priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u64) -> Vec<Star> {
+priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u64, selected: u64) -> Vec<Star> {
     let stars = Vec.with_capacity<Star>(pos.len())
+    let reach = halo_reach(marker_radius(star_radius(std.u64.MAX, v.zoom), true))
     for i in 0..pos.len() {
         let at = Point {
             x: (pos[i].x - v.center.x) * v.zoom + v.w.to_f64() * 0.5,
             y: (pos[i].y - v.center.y) * v.zoom + v.h.to_f64() * 0.5,
         }
+        let degree = f.degree[i]
+        let book = g.books[i]
+        // Lit links need both endpoints even when their markers are clipped.
+        let needed = f.visible[i] && (on_screen(at, v, reach) || f.nearby[i] || !f.path.is_empty())
+        let radius = if needed { marker_radius(star_radius(degree, v.zoom), book) } else { 0.0 }
         stars.push(Star {
-            at: at, radius: star_radius(f.degree[i], v.zoom), book: g.books[i],
+            at, radius, degree, book, active: i == focus || i == selected,
             dim: focus != NONE && !f.nearby[i], path: NONE,
         })
     }
@@ -212,15 +245,20 @@ priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u6
     stars
 }
 
-priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, selected: bool, hover: bool) {
-    let core = if s.book { AMBER } else { MINT }
-    let alpha = if s.dim && !selected && !hover { 0.25 } else { 1.0 }
-    let radius = marker_radius(s.radius, s.book)
-    jewel(mut p, v, s.at, radius, s.book, core, alpha)
-    if selected || hover || s.path != NONE {
-        let c = if selected { PEARL } else if hover { core } else { VIOLET }
-        ring(mut p, v, s.at, radius + 4.5, c, 0.96)
-        if selected { ring(mut p, v, s.at, radius + 8.0, core, 0.35) }
+priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, selected: bool) {
+    if s.radius == 0.0 { return }
+    let degree = s.degree.to_f64()
+    let bright = (degree / 11.0).min(1.0)
+    let hub = ((degree - 34.0) / 24.0).clamp(0.0, 1.0)
+    let halo = 0.09 + 0.20 * bright + 0.32 * hub
+    let core = tint(if s.book { AMBER } else { MINT }, PEARL, 0.04 * bright + 0.14 * hub)
+    let alpha = if s.dim && !s.active { 0.25 } else { 1.0 }
+    jewel(mut p, v, s.at, s.radius, s.book, core, alpha, halo)
+    if s.active || s.path != NONE {
+        let c = if selected { PEARL } else if s.active { core } else { VIOLET }
+        let rim = ring_radius(s.radius, s.book)
+        ring(mut p, v, s.at, rim, c, 0.96)
+        if selected { ring(mut p, v, s.at, rim + 3.5, core, 0.35) }
     }
 }
 
@@ -228,7 +266,7 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     sky(mut pixels, view)
     let selected = if active.selected < pos.len() && filter.visible[active.selected] { active.selected } else { NONE }
     let focus = if active.hover < pos.len() && filter.visible[active.hover] { active.hover } else { selected }
-    let stars = constellation(pos, g, view, filter, focus)
+    let stars = constellation(pos, g, view, filter, focus, selected)
     for layer in 0..2 {
         for e in g.edges {
             if !filter.visible[e.a] || !filter.visible[e.b] { continue }
@@ -240,13 +278,13 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     }
     for i in 0..stars.len() {
         if filter.visible[i] && i != active.selected && i != active.hover {
-            draw_star(mut pixels, view, stars[i], false, false)
+            draw_star(mut pixels, view, stars[i], false)
         }
     }
     if focus != NONE && focus != selected {
-        draw_star(mut pixels, view, stars[focus], false, true)
+        draw_star(mut pixels, view, stars[focus], false)
     }
     if selected != NONE {
-        draw_star(mut pixels, view, stars[selected], true, false)
+        draw_star(mut pixels, view, stars[selected], true)
     }
 }
