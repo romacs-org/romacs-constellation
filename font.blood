@@ -11,6 +11,7 @@ priv struct LabelCandidate {
     rank: u64 = 0,
     pinned: bool = false,
     dim: bool = false,
+    on_path: bool = false,
 }
 
 priv struct LabelCell {
@@ -88,8 +89,9 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
             cells[slot].count += 1
             if (overview && f.degree[i] < 8) || g.names[i].is_empty() { continue }
         }
-        let dim = active && !pinned && !f.nearby[i] && (traced.is_empty() || !traced[i])
-        let item = LabelCandidate { index: i, x: x.round().to_i32(), y: y.round().to_i32(), rank, pinned, dim }
+        let on_path = !traced.is_empty() && traced[i]
+        let dim = active && !pinned && !f.nearby[i] && !on_path
+        let item = LabelCandidate { index: i, x: x.round().to_i32(), y: y.round().to_i32(), rank, pinned, dim, on_path }
         if rank >= HUB_RANK { result.push(item) }
         if pinned { pins += 1; continue }
         if cells[slot].best.index == NONE || cells[slot].best.rank < rank {
@@ -288,6 +290,7 @@ priv fn label_draw(c: LabelContext, l: LabelLayout, item: LabelCandidate, box_re
 priv fn label_gap(item: LabelCandidate, g: Catalog, v: View, f: Filter) -> i32 {
     let book = g.books[item.index]
     let radius = marker_radius(star_radius(f.degree[item.index], v.zoom), book)
+    if item.on_path && !item.pinned { return label_trace_gap(radius, book) }
     let reach = if item.pinned { label_active_reach(radius, book, true) }
         else { marker_extent(radius, book) }
     reach.ceil().to_i32() + 3
@@ -297,6 +300,11 @@ priv fn label_marker(item: LabelCandidate, gap: i32) -> LabelRect {
     LabelRect { x: item.x - gap, y: item.y - gap, w: 2 * gap, h: 2 * gap }
 }
 
+// Allow the ring, the arrow tip five pixels past it, and its antialiased wings.
+priv fn label_trace_gap(radius: f64, book: bool) -> i32 {
+    ring_radius(radius, book).ceil().to_i32() + 13
+}
+
 priv fn label_trace(g: Catalog, pos: Vec<Point>, v: View, f: Filter) -> Vec<LabelRect> {
     let trace: Vec<LabelRect> = []
     for i in f.path {
@@ -304,10 +312,10 @@ priv fn label_trace(g: Catalog, pos: Vec<Point>, v: View, f: Filter) -> Vec<Labe
         let x = (pos[i].x - v.center.x) * v.zoom + v.w.to_f64() * 0.5
         let y = (pos[i].y - v.center.y) * v.zoom + v.h.to_f64() * 0.5
         let radius = marker_radius(star_radius(f.degree[i], v.zoom), g.books[i])
-        let ring = label_active_reach(radius, g.books[i], false)
-        if !label_intersects(x, y, v, ring) { continue }
+        let gap = label_trace_gap(radius, g.books[i])
+        if !label_intersects(x, y, v, gap.to_f64()) { continue }
         let item = LabelCandidate { x: x.round().to_i32(), y: y.round().to_i32() }
-        trace.push(label_marker(item, ring.ceil().to_i32() + 2))
+        trace.push(label_marker(item, gap))
     }
     trace
 }
@@ -344,9 +352,9 @@ priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
 }
 
 priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
-                    taken: Vec<LabelRect>) -> Option<LabelRect> needs { LabelText } {
+                    taken: Vec<LabelRect>, trace: Vec<LabelRect>) -> Option<LabelRect> needs { LabelText } {
     let .Some(t) = label_measure(b, g, v, item, gap) else { return .None }
-    let .Some(r) = label_place(item, t.size, gap, v, taken) else { return .None }
+    let .Some(r) = label_anchors(item, t.size, gap, v, taken, trace) else { return .None }
     label_draw(b.c, b.l, item, r, t.ink, g.books[item.index])
     .Some(r)
 }
@@ -423,13 +431,13 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     let status = label_readout(brush, g, v, active, f, taken, trace)
     if status is .Some(r) { taken.push(r) }
     for i in hub_start..ordinary_start {
-        if label_title(brush, g, v, items[i], gaps[i], taken) is .Some(r) { taken.push(r) }
+        if label_title(brush, g, v, items[i], gaps[i], taken, trace) is .Some(r) { taken.push(r) }
     }
     if status is .Some(plate) {
         if legend_draw(brush, v, plate, taken, trace) is .Some(r) { taken.push(r) }
     }
     for i in ordinary_start..items.len() {
-        if label_title(brush, g, v, items[i], gaps[i], taken) is .Some(r) { taken.push(r) }
+        if label_title(brush, g, v, items[i], gaps[i], taken, trace) is .Some(r) { taken.push(r) }
     }
 }
 

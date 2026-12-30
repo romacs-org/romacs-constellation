@@ -524,3 +524,39 @@ test "long active Library titles fit beside the full ring in a shallow viewport"
         }
     }
 }
+
+priv fn check_overview_trace(degree: u64) needs { LabelText } {
+    let v = View { w: 800, h: 400, zoom: 0.25 }
+    let g = Catalog {
+        names: Vec.filled(351, "Note"), books: Vec.filled(351, false),
+        edges: Vec.from_fn(degree - 1) { i => Edge { a: i + 3, b: 2 } },
+    }
+    g.names[2] = "Atlas"
+    g.edges.push(Edge { a: 0, b: 1 })
+    g.edges.push(Edge { a: 0, b: 2 })
+    let pos = Vec.filled(351, Point {})
+    pos[1] = Point { y: 80.0 }
+    for start in [1u64, 2] {
+        let a = Active { selected: 0, start, depth: 1 }
+        if start == 2 { pos[1] = Point { x: -640.0 } }
+        let f = project(g, a)
+        pos[0] = if start == 1 { Point { x: -640.0 } } else { Point { y: 480.0 } }
+        let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+        paint(mut sky, g, pos, v, a, f, 0.0)
+        let wing = if degree == 8 { 216u64 } else { 218u64 }
+        if start == 2 { assert sky[4 * (v.w * wing + 402)] > 80 }
+        let p = sky.clone()
+        labels(mut p, g, pos, v, a, f)
+        let pixel = if start == 1 { v.w * 220 + 400 } else { v.w * wing + 402 }
+        for k in 0..3 { assert p[4 * pixel + k] == sky[4 * pixel + k] }
+        let top = if start == 1 { 150u64 } else { 222u64 }
+        assert title_ink(p, v, 365, top, 70, 40) > 30
+    }
+}
+
+test "overview titles leave traced markers and incoming arrow wings visible" {
+    provide { LabelText } {
+        check_overview_trace(8)
+        check_overview_trace(50)
+    }
+}
