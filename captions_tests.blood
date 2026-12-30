@@ -59,7 +59,7 @@ test "a backlink fits between two captions instead of covering the active spokes
     for (x, y) in [(553i32, 655i32), (509, 700), (470, 703), (492, 696), (491, 645), (506, 609), (438, 679)] {
         taken.push(label_marker(LabelCandidate { x, y }, 7))
         let end = Point { x: (x - 686).to_f64() / v.zoom, y: (y - 422).to_f64() / v.zoom }
-        label_route(mut obstacles.preferred, Point { x: -560.0, y: 528.0 }, end, v)
+        reserve_segment(mut obstacles.preferred, screen_point(Point { x: -560.0, y: 528.0 }, v), screen_point(end, v), v)
     }
     let choice = marker_caption(c.g, v, t, taken, obstacles)
     assert choice.is_some()

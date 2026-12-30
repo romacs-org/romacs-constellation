@@ -66,11 +66,9 @@ priv fn fit_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Vec<L
             let stem = if item.pinned { marker_stem(item, gap, rect) }
                        else { LabelRect { x: item.x + dx * radius / d, y: item.y + dy * radius / d,
                                           w: dx * extra / d, h: dy * extra / d } }
-            let bounds = stem_bounds(stem)
-            if !label_inside(bounds, v, avoid.inset) || !label_clear(bounds, taken) ||
-               !label_clear(bounds, avoid.markers) { continue }
+            let .Some(spacing) = stem_penalty(stem, item, v, avoid, taken) else { continue }
             let .Some(cost) = caption_penalty(rect, item, v, avoid, i) else { continue }
-            let score = i + extra.to_u64() + cost
+            let score = i + extra.to_u64() + cost + spacing
             if score < low {
                 low = score
                 best = .Some(Caption { rect, stem })
@@ -79,6 +77,21 @@ priv fn fit_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Vec<L
         if low < 26 { break }
     }
     best
+}
+
+priv fn stem_penalty(stem: LabelRect, item: LabelCandidate, v: View, avoid: LabelObstacles,
+                     taken: Vec<LabelRect>) -> Option<u64> {
+    let r = stem_bounds(stem)
+    if !label_inside(r, v, avoid.inset) || !label_clear(r, taken) || !label_clear(r, avoid.markers) {
+        return .None
+    }
+    // A diagonal's bounding box already reaches back toward its own marker.
+    // Give straight leaders one extra pixel on either side where space permits.
+    if item.direction is .None || (stem.w != 0 && stem.h != 0) { return .Some(0) }
+    if stem.w != 0 { r.y -= 1; r.h += 2 }
+    if stem.h != 0 { r.x -= 1; r.w += 2 }
+    if label_clear(r, taken) { return .Some(0) }
+    if avoid.occupied.is_empty() { .Some(24) } else { .None }
 }
 
 priv fn caption_penalty(rect: LabelRect, item: LabelCandidate, v: View, avoid: LabelObstacles,
@@ -235,13 +248,12 @@ priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLan
     }
 }
 
-priv fn draw_endpoints(brush: LabelBrush, g: Catalog, v: View, active: Active, f: Filter,
+priv fn draw_endpoints(brush: LabelBrush, g: Catalog, v: View, f: Filter,
                        items: Vec<LabelCandidate>, obstacles: LabelObstacles,
-                       mut taken: Vec<LabelRect>, mut links: Vec<LinkTitle>) needs { LabelText } {
-    let source = if active.hover == NONE { active.selected } else { active.hover }
+                       mut taken: Vec<LabelRect>, mut hits: LabelHits) needs { LabelText } {
     for item in items {
         if label_title(brush, g, v, item, label_gap(item, g, v, f), mut taken, obstacles) is .Some(rect) {
-            links.push(LinkTitle { source, index: item.index, rect })
+            record_link(mut hits, item, rect)
         }
     }
 }

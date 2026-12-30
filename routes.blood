@@ -22,6 +22,31 @@ priv fn screen_point(p: Point, v: View) -> Point {
             y: (p.y - v.center.y) * v.zoom + v.h.to_f64() * 0.5 }
 }
 
+// Clip origin + t * delta against the viewport. For a zero margin, keep
+// the last antialiased pixel on the minor axis, as the stroke does.
+priv fn visible_interval(v: View, origin: Point, delta: Point, first: f64, last: f64,
+                         margin: f64) -> Option<(f64, f64)> {
+    let near = first
+    let far = last
+    for axis in 0..2 {
+        let at = if axis == 0 { origin.x } else { origin.y }
+        let step = if axis == 0 { delta.x } else { delta.y }
+        let edge = (if axis == 0 { v.w } else { v.h }).to_f64() - 1.0
+        if step == 0.0 {
+            let outer = margin.min(-1.0)
+            if at <= outer || at >= edge - outer { return .None }
+            continue
+        }
+        let minor = (axis == 0) == (delta.y.abs() > delta.x.abs())
+        let inset = if margin == 0.0 && minor { -1.0 } else { margin }
+        let a = (inset - at) / step
+        let b = (edge - inset - at) / step
+        near = near.max(a.min(b))
+        far = far.min(a.max(b))
+    }
+    if near <= far { .Some((near, far)) } else { .None }
+}
+
 // LEAN places the widest part along the link, 0.5 for the middle.
 priv fn arc_path(a: Point, b: Point, bow: f64, lean: f64) -> Vec<Point> {
     if bow == 0.0 { return [a, b] }

@@ -71,9 +71,9 @@ closer views and traces, follow the arrowheads. To see a crowded
 neighborhood on its own, click the marker and press `1`.
 
 Click your starting marker before moving to a label. This keeps the
-named links in place while you cross other notes. Double-click a
-**From** label to open the note that links back, or click it once
-and press `RET`.
+named links in place as you cross other notes. Click empty space to
+restore hover previews. Double-click a **From** label to open the
+note that links back, or click it once and press `RET`.
 Find the link to your starting note and read the surrounding passage.
 Does it change how you think about the idea?
 

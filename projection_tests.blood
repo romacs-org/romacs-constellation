@@ -1,0 +1,99 @@
+namespace stars
+
+test "a selected hub in the hovered note's links has a working direction label" {
+    provide { LabelText } {
+        let c = paths_chart(false)
+        let hub = map_input(c, 240)
+        let _ = interact(mut c, "down", hub, 1.0)
+        let _ = interact(mut c, "up", hub, 1.1)
+        advance(mut c, 1.1)
+        draw_chart(mut c)
+        let _ = interact(mut c, "move", map_input(c, 241), 2.0)
+        advance(mut c, 2.0)
+        draw_chart(mut c)
+        assert c.camera.active.selected == 240 && c.camera.active.hover == 241
+        assert c.camera.links.len() == 2
+        let _ = link_input(c, 321)
+        let p = link_input(c, 240)
+        let pt = Point { x: p.x, y: p.y }
+        let offset = gesture_offset(c.camera.view, pt)
+        c.positions[242] = Point { x: offset.x/0.2, y: offset.y/0.2 }
+        assert gesture_pick(c.camera.view, pt, c.positions, c.g.books, c.lens) == 242
+        let _ = interact(mut c, "move", p, 2.1)
+        advance(mut c, 2.1)
+        draw_chart(mut c)
+        assert c.camera.active.hover == 241
+        let _ = interact(mut c, "down", p, 2.2)
+        advance(mut c, 2.2)
+        draw_chart(mut c)
+        let _ = interact(mut c, "up", p, 2.3)
+        assert c.camera.active.selected == 240 && c.camera.active.hover == NONE
+        advance(mut c, 2.3)
+        draw_chart(mut c)
+        let _ = interact(mut c, "down", p, 2.4)
+        assert interact(mut c, "up", p, 2.5) == 240
+    }
+}
+
+test "an endpoint caption clears the visible arrow when the selected note is above the viewport" {
+    provide { LabelText } {
+        for reverse in [false, true] {
+            let c = paths_chart(reverse)
+            c.positions[241] = Point { y: -1900.0 }
+            c.positions[321] = Point { y: -1290.0 }
+            c.positions[240] = Point { x: 2000.0 }
+            c.camera.active = Active { selected: 241, paused: true }
+            c.lens = project(c.g, c.camera.active)
+            let v = c.camera.view
+            let shaft = paths_paint(c, c.camera.active)
+            let labels = title_pixels(c.g, c.positions, v, c.camera.active, c.lens)
+            draw_chart(mut c)
+            let _ = link_input(c, 321)
+            let ink = 0u64
+            for y in 2..34 {
+                for x in 546..555 {
+                    let i = (v.w * y + x) * 4
+                    if shaft[i+1] <= 110 { continue }
+                    assert labels[i+3] == 0
+                    ink += 1
+                }
+            }
+            assert ink >= 20
+        }
+    }
+}
+
+test "the direction leader uses the open side when the other side grazes a neighbor" {
+    let v = View { w: 1100, h: 600, zoom: 0.41 }
+    let item = LabelCandidate { x: 505, y: 310, direction: .Outgoing, pinned: true, cluster: 14 }
+    let taken: Vec<LabelRect> = [label_marker(LabelCandidate { x: 489, y: 303 }, 7),
+                 LabelRect { x: 440, y: 258, w: 130, h: 28 },
+                 LabelRect { x: 440, y: 334, w: 130, h: 28 }]
+    let obstacles = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2 }
+    let size = LabelRect { w: 112, h: 20 }
+    for strict in [false, true] {
+        if strict { obstacles.occupied = Vec.filled(138 * 75, false) }
+        let result = fit_caption(item, size, v, taken, obstacles, 11)
+        assert result.is_some()
+        if result is .Some(caption) { assert caption.rect.x > item.x }
+    }
+}
+
+test "a short spoke keeps the pulse only when an arrowhead cannot fit" {
+    let v = View { w: 120, h: 70, zoom: 0.41 }
+    let a = Star { at: Point { x: 25.0, y: 30.0 }, radius: 3.8, degree: 7, group: 0, stage: .Quiet,
+                   active: true, selected: false, book: false, dim: false, path: NONE }
+    let b = a
+    b.active = false
+    b.stage = .Endpoint
+    b.radius = 3.5
+    for distance in [16u64, 23, 60] {
+        b.at.x = a.at.x + distance.to_f64()
+        let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+        let q = p.clone()
+        arrow(mut p, v, a, b, MINT, 0.0, false)
+        arrow(mut q, v, a, b, MINT, 0.5, false)
+        if distance >= 23 { assert p[4 * (v.w * 32 + 25 + distance - 9) + 1] > 45 }
+        assert (p == q) == (distance == 23)
+    }
+}

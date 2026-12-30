@@ -228,23 +228,9 @@ priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, fraction
     // leave room for only one head. Retry both directions on the full frame.
     for pass in 0..2 {
         let margin = if pass == 0 && v.w >= 7 && v.h >= 7 { 3.0 } else { 0.0 }
-        let near = end
-        let far = end + room + HEAD_SPACE
-        for axis in 0..2 {
-            let origin = if axis == 0 { at.x } else { at.y }
-            let step = if axis == 0 { u.x } else { u.y }
-            let last = (if axis == 0 { v.w } else { v.h }).to_f64() - 1.0
-            if step == 0.0 {
-                if origin <= -1.0 || origin >= last + 1.0 { return end }
-                continue
-            }
-            let minor = (axis == 0) == (u.y.abs() > u.x.abs())
-            let inset = if margin == 0.0 && minor { -1.0 } else { margin }
-            let a = (origin - inset) / step
-            let b = (origin - last + inset) / step
-            near = near.max(a.min(b))
-            far = far.min(a.max(b))
-        }
+        let back = Point { x: -u.x, y: -u.y }
+        let .Some((near, far)) = visible_interval(v, at, back, end, end + room + HEAD_SPACE, margin)
+            else { continue }
         let travel = far - near - HEAD_SPACE
         if travel < 0.0 || (margin > 0.0 && travel < HEAD_SPACE) { continue }
         if !crowded { return near }
@@ -341,7 +327,8 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
         end_gap = arrow_clearance(b, true)
         shaft = len - arrow_clearance(a, true) - end_gap
     }
-    if shaft >= 2.5 {
+    let has_head = shaft >= 2.5
+    if has_head {
         // Each wing pair needs about six pixels of circumference at the tip.
         // A head can only move back along a straight shaft.
         let crowded = !trail && path.len() == 2 && b.incoming.to_f64() > end_gap
@@ -350,7 +337,7 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
     }
     let start = marker_extent(a.radius, a.book).max(inset_a)
     let stop = len - marker_extent(b.radius, b.book).max(inset_b)
-    if stop - start < 6.0 { return }
+    if stop - start < 6.0 || (has_head && bold && shaft < HEAD_SPACE + 6.0) { return }
     let t = phase - phase.floor()
     let at = path_point(path, start.lerp(stop, t))
     let pulse = if a.group == std.u16.MAX || trail { 1.0 } else { alpha }
