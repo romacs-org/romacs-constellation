@@ -63,9 +63,9 @@ own title. Press `0` to return to the whole map.
 A line between groups summarizes their connections. More shared links
 make it brighter. Hover over a marker in the overview to highlight its
 group and the groups linked to it. When space permits, the first row
-shows the item and its link count. The second row counts linked groups.
-In tight spaces, look for the counts in the status bar. Click the marker
-or scroll in to inspect individual links.
+names the item and the second row counts linked groups. In tight spaces,
+look for the counts in the status bar. Click the marker or scroll in to
+inspect individual links.
 
 On smaller maps notes stay turquoise. At closer zoom levels, titles of
 items with 50 or more links get priority. The zoom level and grouping

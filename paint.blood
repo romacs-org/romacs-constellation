@@ -384,10 +384,11 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
     let outline = if s.degree >= OVERVIEW_DEGREE { (2.0 - 2.0 * v.zoom).clamp(0.0, 1.25) } else { 0.0 }
     jewel(mut p, v, s.at, s.radius, s.book, core, alpha, halo, outline)
     if s.active || s.path != NONE {
-        let c = if s.selected { PEARL } else if s.active { core } else { VIOLET }
+        let c = if s.selected || (s.active && s.group != std.u16.MAX) { PEARL }
+                else if s.active { core } else { VIOLET }
         let rim = ring_radius(s.radius, s.book)
-        ring(mut p, v, s.at, rim, c, 0.96)
-        if s.selected { ring(mut p, v, s.at, rim + SELECTED_RING_GAP, core, 0.35) }
+        ring(mut p, v, s.at, rim, c, if quiet { 0.46 } else { 0.96 })
+        if s.selected { ring(mut p, v, s.at, rim + SELECTED_RING_GAP, core, if quiet { 0.18 } else { 0.35 }) }
     }
 }
 
@@ -430,7 +431,7 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
         }
     }
     if active.browsing < stars.len() && active.browsing != focus && active.browsing != selected {
-        draw_star(mut pixels, view, stars[active.browsing], false)
+        draw_star(mut pixels, view, stars[active.browsing], focus != NONE)
     }
     if focus != NONE && focus != selected {
         draw_star(mut pixels, view, stars[focus], false)
@@ -455,7 +456,9 @@ priv fn small_groups(mut p: Vec<u8>, v: View, g: Grouping) {
         if area.size <= 2 || r < 4.0 || r >= 26.0 { continue }
         let color = note_ink(area.hue.to_u8())
         let strength = 0.11 * ((26.0 - r) / 6.0).min(1.0)
-        jewel(mut p, v, group_center(area, v), r, false, color, strength, 0.27, 0.0)
+        let center = group_center(area, v)
+        jewel(mut p, v, center, r, false, color, strength, 0.27, 0.0)
+        ring(mut p, v, center, r, color, strength * 1.65)
     }
 }
 
