@@ -481,7 +481,7 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64, preview:
         let related = source == link.a || source == link.b
         let ink = tint(note_ink(a.hue.to_u8()), note_ink(b.hue.to_u8()), 0.5)
         let gain = if related { 1.65 } else if focus != NONE { 0.36 }
-                   else if link.weight == 1 { 0.45 } else { 0.70 }
+                   else if link.weight == 1 { 0.25 } else { 0.52 }
         let weight = (0.105 + 0.10 * link.weight.to_f64().ln()).min(0.52) * gain
         if preview { weight = if related { weight.max(0.60) } else { weight * 0.4 } }
         if preview && related {

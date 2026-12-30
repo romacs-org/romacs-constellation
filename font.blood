@@ -17,6 +17,7 @@ priv struct LabelCandidate {
     tone: u8 = 0,
     landmark: bool = false,
     diagonal: bool = false,
+    side: i32 = 0,
     opacity: f64 = 1.0,
 }
 
@@ -135,6 +136,8 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
     let traced = if f.path.is_empty() { [] } else { Vec.filled(pos.len(), false) }
     for i in f.path { traced[i] = true }
     let routes: Vec<LabelRect> = []
+    let core_x = 0i64
+    let core_count = 0i64
     let pins = 0u64
     let visible = 0u64
     for i in 0..pos.len() {
@@ -185,6 +188,10 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         if mapped && !regional && !active && !pinned && !g.books[i] {
             if a.browsing == NONE && v.zoom < 1.1 && f.degree[i] < 3 { continue }
         }
+        if mapped && a.browsing < pos.len() && f.degree[i] >= 50 && g.groups.id[a.browsing] == g.groups.id[i] {
+            core_x += x.round().to_i64()
+            core_count += 1
+        }
         if mapped && dim && !regional && a.depth == 0 { continue }
         let item = LabelCandidate { index: i, x: x.round().to_i32(), y: y.round().to_i32(),
                                     rank, pinned, dim, on_path, tone: area.hue.to_u8(), landmark,
@@ -220,6 +227,8 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
                 item.opacity = if area.size >= 50 { v.arrival } else { v.arrival * v.arrival }
             }
         }
+    } else if mapped && a.browsing < pos.len() && a.start == NONE && a.selected == NONE && !v.traveling {
+        face_outward(mut titles, g, f, a.browsing, core_x, core_count)
     } else if overview { label_clusters(mut titles, g.edges, pos, v, f) }
     LabelSelection { titles, active_obstacles: hubs, routes, occupied }
 }
@@ -611,6 +620,13 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
                     mut taken: Vec<LabelRect>, avoid: LabelObstacles) needs { LabelText } {
     let .Some(t) = label_measure(b, g, v, item, gap) else { return }
     let book = g.books[item.index]
+    if side_caption(t, v, taken, avoid.markers) is .Some(choice) {
+        landmark_line(b, item, choice.stem)
+        label_draw(b.c, b.l, item, choice.rect, t.ink, book)
+        taken.push(choice.rect)
+        taken.push(stem_bounds(choice.stem))
+        return
+    }
     if item.cluster > gap {
         for offset in [item.cluster + LEADER, item.cluster] {
             let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset, avoid.occupied) else { continue }
@@ -729,6 +745,7 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandida
     }
     if preview && titles.len() == 1 {
         let t = titles[0]
+        if preview_hint(b, g, v, t, f, avoid, obstacles) is .Some(rect) { return [rect] }
         if preview_caption(g, v, t, avoid, obstacles) is .Some(choice) {
             landmark_line(b, t.item, choice.stem)
             label_draw(b.c, b.l, t.item, choice.rect, t.ink, g.books[t.item.index])
@@ -742,6 +759,15 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandida
         label_retry(titles, v, markers, clear, obstacles.inset, true, mut positions)
     }
     let placed: Vec<LabelRect> = []
+    if !titles.is_empty() && titles[0].item.side != 0 {
+        let reserved = markers.clone()
+        if titles.len() == 2 && positions[1] is .Some(second) { reserved.push(pin_clearance(second)) }
+        if side_caption(titles[0], v, reserved, avoid) is .Some(choice) {
+            positions[0] = .Some(choice.rect)
+            landmark_line(b, titles[0].item, choice.stem)
+            placed.push(stem_bounds(choice.stem))
+        }
+    }
     for i in 0..titles.len() {
         let .Some(r) = positions[i] else { continue }
         let t = titles[i]
@@ -805,9 +831,9 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     // for lesser markers. Their positions still contribute to crowding.
     let detail = active.browsing != NONE && !overview_scale(g.names.len(), v)
     if detail {
-        for i in ordinary_start..items.len() {
-            if g.books[items[i].index] { obstacles.markers.push(label_marker(items[i], gaps[i])) }
-        }
+        // The active exclusions contain every visible source, including
+        // books which lost their cell to another title.
+        obstacles.markers = avoid
     } else { reserve_minor(mut obstacles, items, gaps, ordinary_start) }
     if !obstacles.preferred.is_empty() {
         for marker in obstacles.markers { obstacles.preferred.push(marker) }

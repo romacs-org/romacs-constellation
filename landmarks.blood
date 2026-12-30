@@ -39,6 +39,10 @@ priv fn region_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Ve
             let (dx, dy) = directions[if i < 8 { i } else { i % 2 }]
             let x = item.x + dx - if dx == 0 { size.w/2 } else if dx < 0 { size.w } else { 0 }
             if i >= 8 { x += if i < 10 { 12 - size.w/2 } else { size.w/2 - 12 } }
+            if item.pinned && i >= 8 && size.w + 24 <= v.w.to_i32() {
+                let left = std.num.clamp(x, 12, v.w.to_i32() - size.w - 12)
+                if left + 10 <= item.x && item.x <= left + size.w - 10 { x = left }
+            }
             let y = item.y + dy - if dy == 0 { size.h/2 } else if dy < 0 { size.h } else { 0 }
             let rect = LabelRect { x, y, w: size.w, h: size.h }
             if !label_inside(rect, v, avoid.inset) || !label_clear(rect, taken) ||
@@ -99,7 +103,7 @@ priv fn landmark_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filte
 }
 
 priv fn landmark_line(b: LabelBrush, item: LabelCandidate, line: LabelRect) needs { LabelText } {
-    label_color(b.c, item.tone, item.opacity)
+    label_color(b.c, item.tone, item.opacity * if item.dim { 0.4 } else { 0.9 })
     LabelText.weight(b.c, 2.0)
     LabelText.at(b.c, line.x.to_f64(), line.y.to_f64())
     LabelText.line(b.c, (line.x + line.w).to_f64(), (line.y + line.h).to_f64())
@@ -139,13 +143,17 @@ priv fn item_links(links: str, book: bool) -> str {
     if book { "$links on this source" } else { "$links on this note" }
 }
 
-priv fn group_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
-    let area = g.groups.regions[g.groups.id[a.hover]]
+priv fn linked_groups(f: Filter) -> str {
     let count = 0u64
     for related in f.related { if related { count += 1 } }
     // The preview includes its own group.
-    let groups = if count == 2 { "1 linked group" } else { "${count - 1} linked groups" }
-    let status = groups
+    if count == 2 { "1 linked group" } else { "${count - 1} linked groups" }
+}
+
+priv fn group_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
+    let area = g.groups.regions[g.groups.id[a.hover]]
+    let groups = linked_groups(f)
+    let status = groups.clone()
     if full {
         let n = f.degree[a.hover]
         let links = if n == 1 { "1 link" } else { "$n links" }
@@ -154,4 +162,68 @@ priv fn group_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
         status = "Group view   /   ${g.names[area.leader]}   ·   $size   ·   $groups     /     Click for $subject"
     }
     if a.paused { "$status   ·   Paused" } else { status }
+}
+
+// In a group with several major references, face their names away from
+// the core. The core comes from the same markers with or without a hover.
+priv fn face_outward(mut items: Vec<LabelCandidate>, g: Catalog, f: Filter, root: u64, x: i64, count: i64) {
+    if count < 3 { return }
+    for item in mut items {
+        if f.degree[item.index] >= 50 && g.groups.id[item.index] == g.groups.id[root] {
+            item.side = if item.x.to_i64() * count < x { -1 } else { 1 }
+        }
+    }
+}
+
+priv fn side_caption(t: LabelTitle, v: View, taken: Vec<LabelRect>, avoid: Vec<LabelRect>) -> Option<Caption> {
+    let item = t.item
+    let side = item.side
+    if side == 0 { return .None }
+    let distance = t.gap + 9
+    let x = item.x + side * distance - if side < 0 { t.size.w } else { 0 }
+    let r = LabelRect { x, y: item.y - t.size.h/2, w: t.size.w, h: t.size.h }
+    let stem = LabelRect { x: item.x + side * (t.gap + 1), y: item.y, w: side * 8, h: 0 }
+    for rect in [r, stem_bounds(stem)] {
+        if !label_inside(rect, v, 4) || !label_clear(rect, taken) || !label_clear(rect, avoid) { return .None }
+    }
+    .Some(Caption { rect: r, stem })
+}
+
+
+// A nearby group count explains the rings. The second row describes the
+// individual item a click will select. Keep the compact title in tight views.
+priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filter,
+                     taken: Vec<LabelRect>, obstacles: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
+    let i = t.item.index
+    let area = g.groups.regions[g.groups.id[i]]
+    let degree = f.degree[i]
+    let links = if degree == 1 { "1 link" } else { "$degree links" }
+    let top = "${g.names[area.leader]}  ·  ${linked_groups(f)}"
+    let kind = if g.books[i] { "Source" } else { "Note" }
+    let bottom = "$kind   ${g.names[i]}  ·  $links"
+    let l = label_layout(b.c)
+    defer LabelText.unref(l)
+    LabelText.ellipsis(l, 2)
+    let title = t
+    let width = std.num.min(330i32, v.w.to_i32() - 40)
+    if width < 140 { return .None }
+    LabelText.select(l, b.strong)
+    let upper = label_shape(l, top, width)
+    LabelText.select(l, b.normal)
+    let lower = label_shape(l, bottom, width)
+    title.size = LabelRect { w: std.num.max(upper.w, lower.w) + 24, h: upper.h + lower.h + 16 }
+    let .Some(choice) = preview_caption(g, v, title, taken, obstacles) else { return .None }
+    let r = choice.rect
+    landmark_line(b, t.item, choice.stem)
+    LabelText.color(b.c, 0.02, 0.055, 0.105, 0.98)
+    label_background(b.c, r)
+    if g.books[i] { label_accent(b.c, true, 1.0) } else { LabelText.color(b.c, 0.9, 0.94, 1.0, 1.0) }
+    LabelText.at(b.c, (r.x + 12 - lower.x).to_f64(), (r.y + 10 + upper.h - lower.y).to_f64())
+    LabelText.show(b.c, l)
+    LabelText.select(l, b.strong)
+    let _ = label_shape(l, top, width)
+    label_color(b.c, t.item.tone, 1.0)
+    LabelText.at(b.c, (r.x + 12 - upper.x).to_f64(), (r.y + 6 - upper.y).to_f64())
+    LabelText.show(b.c, l)
+    .Some(r)
 }
