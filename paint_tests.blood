@@ -417,3 +417,17 @@ test "a quiet Library diamond leaves a visible wing on a short paused trace" {
         assert p[wing] > 120
     }
 }
+
+test "paused 26 pixel trace shows a wing towards either endpoint" {
+    let v = View { w: 128, h: 128, zoom: 0.1 }
+    let g = Catalog { names: ["note", "book"], books: [false, true], edges: [Edge { a: 0, b: 1 }] }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    for to in [1u64, 0] {
+        g.edges[0] = Edge { a: 1 - to, b: to }
+        let a = Active { selected: to, start: 1 - to }
+        paint(mut p, g, [Point {}, Point { x: 260.0 }], v, a, project(g, a), 0.0)
+        let wing = if to == 1 { 75u64 } else { 79u64 }
+        assert p[4 * (66 * v.w + wing)] > 130
+        assert p[4 * (66 * v.w + 154 - wing)] < 110
+    }
+}

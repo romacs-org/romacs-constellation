@@ -56,6 +56,8 @@ priv fn gesture_offset(v: View, p: Point) -> Point {
 priv fn gesture_pick(v: View, p: Point, pos: Vec<Point>, books: [bool], filter: Filter) -> u64 {
     let offset = gesture_offset(v, p)
     let best = NONE
+    let fallback = NONE
+    let nearest = PICK_RADIUS * PICK_RADIUS
     let reach = pick_reach(marker_radius(star_radius(std.u64.MAX, v.zoom), true), true)
     let limit = reach * reach
     for i in 0..pos.len() {
@@ -64,17 +66,20 @@ priv fn gesture_pick(v: View, p: Point, pos: Vec<Point>, books: [bool], filter: 
         let dy = (pos[i].y - v.center.y) * v.zoom - offset.y
         let distance = dx * dx + dy * dy
         if distance >= limit { continue }
-        if distance >= PICK_RADIUS * PICK_RADIUS {
-            if i >= filter.degree.len() { continue }
-            let book = i < books.len() && books[i]
-            let r = marker_radius(star_radius(filter.degree[i], v.zoom), book)
-            let d = if book { diamond_distance(dx, dy) } else { distance.sqrt() }
-            if d >= r + EDGE_PAD { continue }
+        if distance < nearest {
+            fallback = i
+            nearest = distance
         }
-        best = i
-        limit = distance
+        if i >= filter.degree.len() { continue }
+        let book = i < books.len() && books[i]
+        let r = marker_radius(star_radius(filter.degree[i], v.zoom), book)
+        let d = if book { diamond_distance(dx, dy) } else { distance.sqrt() }
+        if d < r + EDGE_PAD {
+            best = i
+            limit = distance
+        }
     }
-    best
+    if best == NONE { fallback } else { best }
 }
 
 priv fn gesture_clear(mut c: Controls) {

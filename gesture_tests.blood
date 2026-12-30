@@ -281,3 +281,13 @@ test "degree picking respects the minimum and the extreme marker bound" {
         assert gesture_pick(v, Point { x: 0.5 + (reach + 0.1) / 256.0, y: 0.5 }, [Point {}], [book], f) == NONE
     }
 }
+
+test "painted hub wins over a nearby forgiving hit outside a leaf" {
+    let v = View { w: 256, h: 256, zoom: 16.0 }
+    let f = Filter { visible: [true, true], degree: [283, 1], path: [], nearby: [] }
+    let pos: Vec<Point> = [Point {}, Point { x: 1.5625 }]
+    let p = Point { x: 0.5 + 13.5 / 256.0, y: 0.5 }
+    assert gesture_pick(v, p, pos, [false, false], f) == 0
+    assert gesture_pick(v, p, [pos[1], pos[0]], [false, false],
+                        Filter { visible: [true, true], degree: [1, 283], path: [], nearby: [] }) == 1
+}

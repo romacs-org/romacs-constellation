@@ -589,6 +589,9 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     let placed = label_active(brush, g, v, items, gaps, taken, avoid, f, inset)
     for r in placed { taken.push(r) }
     for marker in hubs { taken.push(marker) }
+    for i in ordinary_start..items.len() {
+        if items[i].backed { taken.push(label_marker(items[i], gaps[i])) }
+    }
     let status = label_readout(brush, g, v, active, f, taken, trace)
     if status is .Some(r) { taken.push(r) }
     let obstacles = label_obstacles(items, gaps, trace, inset, selection.occupied)
@@ -597,9 +600,6 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     }
     if status is .Some(plate) {
         if legend_draw(brush, v, plate, taken, obstacles.trace) is .Some(r) { taken.push(r) }
-    }
-    for i in ordinary_start..items.len() {
-        if items[i].backed { taken.push(label_marker(items[i], gaps[i])) }
     }
     for i in ordinary_start..items.len() {
         label_title(brush, g, v, items[i], gaps[i], mut taken, obstacles)

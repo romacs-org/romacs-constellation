@@ -5,7 +5,7 @@ priv struct Ink { r: f64, g: f64, b: f64 }
 
 @derive(Copy)
 priv struct Star {
-    at: Point, radius: f64, degree: u64, book: bool, dim: bool, active: bool, path: u64,
+    at: Point, radius: f64, degree: u64, book: bool, dim: bool, active: bool, selected: bool, path: u64,
     spokes: u64 = 0, incoming: u64 = 0,
 }
 
@@ -183,8 +183,11 @@ priv fn stroke(mut p: Vec<u8>, v: View, a: Point, b: Point, c: Ink, alpha: f64) 
     }
 }
 
-priv fn arrow_clearance(s: Star) -> f64 {
-    if s.active || s.path != NONE { ring_radius(s.radius, s.book) + 5.0 }
+priv fn arrow_clearance(s: Star, compact: bool) -> f64 {
+    if s.active || s.path != NONE {
+        let padding = if compact && !s.selected { 1.5 } else { 5.0 }
+        ring_radius(s.radius, s.book) + padding
+    }
     else { marker_extent(s.radius, s.book) + 1.0 }
 }
 
@@ -223,12 +226,13 @@ priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, crowded:
     end
 }
 
-priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, room: f64, trail: bool) {
-    let end = arrow_clearance(b)
+priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
+                  shaft: f64, trail: bool) {
+    let room = (shaft - HEAD_SPACE).max(0.0)
     // Each wing pair needs about six pixels of circumference at the tip.
     let crowded = !trail && b.incoming.to_f64() > end
     let offset = arrow_offset(v, b.at, u, end, room, crowded)
-    let scale = if crowded { 0.75 } else { 1.0 }
+    let scale = (shaft / HEAD_LENGTH).min(if crowded { 0.75 } else { 1.0 })
     let alpha = if crowded { 0.72 } else { 0.96 }
     let tip = Point { x: b.at.x - u.x * offset, y: b.at.y - u.y * offset }
     let back = Point { x: tip.x - HEAD_LENGTH * scale * u.x, y: tip.y - HEAD_LENGTH * scale * u.y }
@@ -244,17 +248,24 @@ priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, tra
     if len == 0.0 { return }
     let ux = dx / len
     let uy = dy / len
-    let shaft = len - arrow_clearance(a) - arrow_clearance(b)
+    let start_gap = arrow_clearance(a, false)
+    let end_gap = arrow_clearance(b, false)
+    let shaft = len - start_gap - end_gap
     let crowded_a = a.spokes > 16
     let crowded_b = b.spokes > 16
-    let inset_a = if shaft >= HEAD_SPACE && crowded_a { arrow_clearance(a) } else { 0.0 }
-    let inset_b = if shaft >= HEAD_SPACE && crowded_b { arrow_clearance(b) } else { 0.0 }
+    let inset_a = if shaft >= HEAD_SPACE && crowded_a { start_gap } else { 0.0 }
+    let inset_b = if shaft >= HEAD_SPACE && crowded_b { end_gap } else { 0.0 }
     let from = Point { x: a.at.x + ux * inset_a, y: a.at.y + uy * inset_a }
     let to = Point { x: b.at.x - ux * inset_b, y: b.at.y - uy * inset_b }
     let alpha = if trail || !(crowded_a || crowded_b) { 0.96 } else { 0.58 }
     stroke(mut p, v, from, to, c, alpha)
-    if shaft >= HEAD_LENGTH {
-        arrowhead(mut p, v, b, Point { x: ux, y: uy }, c, (shaft - HEAD_SPACE).max(0.0), trail)
+    // Only the selection has an outer ring. Reclaim that space on short links.
+    if shaft < HEAD_LENGTH {
+        end_gap = arrow_clearance(b, true)
+        shaft = len - arrow_clearance(a, true) - end_gap
+    }
+    if shaft >= 2.5 {
+        arrowhead(mut p, v, b, Point { x: ux, y: uy }, c, end_gap, shaft, trail)
     }
     let start = marker_extent(a.radius, a.book).max(inset_a)
     let stop = len - marker_extent(b.radius, b.book).max(inset_b)
@@ -301,7 +312,7 @@ priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u6
         let needed = f.visible[i] && (on_screen(at, v, reach) || f.nearby[i] || !f.path.is_empty())
         let radius = if needed { marker_radius(star_radius(degree, v.zoom), book) } else { 0.0 }
         stars.push(Star {
-            at, radius, degree, book, active: i == focus || i == selected,
+            at, radius, degree, book, active: i == focus || i == selected, selected: i == selected,
             dim: focus != NONE && !f.nearby[i], path: NONE,
         })
     }
@@ -320,7 +331,7 @@ priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u6
     stars
 }
 
-priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, selected: bool) {
+priv fn draw_star(mut p: Vec<u8>, v: View, s: Star) {
     if s.radius == 0.0 { return }
     let degree = s.degree.to_f64()
     let bright = (degree / 11.0).min(1.0)
@@ -331,10 +342,10 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, selected: bool) {
     let outline = if s.degree >= OVERVIEW_DEGREE { (2.0 - 2.0 * v.zoom).clamp(0.0, 1.25) } else { 0.0 }
     jewel(mut p, v, s.at, s.radius, s.book, core, alpha, halo, outline)
     if s.active || s.path != NONE {
-        let c = if selected { PEARL } else if s.active { core } else { VIOLET }
+        let c = if s.selected { PEARL } else if s.active { core } else { VIOLET }
         let rim = ring_radius(s.radius, s.book)
         ring(mut p, v, s.at, rim, c, 0.96)
-        if selected { ring(mut p, v, s.at, rim + SELECTED_RING_GAP, core, 0.35) }
+        if s.selected { ring(mut p, v, s.at, rim + SELECTED_RING_GAP, core, 0.35) }
     }
 }
 
@@ -356,13 +367,13 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
         for s in stars {
             if s.active { continue }
             let priority = if s.path != NONE { 2u64 } else if s.degree >= OVERVIEW_DEGREE { 1u64 } else { 0u64 }
-            if priority == layer { draw_star(mut pixels, view, s, false) }
+            if priority == layer { draw_star(mut pixels, view, s) }
         }
     }
     if focus != NONE && focus != selected {
-        draw_star(mut pixels, view, stars[focus], false)
+        draw_star(mut pixels, view, stars[focus])
     }
     if selected != NONE {
-        draw_star(mut pixels, view, stars[selected], true)
+        draw_star(mut pixels, view, stars[selected])
     }
 }
