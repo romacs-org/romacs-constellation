@@ -115,6 +115,8 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
     let overview = overview_scale(pos.len(), v) && (!mapped || a.depth == 0)
     let regional = overview && !g.groups.id.is_empty() && a.depth == 0
     let preview = group_preview(f, a, v)
+    let direct = mapped && !regional && a.depth == 0 && a.start == NONE &&
+                 a.hover < pos.len() && f.degree[a.hover] <= 12
     let budget = std.num.clamp(v.w * v.h / 30000, 4, 48)
     let pitch = (v.w + 7) / 8
     let occupied = if overview || !g.groups.id.is_empty() { Vec.filled(pitch * ((v.h + 7) / 8), false) } else { [] }
@@ -144,6 +146,9 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         let representative = regional && i == area.leader && area.size >= 8
         let landmark = representative && !pinned
         if landmark { rank = HUB_RANK + area.size }
+        // With just a few neighbors, each endpoint gets a title attempt
+        // before the grid can discard it in favor of a different note.
+        if direct && f.nearby[i] && !pinned { rank = HUB_RANK + f.degree[i] }
         if mapped && !regional && g.books[i] && rank < HUB_RANK { rank = HUB_RANK - 1 }
         // Active titles clear every hub, including those omitted at this zoom.
         if (active || a.browsing != NONE) && !pinned && (rank >= HUB_RANK || (mapped && g.books[i])) {
@@ -814,12 +819,16 @@ priv fn scope_summary(g: Catalog, a: Active, f: Filter, show_group: bool) -> str
         status = "$links   ·   $n in group"
         if show_group {
             let hint = if a.hover == NONE { "" } else { "   ·   Scroll to zoom" }
-            status = "$status   ·   ${g.names[area.leader]}$hint"
+            let group = g.names[area.leader]
+            let name = g.names[target]
+            let size = if n == 1 { "1 item" } else { "$n items" }
+            let subject = if target == area.leader { links } else { "$name   ·   $links" }
+            status = "$group   ·   $size     /     $subject$hint"
         }
     }
     if !g.groups.id.is_empty() && a.browsing < count && a.hover == NONE && a.start == NONE {
         let n = g.groups.regions[g.groups.id[a.browsing]].size
-        status = "${g.names[a.browsing]}   ·   $n in group"
+        status = if show_group { "${g.names[a.browsing]}   ·   $n in group" } else { "$n in group" }
     }
     if a.start != NONE {
         let path = if a.start == a.selected || a.selected == NONE { "Pick a destination" }
@@ -840,22 +849,29 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
     let grouped = !g.groups.id.is_empty()
     let preview = group_preview(f, a, v)
     let text = if preview { group_status(g, a, f, true) } else { scope_text(g, a, f) }
-    let plate = place_readout(b, v, a, taken, trace, grouped, text)
-    if plate is .Some(_) || !grouped || a.start != NONE || a.depth != 0 { return plate }
-    let counts = if preview { group_status(g, a, f, false) } else { scope_summary(g, a, f, false) }
-    if counts == text { return .None }
-    place_readout(b, v, a, taken, trace, grouped, counts)
+    let counts = if !grouped || a.start != NONE || a.depth != 0 { text }
+                 else if preview { group_status(g, a, f, false) }
+                 else { scope_summary(g, a, f, false) }
+    if counts != text {
+        let plate = place_readout(b, v, a, taken, trace, grouped, text, true)
+        if plate.is_some() { return plate }
+    }
+    place_readout(b, v, a, taken, trace, grouped, counts, false)
 }
 
 priv fn place_readout(b: LabelBrush, v: View, a: Active, taken: Vec<LabelRect>, trace: Vec<LabelRect>,
-                      grouped: bool, text: str) -> Option<LabelRect> needs { LabelText } {
+                      grouped: bool, text: str, expanded: bool) -> Option<LabelRect> needs { LabelText } {
     let c = b.c
     let l = b.l
     LabelText.select(l, b.strong)
     let key = text.starts_with("0 Overview")
     let pad = if key { 24i32 } else { 0i32 }
     let cut: u64 = if key { 2 } else { 0 }
-    let ink = label_shape(l, text[cut..], v.w.to_i32() - 80 - pad)
+    let limit = v.w.to_i32() - 80 - pad
+    // Do not truncate the counts after a long title.
+    if expanded && text.len() - cut > 1024 { return .None }
+    let ink = label_shape(l, text[cut..], if expanded { limit + 16 } else { limit })
+    if expanded && ink.w > limit { return .None }
     ink.w += pad
     for x in [16i32, v.w.to_i32() - ink.w - 52] {
         for y in [v.h.to_i32() - 48, 16i32] {

@@ -537,3 +537,54 @@ test "zooming to a note preserves the marker of a nearby hub before secondary ti
     assert p[4 * (226 * v.w + 400) + 3] == 0
     assert title_ink(p, v, 320, 140, 160, 50) > 40
 }
+
+test "group detail retains a lightly linked direct neighbor alongside its reference hubs" {
+    let c = shared_hubs()
+    c.g.edges.push(Edge { a: 5, b: 241 })
+    let a = Active { browsing: 0, hover: 5 }
+    let v = View { w: 864, h: 432, zoom: 0.9 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    pos[0].x = -250.0
+    pos[5] = Point { x: 100.0 }
+    pos[241] = Point { x: 10.0, y: -120.0 }
+    pos[6] = Point { x: 10.0, y: -151.0 }
+    pos[7] = Point { x: 10.0, y: -89.0 }
+    pos[8] = Point { x: -24.0, y: -120.0 }
+    pos[9] = Point { x: 44.0, y: -120.0 }
+    let f = project(c.g, a)
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert title_ink(p, v, 360, 56, 160, 112) > 40
+}
+
+test "the detail readout assigns the degree to the hovered note and the population to its group" {
+    let c = shared_hubs()
+    let a = Active { browsing: 0, hover: 5 }
+    let text = scope_text(c.g, a, project(c.g, a))
+    assert text.contains("System 5") && text.contains("System 0")
+    assert text.contains("5 links") && text.contains("240")
+}
+
+test "preview bridges end at group rims so they cannot be mistaken for note links" {
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let g = Grouping { id: [0, 1], regions: [Region { center: Point { x: -1000.0 }, radius: 250.0 },
+                                             Region { center: Point { x: 1000.0 }, radius: 250.0 }],
+                       bridges: [Bridge { a: 0, b: 1, weight: 1 }] }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint_bridges(mut p, v, g, 0, true)
+    assert p[4 * (v.w * 200 + 400) + 1] > 50
+    assert p[4 * (v.w * 200 + 568) + 1] == 0
+}
+
+test "long titles use compact counts in group detail even when all corners are clear" {
+    let c = shared_hubs()
+    let v = View { w: 600, h: 354, zoom: 1.0 }
+    let a = Active { browsing: 240, hover: 251 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    pos[240].x = -140.0
+    pos[251].x = 140.0
+    let f = project(c.g, a)
+    c.g.names[240] = "A reference group with a long title about celestial maps and the positions of stars"
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert title_ink(p, v, 16, 306, 250, 32) > 60
+    assert title_ink(p, v, 384, 306, 180, 32) == 0
+}

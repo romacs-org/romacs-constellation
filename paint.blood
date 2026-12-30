@@ -361,7 +361,7 @@ priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u6
     stars
 }
 
-priv fn draw_star(mut p: Vec<u8>, v: View, s: Star) {
+priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
     if s.radius == 0.0 { return }
     let degree = s.degree.to_f64()
     let bright = (degree / 11.0).min(1.0)
@@ -371,6 +371,7 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star) {
                else { 0.018 + 0.068 * bright + 0.18 * hub }
     let core = tint(if s.book { AMBER } else { note_ink(s.hue) }, PEARL, 0.04 * bright + 0.14 * hub)
     let alpha = if s.dim && !s.active { if s.group == std.u16.MAX { 0.25 } else { 0.48 } }
+        else if quiet && !s.book && s.degree < OVERVIEW_DEGREE { 0.70 }
         else if s.group != std.u16.MAX && v.zoom < 0.45 && !s.book && !s.active && s.path == NONE {
             0.64 + 0.36 * (degree / 30.0).min(1.0)
         } else { 1.0 }
@@ -412,21 +413,22 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
             }
         }
     }
+    let quiet = active.browsing < stars.len() && focus == NONE && !bundle
     for layer in 0..3 {
         for s in stars {
             if s.active { continue }
             let priority = if s.path != NONE { 2u64 } else if s.degree >= OVERVIEW_DEGREE { 1u64 } else { 0u64 }
-            if priority == layer { draw_star(mut pixels, view, s) }
+            if priority == layer { draw_star(mut pixels, view, s, quiet && layer == 0) }
         }
     }
     if active.browsing < stars.len() && active.browsing != focus && active.browsing != selected {
-        draw_star(mut pixels, view, stars[active.browsing])
+        draw_star(mut pixels, view, stars[active.browsing], false)
     }
     if focus != NONE && focus != selected {
-        draw_star(mut pixels, view, stars[focus])
+        draw_star(mut pixels, view, stars[focus], false)
     }
     if selected != NONE {
-        draw_star(mut pixels, view, stars[selected])
+        draw_star(mut pixels, view, stars[selected], false)
     }
 }
 
@@ -456,8 +458,9 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64, preview:
                    else if link.weight == 1 { 0.45 } else { 0.70 }
         let weight = (0.105 + 0.10 * link.weight.to_f64().ln()).min(0.52) * gain
         if preview { weight = if related { weight.max(0.42) } else { weight * 0.4 } }
-        let begin = (a.radius * v.zoom * 0.46 / length).min(0.4)
-        let end = 1.0 - (b.radius * v.zoom * 0.46 / length).min(0.4)
+        let rim = if preview && related { 0.90 } else { 0.46 }
+        let begin = (a.radius * v.zoom * rim / length).min(0.4)
+        let end = 1.0 - (b.radius * v.zoom * rim / length).min(0.4)
         let steps = if link.weight > 1 { 12u64 } else { 1u64 }
         let prev = Point {}
         for j in 0..(steps + 1) {
