@@ -866,3 +866,47 @@ test "reference captions respect sources omitted from the title grid" {
     for x in [275u64, 303] { assert p[4 * (v.w * 300 + x) + 3] == 0 }
     assert title_ink(p, v, 270, 229, 160, 142) > 40
 }
+
+test "the returning map fades in its final click targets" {
+    let c = shared_at(980, 600)
+    c.camera.view.zoom *= 1.02
+    let _ = interact(mut c, "global", Input {}, 6.0)
+    advance(mut c, 6.05)
+    assert c.dirty && c.camera.view.arrival > 0.4
+    provide { LabelText } { draw_chart(mut c) }
+    let fading = c.camera.captions.clone()
+    advance(mut c, 7.0)
+    provide { LabelText } { draw_chart(mut c) }
+    let settled = c.camera.captions
+    assert !fading.is_empty() && fading.len() == settled.len()
+    for i in 0..fading.len() {
+        assert fading[i].index == settled[i].index
+        assert fading[i].rect.x == settled[i].rect.x && fading[i].rect.y == settled[i].rect.y
+    }
+}
+
+test "a two row overview hint leaves the footer free of duplicate link counts" {
+    let c = shared_hubs()
+    let a = Active { hover: 241 }
+    let f = project(c.g, a)
+    let group = c.g.groups.regions[c.g.groups.id[241]]
+    let v = View { w: 1100, h: 800, center: group.center, zoom: 0.25 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: group.center.x + 4500.0 })
+    pos[241] = group.center
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert title_ink(p, v, 16, 752, 240, 32) > 60
+    assert title_ink(p, v, 380, 752, 190, 32) == 0
+}
+
+test "the compact paused footer does not repeat the groups in an overview card" {
+    let c = shared_hubs()
+    let a = Active { hover: 241, paused: true }
+    let f = project(c.g, a)
+    let group = c.g.groups.regions[c.g.groups.id[241]]
+    let v = View { w: 360, h: 240, center: group.center, zoom: 0.44 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: group.center.x + 4500.0 })
+    pos[241] = group.center
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert title_ink(p, v, 16, 192, 152, 32) > 40
+    assert title_ink(p, v, 196, 192, 84, 32) == 0
+}

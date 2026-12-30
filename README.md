@@ -59,12 +59,13 @@ groups. Click a title with a chevron to zoom into its group. The map
 keeps the representative note highlighted and gives prominent notes and
 Library sources priority for labels. Hover over any marker to read its
 own title. Press `0` to return to the whole map.
-The status shows its link count and the name and size of its group, even
-when that group has no caption. Scroll over a marker to zoom in. A line between
-two groups summarizes their connections. More shared links make the line
-brighter. Hover over a note in the overview to highlight its group and
-the groups directly connected to it. Zoom in or select a note to inspect
-individual connections.
+
+A line between groups summarizes their connections. More shared links
+make it brighter. Hover over a marker in the overview to highlight its
+group and the groups linked to it. When space permits, the first row
+shows the item and its link count. The second row counts linked groups.
+In tight spaces, look for the counts in the status bar. Click the marker
+or scroll in to inspect individual links.
 
 On smaller maps notes stay turquoise. At closer zoom levels, titles of
 items with 50 or more links get priority. The zoom level and grouping

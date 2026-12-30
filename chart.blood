@@ -141,6 +141,19 @@ priv fn draw_chart(mut chart: Chart) needs { LabelText } {
     let n = 4 * v.w * v.h
     if chart.pixels.len() != n { chart.pixels = Vec.filled<u8>(n, 0) }
     paint(mut chart.pixels, chart.g, chart.positions, v, chart.camera.active, chart.lens, chart.phase)
-    chart.camera.captions = labels(mut chart.pixels, chart.g, chart.positions, v, chart.camera.active, chart.lens)
+    let a = chart.camera.active
+    // A few pixels of residual camera motion can flip a caption across
+    // its group. Fade in the final placements and their hit boxes together.
+    let titles = v
+    if motion is .Refit && v.arrival > 0.0 && !chart.g.groups.id.is_empty() &&
+       a.depth == 0 && a.hover == NONE && a.selected == NONE && a.start == NONE &&
+       overview_scale(chart.positions.len(), v) {
+        let fit = gesture_fit(v, chart.positions, chart.lens)
+        if overview_scale(chart.positions.len(), fit) {
+            titles.center = fit.center
+            titles.zoom = fit.zoom
+        }
+    }
+    chart.camera.captions = labels(mut chart.pixels, chart.g, chart.positions, titles, a, chart.lens)
     if !chart.g.groups.id.is_empty() { round_sky(mut chart.pixels, v) }
 }

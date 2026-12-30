@@ -727,7 +727,7 @@ priv fn label_layout(c: LabelContext) -> LabelLayout needs { LabelText } {
 
 priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandidate>, gaps: Vec<i32>,
                      markers: Vec<LabelRect>, avoid: Vec<LabelRect>, f: Filter,
-                     obstacles: LabelObstacles, preview: bool) -> Vec<LabelRect> needs { LabelText } {
+                     obstacles: LabelObstacles, preview: bool) -> (Vec<LabelRect>, bool) needs { LabelText } {
     let second = if markers.len() == 2 { label_layout(b.c) } else { b.l }
     defer { if markers.len() == 2 { LabelText.unref(second) } }
     let layouts = [b.l, second]
@@ -745,11 +745,11 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandida
     }
     if preview && titles.len() == 1 {
         let t = titles[0]
-        if preview_hint(b, g, v, t, f, avoid, obstacles) is .Some(rect) { return [rect] }
+        if preview_hint(b, g, v, t, f, avoid, obstacles) is .Some(rect) { return ([rect], true) }
         if preview_caption(g, v, t, avoid, obstacles) is .Some(choice) {
             landmark_line(b, t.item, choice.stem)
             label_draw(b.c, b.l, t.item, choice.rect, t.ink, g.books[t.item.index])
-            return [choice.rect]
+            return ([choice.rect], false)
         }
     }
     let positions = label_positions(titles, v, markers, avoid, obstacles.inset)
@@ -774,7 +774,7 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandida
         label_draw(b.c, layouts[i], t.item, r, t.ink, g.books[t.item.index])
         placed.push(r)
     }
-    placed
+    (placed, false)
 }
 
 priv fn reserve_minor(mut avoid: LabelObstacles, items: Vec<LabelCandidate>, gaps: Vec<i32>, start: u64) {
@@ -811,14 +811,14 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
         avoid.push(pin_clearance(plan.caption.rect))
         avoid.push(pin_clearance(stem_bounds(plan.caption.stem)))
     }
-    let placed = label_active(brush, g, v, items, gaps, taken, avoid, f, obstacles, group_preview(f, active, v))
+    let (placed, hint) = label_active(brush, g, v, items, gaps, taken, avoid, f, obstacles, group_preview(f, active, v))
     for r in placed {
         if !g.groups.id.is_empty() {
             taken.push(pin_clearance(r))
         } else { taken.push(r) }
     }
     if active.browsing == NONE { for marker in hubs { taken.push(marker) } }
-    let status = landmark_readout(brush, g, v, active, f, taken, trace, plans)
+    let status = landmark_readout(brush, g, v, active, f, taken, trace, plans, hint)
     if status is .Some(r) { taken.push(r) }
     if active.browsing != NONE {
         if status is .Some(plate) {
@@ -936,8 +936,17 @@ priv fn scope_summary(g: Catalog, a: Active, f: Filter, show_group: bool) -> str
 }
 
 priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
-                      taken: Vec<LabelRect>, trace: Vec<LabelRect>) -> Option<LabelRect> needs { LabelText } {
+                      taken: Vec<LabelRect>, trace: Vec<LabelRect>, hint: bool) -> Option<LabelRect> needs { LabelText } {
     if v.w < 360 || v.h < 240 { return .None }
+    if hint {
+        let count = g.groups.regions[g.groups.id[a.hover]].size
+        let size = if count == 1 { "1 item" } else { "$count items" }
+        let pause = if a.paused { "   ·   Paused" } else { "" }
+        let text = "$size in group   ·   Click to inspect links$pause"
+        let plate = place_readout(b, v, a, taken, trace, true, text, true)
+        if plate.is_some() { return plate }
+        return place_readout(b, v, a, taken, trace, true, "$size$pause", false)
+    }
     let grouped = !g.groups.id.is_empty()
     let preview = group_preview(f, a, v)
     let text = if preview { group_status(g, a, f, true) } else { scope_text(g, a, f) }

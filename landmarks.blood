@@ -30,7 +30,8 @@ priv fn region_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Ve
     let best: Option<Caption> = .None
     let low = std.u64.MAX
     let radius = item.cluster
-    for extra in [9i32, 21, 33] {
+    for extra in [9i32, 21, 33, 48, 64, 80, 96] {
+        if extra > 33 && !item.pinned { break }
         let d = radius + extra
         let side = d * 7 / 10
         let directions = [(0i32, -d), (0, d), (-d, 0), (d, 0),
@@ -89,17 +90,17 @@ priv fn plan_landmarks(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandi
 
 priv fn landmark_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
                          taken: Vec<LabelRect>, trace: Vec<LabelRect>,
-                         plans: Vec<PlannedLandmark>) -> Option<LabelRect> needs { LabelText } {
+                         plans: Vec<PlannedLandmark>, hint: bool) -> Option<LabelRect> needs { LabelText } {
     if !plans.is_empty() {
         let obstacles = taken.clone()
         for plan in plans {
             obstacles.push(plan.caption.rect)
             obstacles.push(stem_bounds(plan.caption.stem))
         }
-        let status = label_readout(b, g, v, a, f, obstacles, trace)
+        let status = label_readout(b, g, v, a, f, obstacles, trace, hint)
         if status.is_some() { return status }
     }
-    label_readout(b, g, v, a, f, taken, trace)
+    label_readout(b, g, v, a, f, taken, trace, hint)
 }
 
 priv fn landmark_line(b: LabelBrush, item: LabelCandidate, line: LabelRect) needs { LabelText } {
@@ -190,17 +191,17 @@ priv fn side_caption(t: LabelTitle, v: View, taken: Vec<LabelRect>, avoid: Vec<L
 }
 
 
-// A nearby group count explains the rings. The second row describes the
-// individual item a click will select. Keep the compact title in tight views.
+// The first row names the item a click will select. The group count
+// below explains the rings. Keep the compact title in tight views.
 priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filter,
                      taken: Vec<LabelRect>, obstacles: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
     let i = t.item.index
     let area = g.groups.regions[g.groups.id[i]]
     let degree = f.degree[i]
     let links = if degree == 1 { "1 link" } else { "$degree links" }
-    let top = "${g.names[area.leader]}  ·  ${linked_groups(f)}"
-    let kind = if g.books[i] { "Source" } else { "Note" }
-    let bottom = "$kind   ${g.names[i]}  ·  $links"
+    let top = "${g.names[i]}   /   $links"
+    let bottom = if area.leader == i { "Group   /   ${linked_groups(f)}" }
+                 else { "${g.names[area.leader]}   /   ${linked_groups(f)}" }
     let l = label_layout(b.c)
     defer LabelText.unref(l)
     LabelText.ellipsis(l, 2)
@@ -212,17 +213,24 @@ priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filte
     LabelText.select(l, b.normal)
     let lower = label_shape(l, bottom, width)
     title.size = LabelRect { w: std.num.max(upper.w, lower.w) + 24, h: upper.h + lower.h + 16 }
-    let .Some(choice) = preview_caption(g, v, title, taken, obstacles) else { return .None }
-    let r = choice.rect
-    landmark_line(b, t.item, choice.stem)
+    let r = LabelRect {}
+    if preview_caption(g, v, title, taken, obstacles) is .Some(choice) {
+        r = choice.rect
+        landmark_line(b, t.item, choice.stem)
+    } else {
+        let .Some(nearby) = label_anchors(t.item, title.size, t.gap, v, taken, obstacles.markers,
+                                         obstacles.inset, obstacles.occupied) else { return .None }
+        if label_crowding(nearby, v, obstacles.occupied) > 2 { return .None }
+        r = nearby
+    }
     LabelText.color(b.c, 0.02, 0.055, 0.105, 0.98)
     label_background(b.c, r)
-    if g.books[i] { label_accent(b.c, true, 1.0) } else { LabelText.color(b.c, 0.9, 0.94, 1.0, 1.0) }
+    label_color(b.c, area.hue.to_u8(), 1.0)
     LabelText.at(b.c, (r.x + 12 - lower.x).to_f64(), (r.y + 10 + upper.h - lower.y).to_f64())
     LabelText.show(b.c, l)
     LabelText.select(l, b.strong)
     let _ = label_shape(l, top, width)
-    label_color(b.c, t.item.tone, 1.0)
+    if g.books[i] { label_accent(b.c, true, 1.0) } else { LabelText.color(b.c, 0.95, 0.97, 1.0, 1.0) }
     LabelText.at(b.c, (r.x + 12 - upper.x).to_f64(), (r.y + 6 - upper.y).to_f64())
     LabelText.show(b.c, l)
     .Some(r)
