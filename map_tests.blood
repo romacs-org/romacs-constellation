@@ -414,12 +414,12 @@ test "hover next to a group title keeps its click target stationary" {
     let a = Active { hover: 251 }
     let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
     provide { LabelText } {
-        let first = labels(mut pixels, c.g, c.positions, v, Active {}, c.lens)[0]
+        let first = labels(mut pixels, c.g, c.positions, v, Active {}, c.lens).landmarks[0]
         let r = first.rect
         c.positions[251] = Point { x: ((r.x + r.w/2).to_f64() - 550.0) / v.zoom,
                                    y: ((r.y - 26).to_f64() - 400.0) / v.zoom }
-        let rest = labels(mut pixels, c.g, c.positions, v, Active {}, c.lens)[0]
-        let active = labels(mut pixels, c.g, c.positions, v, a, project(c.g, a))[0]
+        let rest = labels(mut pixels, c.g, c.positions, v, Active {}, c.lens).landmarks[0]
+        let active = labels(mut pixels, c.g, c.positions, v, a, project(c.g, a)).landmarks[0]
         assert rest.index == active.index
         assert rest.rect.x == active.rect.x && rest.rect.y == active.rect.y
     }
@@ -454,9 +454,9 @@ test "the expanded hover readout preserves a group target across the footer" {
     let a = Active { hover: 1 }
     let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
     provide { LabelText } {
-        let rest = labels(mut pixels, c.g, c.positions, v, Active {}, c.lens)
+        let rest = labels(mut pixels, c.g, c.positions, v, Active {}, c.lens).landmarks
         assert rest.len() == 1
-        let active = labels(mut pixels, c.g, c.positions, v, a, project(c.g, a))
+        let active = labels(mut pixels, c.g, c.positions, v, a, project(c.g, a)).landmarks
         assert active.len() == 1
         assert rest[0].rect.x == active[0].rect.x && rest[0].rect.y == active[0].rect.y
     }

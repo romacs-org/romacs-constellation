@@ -1,0 +1,181 @@
+namespace stars
+
+priv fn link_input(c: Chart, i: u64) -> Input {
+    let v = c.camera.view
+    for hit in c.camera.links {
+        if hit.index == i {
+            let r = hit.rect
+            return Input { x: (r.x + r.w/2).to_f64()/v.w.to_f64(),
+                           y: (r.y + r.h/2).to_f64()/v.h.to_f64() }
+        }
+    }
+    assert false
+    Input {}
+}
+
+priv fn follow_chart(selected: bool, both: bool) -> Chart needs { LabelText } {
+    let c = paths_chart(false)
+    if both { c.g.edges.push(Edge { a: 241, b: 321 }) }
+    if selected { c.camera.active = Active { selected: 241, paused: true } }
+    c.lens = project(c.g, c.camera.active)
+    draw_chart(mut c)
+    c
+}
+
+test "a click on From, To or Both ways selects the endpoint for RET" {
+    provide { LabelText } {
+        for both in [false, true] {
+            for target in [321u64, 240] {
+                let c = follow_chart(true, both)
+                let p = link_input(c, target)
+                let _ = interact(mut c, "move", p, 5.0)
+                advance(mut c, 5.0)
+                draw_chart(mut c)
+                let _ = interact(mut c, "down", p, 5.1)
+                advance(mut c, 5.1)
+                draw_chart(mut c)
+                assert c.camera.active.selected == 241
+                assert interact(mut c, "up", p, 5.2) == NONE
+                advance(mut c, 5.2)
+                assert c.camera.active.selected == target && c.camera.active.hover == NONE
+                assert interact(mut c, "open", Input {}, 5.3) == target
+            }
+        }
+    }
+}
+
+test "a From label keeps its source on hover and shields an unrelated note underneath" {
+    provide { LabelText } {
+        let c = follow_chart(false, false)
+        let p = link_input(c, 321)
+        let offset = gesture_offset(c.camera.view, Point { x: p.x, y: p.y })
+        c.positions[242] = Point { x: offset.x/0.2, y: offset.y/0.2 }
+        assert gesture_pick(c.camera.view, Point { x: p.x, y: p.y }, c.positions, c.g.books, c.lens) == 242
+        let _ = interact(mut c, "move", p, 5.0)
+        advance(mut c, 5.0)
+        assert c.camera.active.hover == 241
+        draw_chart(mut c)
+        let q = link_input(c, 321)
+        let _ = interact(mut c, "down", q, 5.1)
+        advance(mut c, 5.1)
+        assert c.camera.active.hover == 241 && c.camera.active.selected == NONE
+        let _ = interact(mut c, "up", q, 5.2)
+        assert interact(mut c, "open", Input {}, 5.3) == 321
+    }
+}
+
+test "dragging or cancelling a pressed link never follows it" {
+    provide { LabelText } {
+        for kind in ["move", "hide", "cancel", "trace"] {
+            let c = follow_chart(true, false)
+            let p = link_input(c, 321)
+            let _ = interact(mut c, "down", p, 6.0)
+            let _ = interact(mut c, kind, Input { x: p.x+0.05, y: p.y }, 6.1)
+            if kind == "hide" { let _ = interact(mut c, "resume", Input {}, 6.2) }
+            let _ = interact(mut c, "up", p, 6.3)
+            assert c.camera.active.selected == 241 && c.positions[321].x == -1650.0
+            if kind == "trace" {
+                assert c.camera.active.start == 241
+                assert !caption_at(c.camera, Point { x: p.x, y: p.y }).is_some()
+            }
+        }
+    }
+}
+
+test "a link that leaves the screen before release cannot be followed" {
+    provide { LabelText } {
+        let c = follow_chart(true, false)
+        let p = link_input(c, 321)
+        let _ = interact(mut c, "down", p, 3.0)
+        c.positions[321].y = 4500.0
+        draw_chart(mut c)
+        let _ = interact(mut c, "up", p, 3.1)
+        assert c.camera.active.selected == 241
+    }
+}
+
+test "double clicking an endpoint visits it even when the new map exposes a different note" {
+    provide { LabelText } {
+        for underneath in [false, true] {
+            let c = follow_chart(true, false)
+            let p = link_input(c, 321)
+            let at = Point { x: p.x, y: p.y }
+            if underneath {
+                let d = gesture_offset(c.camera.view, at)
+                c.positions[242] = Point { x: d.x/0.2, y: d.y/0.2 }
+            }
+            let _ = interact(mut c, "down", p, 5.0)
+            assert interact(mut c, "up", p, 5.1) == NONE
+            advance(mut c, 5.1)
+            draw_chart(mut c)
+            let behind = gesture_pick(c.camera.view, at, c.positions, c.g.books, c.lens)
+            assert behind == if underneath { 242u64 } else { NONE }
+            let _ = interact(mut c, "down", p, 5.2)
+            advance(mut c, 5.2)
+            draw_chart(mut c)
+            assert interact(mut c, "up", p, 5.3) == 321
+            assert c.camera.active.selected == 321
+        }
+    }
+}
+
+test "opening or fitting the selection does not preview an unrelated note through its label" {
+    provide { LabelText } {
+        for key in ["open", "fit"] {
+            let c = follow_chart(true, false)
+            let p = link_input(c, 321)
+            let d = gesture_offset(c.camera.view, Point { x: p.x, y: p.y })
+            c.positions[242] = Point { x: d.x/0.2, y: d.y/0.2 }
+            let _ = interact(mut c, "move", p, 4.0)
+            advance(mut c, 4.0)
+            assert c.camera.active.hover == NONE
+            let _ = interact(mut c, key, Input {}, 4.1)
+            advance(mut c, 4.1)
+            assert c.camera.active.hover == NONE
+        }
+    }
+}
+
+test "crossing a marker en route to a selected link keeps its label but the marker still takes clicks" {
+    provide { LabelText } {
+        let c = follow_chart(true, false)
+        let at = Point { x: 0.35, y: 0.5 }
+        c.positions[242] = Point { x: -825.0 }
+        draw_chart(mut c)
+        let p = link_input(c, 321)
+        let q = Input { x: at.x, y: at.y }
+        assert gesture_pick(c.camera.view, at, c.positions, c.g.books, c.lens) == 242
+        let _ = interact(mut c, "move", q, 5.0)
+        advance(mut c, 5.0)
+        draw_chart(mut c)
+        assert c.camera.active.hover == NONE
+        let kept = link_input(c, 321)
+        assert kept.x == p.x && kept.y == p.y
+        let _ = interact(mut c, "down", q, 5.1)
+        let _ = interact(mut c, "up", q, 5.2)
+        assert c.camera.active.selected == 242
+    }
+}
+
+test "a subsequent click elsewhere, after a delay or after hiding uses the new map" {
+    provide { LabelText } {
+        for kind in ["elsewhere", "delay", "hide"] {
+            let c = follow_chart(true, false)
+            let p = link_input(c, 321)
+            let _ = interact(mut c, "down", p, 3.0)
+            let _ = interact(mut c, "up", p, 3.1)
+            assert c.camera.active.selected == 321
+            if kind == "hide" {
+                let _ = interact(mut c, "hide", Input {}, 3.11)
+                let _ = interact(mut c, "resume", Input {}, 3.12)
+            }
+            let q = if kind == "elsewhere" { Input { x: 0.9, y: 0.8 } } else { p }
+            let time = if kind == "delay" { 3.6 } else { 3.2 }
+            advance(mut c, time)
+            draw_chart(mut c)
+            let _ = interact(mut c, "down", q, time)
+            assert interact(mut c, "up", q, time + 0.05) == NONE
+            assert c.camera.active.selected == NONE
+        }
+    }
+}

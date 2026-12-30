@@ -70,12 +70,17 @@ links to. **Both ways** means each links to the other. In smaller maps,
 closer views and traces, follow the arrowheads. To see a crowded
 neighborhood on its own, click the marker and press `1`.
 
-To explore a backlink, first locate a note marked **From**. Select
-your starting note and press `t`, then click that other note. Press `RET`
-to open it. Find the link back to your starting note and read the
-surrounding passage. Does it change how you think about the idea?
-Switch back to `*Constellation*` to see the trail. Press `0` to clear it
-and return to the whole map.
+Click your starting marker before moving to a label. This keeps the
+named links in place while you cross other notes. Double-click a
+**From** label to open the note that links back, or click it once
+and press `RET`.
+Find the link to your starting note and read the surrounding passage.
+Does it change how you think about the idea?
+
+To keep a trail, locate the other marker first. Select your starting
+note and press `t`. The direction labels disappear. Click the other
+marker and press `RET`. Switch back to `*Constellation*` to see the trail.
+Press `0` to clear it and return to the whole map.
 
 On smaller maps notes stay turquoise. At closer zoom levels, titles of
 items with 50 or more links get priority. The zoom level and grouping
@@ -85,7 +90,9 @@ Arrowheads and travelling lights show the direction of highlighted links. At bus
 hubs, crowded arrows move farther out along their links to keep the center clear.
 Local views and paths follow links in either direction. On a grouped map,
 the one-hop and two-hop views spread neighbors around the selection. You
-can drag them there without moving anything on the overview.
+can drag them there without moving anything on the overview. On the
+overview, a group can pull a dragged note back toward it after release.
+Pause with `SPC` to keep it in place while you inspect it.
 
 | Action | Result |
 | --- | --- |
@@ -93,6 +100,7 @@ can drag them there without moving anything on the overview.
 | Click empty space | Clear the selection and trace. In a local view, return to the whole map |
 | Drag a node or the background | Move a node or pan the view |
 | Mouse wheel | Zoom around the pointer |
+| Click a **From**, **To** or **Both ways** label | Select the linked item |
 | Click a group title marked `›` | Zoom to that group and keep the surrounding links visible |
 | `/` | Find a title with Romacs completion and fly to it |
 | `1`, `2` | Limit the view to one or two links from the selection |

@@ -155,6 +155,8 @@ priv fn draw_chart(mut chart: Chart) needs { LabelText } {
             titles.zoom = fit.zoom
         }
     }
-    chart.camera.captions = labels(mut chart.pixels, chart.g, chart.positions, titles, a, chart.lens)
+    let hits = labels(mut chart.pixels, chart.g, chart.positions, titles, a, chart.lens)
+    chart.camera.captions = move hits.landmarks
+    chart.camera.links = move hits.links
     if !chart.g.groups.id.is_empty() { round_sky(mut chart.pixels, v) }
 }
