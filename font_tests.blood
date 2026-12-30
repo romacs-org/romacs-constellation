@@ -747,6 +747,7 @@ test "overview titles clear the outer leaves of a small cluster and a large hub"
             }
         }
         assert title_ink(p, v, 360, 226, 80, 36) > 30
+        assert p[4 * (230 * v.w + 400) + 1] > 120
     }
 }
 
@@ -775,6 +776,8 @@ priv fn check_adjacent_clusters(first: f64, next: f64) needs { LabelText } {
     let center = 4 * (260 * v.w + 400)
     assert p[center + 1] == sky[center + 1]
     assert title_ink(p, v, 360, 114, 80, 60) > 30
+    let stem = 4 * ((192 - first.to_u64() / 4) * v.w + 400)
+    assert p[stem + 1] > 120
 }
 
 test "moving an overview title outside its leaves also clears the next cluster" {
@@ -782,4 +785,11 @@ test "moving an overview title outside its leaves also clears the next cluster" 
         check_adjacent_clusters(88.0, 88.0)
         check_adjacent_clusters(176.0, 480.0)
     }
+}
+
+test "near the top border a side label still points sideways" {
+    let item = LabelCandidate { x: 400, y: 1, cluster: 28, backed: true }
+    let r = LabelRect { x: 434, y: 2, w: 72, h: 22 }
+    let stem = label_leader(item, r)
+    assert stem.x == 428 && stem.y >= 2 && stem.w > stem.h
 }

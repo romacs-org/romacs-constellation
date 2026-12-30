@@ -279,9 +279,9 @@ priv fn label_shape(l: LabelLayout, name: str, width: i32) -> LabelRect needs { 
     }
 }
 
-priv fn label_accent(c: LabelContext, book: bool) needs { LabelText } {
-    if book { LabelText.color(c, 1.0, 0.77, 0.42, 1.0) }
-    else { LabelText.color(c, 0.43, 0.95, 0.83, 1.0) }
+priv fn label_accent(c: LabelContext, book: bool, alpha: f64) needs { LabelText } {
+    if book { LabelText.color(c, 1.0, 0.77, 0.42, alpha) }
+    else { LabelText.color(c, 0.43, 0.95, 0.83, alpha) }
 }
 
 priv fn label_background(c: LabelContext, r: LabelRect) needs { LabelText } {
@@ -300,7 +300,7 @@ priv fn label_plate(c: LabelContext, r: LabelRect, book: bool) needs { LabelText
     label_background(c, r)
     let x = r.x.to_f64()
     let y = (r.y + r.h / 2).to_f64()
-    label_accent(c, book)
+    label_accent(c, book, 1.0)
     LabelText.weight(c, 3.0)
     LabelText.at(c, x + 10.0, y - 2.0)
     LabelText.line(c, x + 10.0, y + 2.0)
@@ -413,17 +413,53 @@ priv fn label_obstacles(items: Vec<LabelCandidate>, gaps: Vec<i32>, move trace: 
     LabelObstacles { trace, groups, inset }
 }
 
+// Keep each short leader inside the space reserved for this title.
+priv const LEADER: i32 = 6
+
+priv fn label_leader(item: LabelCandidate, r: LabelRect) -> LabelRect {
+    let gap = item.cluster + LEADER
+    if r.y == item.y + gap || r.y + r.h == item.y - gap {
+        let pad = std.num.min(10i32, r.w / 2)
+        let x = std.num.clamp(item.x, r.x + pad, r.x + r.w - pad) - 1
+        let y = if item.y < r.y { r.y - LEADER } else { r.y + r.h - 1 }
+        return LabelRect { x, y, w: 2, h: LEADER + 1 }
+    }
+    let x = if item.x < r.x { r.x - LEADER } else { r.x + r.w - 1 }
+    LabelRect { x, y: r.y + r.h / 2 - 1, w: LEADER + 1, h: 2 }
+}
+
+priv fn label_connect(c: LabelContext, stem: LabelRect, book: bool, dim: bool) needs { LabelText } {
+    let alpha = if dim { 0.26 } else { 0.86 }
+    label_accent(c, book, alpha)
+    LabelText.cap(c, 1)
+    LabelText.weight(c, 2.0)
+    LabelText.at(c, (stem.x + 1).to_f64(), (stem.y + 1).to_f64())
+    LabelText.line(c, (stem.x + stem.w - 1).to_f64(), (stem.y + stem.h - 1).to_f64())
+    LabelText.stroke(c)
+}
+
 priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
-                    taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
-    let .Some(t) = label_measure(b, g, v, item, gap) else { return .None }
-    let preferred: Option<LabelRect> = if item.cluster > gap {
-        label_anchors(item, t.size, item.cluster, v, taken, avoid.groups, avoid.inset)
-    } else { .None }
-    let chosen = if preferred.is_some() { preferred }
-        else { label_anchors(item, t.size, gap, v, taken, avoid.trace, avoid.inset) }
-    let .Some(r) = chosen else { return .None }
-    label_draw(b.c, b.l, item, r, t.ink, g.books[item.index])
-    .Some(r)
+                    mut taken: Vec<LabelRect>, avoid: LabelObstacles) needs { LabelText } {
+    let .Some(t) = label_measure(b, g, v, item, gap) else { return }
+    let book = g.books[item.index]
+    if item.cluster > gap {
+        for offset in [item.cluster + LEADER, item.cluster] {
+            let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset) else { continue }
+            if offset > item.cluster {
+                let stem = label_leader(item, r)
+                if !label_clear(stem, taken) || !label_clear(stem, avoid.groups) { continue }
+                label_connect(b.c, stem, book, item.dim)
+                taken.push(stem)
+            }
+            label_draw(b.c, b.l, item, r, t.ink, book)
+            taken.push(r)
+            return
+        }
+    }
+    if label_anchors(item, t.size, gap, v, taken, avoid.trace, avoid.inset) is .Some(r) {
+        label_draw(b.c, b.l, item, r, t.ink, book)
+        taken.push(r)
+    }
 }
 
 priv fn label_positions(titles: Vec<LabelTitle>, v: View, markers: Vec<LabelRect>,
@@ -516,7 +552,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     if status is .Some(r) { taken.push(r) }
     let obstacles = label_obstacles(items, gaps, trace, inset)
     for i in hub_start..ordinary_start {
-        if label_title(brush, g, v, items[i], gaps[i], taken, obstacles) is .Some(r) { taken.push(r) }
+        label_title(brush, g, v, items[i], gaps[i], mut taken, obstacles)
     }
     if status is .Some(plate) {
         if legend_draw(brush, v, plate, taken, obstacles.trace) is .Some(r) { taken.push(r) }
@@ -525,7 +561,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
         if items[i].backed { taken.push(label_marker(items[i], gaps[i])) }
     }
     for i in ordinary_start..items.len() {
-        if label_title(brush, g, v, items[i], gaps[i], taken, obstacles) is .Some(r) { taken.push(r) }
+        label_title(brush, g, v, items[i], gaps[i], mut taken, obstacles)
     }
 }
 

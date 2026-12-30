@@ -15,7 +15,7 @@ priv fn legend_place(v: View, status: LabelRect, width: i32, taken: Vec<LabelRec
 }
 
 priv fn legend_key(c: LabelContext, x: f64, y: f64, book: bool) needs { LabelText } {
-    label_accent(c, book)
+    label_accent(c, book, 1.0)
     if book {
         // A square-capped diagonal has the same silhouette as the Library marker.
         LabelText.cap(c, 2)
