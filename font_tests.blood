@@ -725,3 +725,16 @@ test "moving the hover title frees the selected title to clear a traced marker" 
         assert title_ink(p, v, 18, y, 84, 38) > title_ink(sky, v, 18, y, 84, 38) + 30
     }
 }
+
+test "overview marker margins cannot hide the status and legend" {
+    let v = View { w: 800, h: 400, zoom: 0.25 }
+    let (g, pos, f) = overview_groups(351, Point { x: -2200.0 })
+    for i in 0..4 {
+        f.degree[i] = 10
+        pos[i] = Point { x: if i % 2 == 0 { -1360.0 } else { 1360.0 },
+                         y: if i < 2 { -584.0 } else { 584.0 } }
+    }
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active { paused: true }, f) }
+    assert title_ink(p, v, 90, 352, 156, 32) > 90
+    assert legend_run(p, v, 368, true) >= 9
+}
