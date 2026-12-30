@@ -94,7 +94,7 @@ pub fn project(g: Catalog, active: Active) -> Filter {
     if focus < n { nearby[focus] = true }
     let degree: Vec<u64> = Vec.filled(n, 0)
     let incoming = 0u64
-    let directions = if active.hover < n && !g.groups.id.is_empty() && active.depth == 0 && active.start == NONE {
+    let directions = if focus < n && !g.groups.id.is_empty() && active.depth == 0 && active.start == NONE {
         Vec.filled<Direction>(n, .None)
     } else { [] }
     for edge in g.edges {

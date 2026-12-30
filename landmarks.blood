@@ -140,14 +140,15 @@ priv fn marker_caption(g: Catalog, v: View, t: LabelTitle, avoid: Vec<LabelRect>
 }
 
 priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLandmark>,
-                       mut taken: Vec<LabelRect>, mut map: Vec<Landmark>) needs { LabelText } {
+                       margins: Vec<LabelRect>, mut taken: Vec<LabelRect>, mut map: Vec<Landmark>) needs { LabelText } {
     for plan in plans {
         let item = plan.item
         let rect = plan.caption.rect
         let line = plan.caption.stem
-        if !label_clear(rect, taken) || !label_clear(stem_bounds(line), taken) { continue }
+        if !label_clear(rect, taken) { continue }
         let .Some(t) = label_measure(b, g, v, item, 0) else { continue }
-        landmark_line(b, item, line)
+        let stem = stem_bounds(line)
+        if label_clear(stem, taken) && label_clear(stem, margins) { landmark_line(b, item, line) }
         label_draw(b.c, b.l, item, rect, t.ink, g.books[item.index])
         let area = g.groups.regions[g.groups.id[item.index]]
         map.push(Landmark { index: item.index, rect, center: area.center, radius: area.radius })

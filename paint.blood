@@ -43,12 +43,17 @@ priv fn marker_radius(radius: f64, book: bool) -> f64 {
 
 priv const DIAMOND_AXIS: f64 = 0.7071
 priv const SELECTED_RING_GAP: f64 = 3.5
+priv const RING_EDGE: f64 = 1.25
 priv const EDGE_PAD: f64 = 0.6
 priv const OVERVIEW_DEGREE: u64 = 8
 priv const PICK_RADIUS: f64 = 12.0
 
 priv fn diamond_distance(dx: f64, dy: f64) -> f64 {
     (dx.abs() + dy.abs()) * DIAMOND_AXIS
+}
+
+priv fn marker_outline(degree: u64, zoom: f64) -> f64 {
+    if degree >= OVERVIEW_DEGREE { (2.0 - 2.0 * zoom).clamp(0.0, 1.25) } else { 0.0 }
 }
 
 priv fn marker_extent(radius: f64, book: bool) -> f64 {
@@ -131,8 +136,8 @@ priv fn ring(mut p: Vec<u8>, v: View, at: Point, r: f64, c: Ink, alpha: f64) {
         for x in bound(at.x - r - 2.0, v.w)..bound(at.x + r + 2.0, v.w) {
             let dx = x.to_f64() - at.x
             let d = ((dx * dx + dy * dy).sqrt() - r).abs()
-            if d < 1.25 {
-                blend(mut p, 4 * (y * v.w + x), c, alpha * std.num.min(1.0, 1.25 - d))
+            if d < RING_EDGE {
+                blend(mut p, 4 * (y * v.w + x), c, alpha * std.num.min(1.0, RING_EDGE - d))
             }
         }
     }
@@ -381,7 +386,7 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
         else if s.group != std.u16.MAX && v.zoom < 0.45 && !s.book && !s.active && s.path == NONE {
             0.64 + 0.36 * (degree / 30.0).min(1.0)
         } else { 1.0 }
-    let outline = if s.degree >= OVERVIEW_DEGREE { (2.0 - 2.0 * v.zoom).clamp(0.0, 1.25) } else { 0.0 }
+    let outline = marker_outline(s.degree, v.zoom)
     jewel(mut p, v, s.at, s.radius, s.book, core, alpha, halo, outline)
     if s.active || s.path != NONE {
         let c = if s.selected || (s.active && s.group != std.u16.MAX) { PEARL }

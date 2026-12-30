@@ -530,6 +530,8 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
     }
     for i in 0..titles.len() {
         let .Some(r) = positions[i] else { continue }
+        // The footer still names the hovered item when every anchor is blocked.
+        if preview && readout_fits(v) && !label_clear(r, avoid) { continue }
         let t = titles[i]
         label_draw(b.c, layouts[i], t.item, r, t.ink, g.books[t.item.index])
         placed.push(r)
@@ -552,7 +554,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     let stack = title_stack(selection.titles, g, v, f)
     // Keep both titles if there is no placement clear of hubs and trace arrows.
     let inset = if f.path.len() < 2 { 2i32 } else { 10i32 }
-    let preview = marker_preview(g, active, v) && active.selected == NONE
+    let preview = marker_preview(g, active, v) && active.selected == NONE && stack.pins.len() == 1
     let avoid = selection.active_obstacles
     for rect in trace { avoid.push(rect) }
     let obstacles = label_obstacles(stack.items, stack.gaps, trace, inset, selection.occupied)
@@ -564,13 +566,18 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     }
     let (placed, hint) = label_active(brush, g, v, stack, avoid, f, obstacles, preview)
     let taken = stack.pins.clone()
+    if preview { taken[0] = preview_bounds(stack.items[0], g, v, f) }
     for r in placed {
         if !g.groups.id.is_empty() {
             taken.push(pin_clearance(r))
         } else { taken.push(r) }
     }
     if active.browsing == NONE { for marker in stack.hubs { taken.push(marker) } }
-    for item in selection.endpoints { taken.push(label_marker(item, label_gap(item, g, v, f))) }
+    let margins: Vec<LabelRect> = if preview { [stack.pins[0]] } else { [] }
+    for item in selection.endpoints {
+        taken.push(preview_bounds(item, g, v, f))
+        margins.push(label_marker(item, label_gap(item, g, v, f)))
+    }
     let status = landmark_readout(brush, g, v, active, f, taken, trace, plans, hint)
     if status is .Some(r) { taken.push(r) }
     if active.browsing != NONE {
@@ -579,7 +586,8 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
         }
         for marker in stack.hubs { taken.push(marker) }
     }
-    draw_landmarks(brush, g, v, plans, mut taken, mut map)
+    draw_landmarks(brush, g, v, plans, margins, mut taken, mut map)
+    for r in margins { taken.push(r) }
     for item in selection.endpoints {
         label_title(brush, g, v, item, label_gap(item, g, v, f), mut taken, obstacles)
     }
@@ -700,9 +708,13 @@ priv fn scope_summary(g: Catalog, a: Active, f: Filter, show_group: bool) -> str
     if a.paused { "$status   ·   Paused" } else { status }
 }
 
+priv fn readout_fits(v: View) -> bool {
+    v.w >= 360 && v.h >= 240
+}
+
 priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
                       taken: Vec<LabelRect>, trace: Vec<LabelRect>, hint: bool) -> Option<LabelRect> needs { LabelText } {
-    if v.w < 360 || v.h < 240 { return .None }
+    if !readout_fits(v) { return .None }
     if hint {
         let pause = if a.paused { "   ·   Paused" } else { "" }
         if v.w >= 480 {
@@ -723,6 +735,12 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
                  else { scope_summary(g, a, f, false) }
     if counts != text {
         let plate = place_readout(b, v, a, taken, trace, grouped, text, true)
+        if plate.is_some() { return plate }
+    }
+    if marker {
+        LabelText.ellipsis(b.l, 3)
+        let compact = "$counts   ·   ${g.names[a.hover]}"
+        let plate = place_readout(b, v, a, taken, trace, true, compact, false)
         if plate.is_some() { return plate }
     }
     place_readout(b, v, a, taken, trace, grouped, counts, false)
