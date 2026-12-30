@@ -177,6 +177,10 @@ priv fn label_clear(rect: LabelRect, taken: Vec<LabelRect>) -> bool {
     true
 }
 
+priv fn label_inside(r: LabelRect, v: View, inset: i32) -> bool {
+    r.x >= inset && r.y >= inset && r.x + r.w <= v.w.to_i32() - inset && r.y + r.h <= v.h.to_i32() - inset
+}
+
 priv fn label_bounds(item: LabelCandidate, size: LabelRect, v: View, inset: i32) -> Option<(LabelRect, i32, i32)> {
     let right = v.w.to_i32() - size.w - inset
     let bottom = v.h.to_i32() - size.h - inset
@@ -447,6 +451,7 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
             let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset) else { continue }
             if offset > item.cluster {
                 let stem = label_leader(item, r)
+                if !label_inside(stem, v, avoid.inset) { continue }
                 if !label_clear(stem, taken) || !label_clear(stem, avoid.groups) { continue }
                 label_connect(b.c, stem, book, item.dim)
                 taken.push(stem)
@@ -477,9 +482,7 @@ priv fn label_positions(titles: Vec<LabelTitle>, v: View, markers: Vec<LabelRect
     for turn in 0..tries {
         let i = turn % 2
         let .Some(r) = positions[i] else { continue }
-        let inside = r.x >= inset && r.y >= inset &&
-            r.x + r.w <= v.w.to_i32() - inset && r.y + r.h <= v.h.to_i32() - inset
-        if inside && label_clear(r, avoid) { continue }
+        if label_inside(r, v, inset) && label_clear(r, avoid) { continue }
         let reserved = markers.clone()
         if both {
             if positions[1 - i] is .Some(other) { reserved.push(other) }
