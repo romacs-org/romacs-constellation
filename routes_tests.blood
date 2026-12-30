@@ -82,6 +82,59 @@ test "labels keep clear of the bent link and not of the straight one" {
     }
 }
 
+// Select 241 with the pointer, then leave. Its link to 321 has to bend around hub 400.
+priv fn pinned_chart(zoom: f64, reverse: bool) -> Chart {
+    let c = blocked_chart(reverse)
+    c.camera.view.zoom = zoom
+    c.positions[321] = Point { x: 360.0 / zoom }
+    c.positions[400] = Point { x: 180.0 / zoom }
+    c.positions[240] = Point { x: 4500.0 }
+    c.g.names[241] = "Tidal locking and the slow braking of the moon"
+    let at = map_input(c, 241)
+    let _ = interact(mut c, "down", at, 6.0)
+    let _ = interact(mut c, "up", at, 6.1)
+    let _ = interact(mut c, "leave", Input {}, 6.2)
+    advance(mut c, 6.2)
+    c
+}
+
+test "the caption of a selected note stays off its bent link after the pointer leaves" {
+    for zoom in [0.3f64, 0.5, 1.0, 1.6] {
+        for reverse in [false, true] {
+            let c = pinned_chart(zoom, reverse)
+            let v = c.camera.view
+            let a = c.camera.active
+            assert a.selected == 241 && a.hover == NONE && v.zoom == zoom
+            let p = paths_paint(c, a)
+            let caption = provide { LabelText } { title_pixels(c.g, c.positions, v, a, c.lens) }
+            assert title_ink(caption, v, 200, 180, 700, 240) > 200
+            let bent = 0u64
+            for x in 590..870 {
+                let y = row_peak(p, v, x, 303, 120)
+                if green_at(p, v, x, y) < 120 { y = row_peak(p, v, x, 180, 117) }
+                if green_at(p, v, x, y) < 120 { continue }
+                bent += 1
+                for row in (y - 1)..(y + 2) { assert caption[4 * (row * v.w + x) + 3] == 0 }
+            }
+            assert bent > 200
+        }
+    }
+}
+
+test "a selection reserves its links at every zoom but not in a trace, a local view or a crowd" {
+    for zoom in [0.3f64, 1.0] {
+        let c = pinned_chart(zoom, false)
+        let v = c.camera.view
+        let pinned = label_scan(c.g, c.positions, v, Active { selected: 241 }, project(c.g, Active { selected: 241 }))
+        let hovered = label_scan(c.g, c.positions, v, Active { hover: 241 }, project(c.g, Active { hover: 241 }))
+        assert !pinned.routes.is_empty() && pinned.routes.len() == hovered.routes.len()
+        for a in [Active { selected: 241, start: 321 }, Active { selected: 241, start: 241 },
+                  Active { selected: 241, depth: 1 }, Active { selected: 0 }] {
+            assert label_scan(c.g, c.positions, v, a, project(c.g, a)).routes.is_empty()
+        }
+    }
+}
+
 test "only the strongest group links step forward at rest" {
     let top = bridge_opacity(29, 29, .Rest, false)
     assert top > 0.5 && top < 0.65

@@ -11,6 +11,12 @@ priv const ROUTE_MIN: f64 = 24.0
 priv const ROUTE_PAD: f64 = 3.0
 priv const ROUTE_BEND: f64 = 0.34
 
+// The item whose own links light up. The pointer wins over the selection.
+priv fn lit_item(a: Active, f: Filter) -> u64 {
+    for i in [a.hover, a.selected] { if i < f.visible.len() && f.visible[i] { return i } }
+    NONE
+}
+
 priv fn screen_point(p: Point, v: View) -> Point {
     Point { x: (p.x - v.center.x) * v.zoom + v.w.to_f64() * 0.5,
             y: (p.y - v.center.y) * v.zoom + v.h.to_f64() * 0.5 }
