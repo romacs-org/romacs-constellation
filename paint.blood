@@ -268,10 +268,11 @@ priv fn bold_stroke(mut p: Vec<u8>, v: View, a: Point, b: Point, c: Ink, alpha: 
     stroke(mut p, v, a, b, c, alpha)
 }
 
-// Only a few links can be bold at once. A trace outranks the other links of its notes.
+// A trace is bold all the way and outranks the other links of its notes.
+// Otherwise only a few links can be bold at once.
 priv fn bold_link(a: Star, b: Star, trail: bool) -> bool {
-    !(a.stage is .Open) && a.spokes <= CROWDED_SPOKES && b.spokes <= CROWDED_SPOKES &&
-        (trail || (a.path == NONE && b.path == NONE))
+    if a.stage is .Open { return false }
+    trail || (a.path == NONE && b.path == NONE && a.spokes <= CROWDED_SPOKES && b.spokes <= CROWDED_SPOKES)
 }
 
 // Grow with the shaft so short links do not merge around the note.
@@ -453,7 +454,7 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
 priv fn spotlight(mut stars: Vec<Star>, focus: u64) {
     let sparse = stars[focus].spokes <= CROWDED_SPOKES
     for s in mut stars {
-        s.stage = if sparse && !s.dim && !s.active { .Endpoint } else { .Quiet }
+        s.stage = if sparse && !s.dim && !s.active && s.path == NONE { .Endpoint } else { .Quiet }
     }
 }
 

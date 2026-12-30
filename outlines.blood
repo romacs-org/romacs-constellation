@@ -1,9 +1,9 @@
 namespace stars
 
 priv const OUTLINE_GAP: f64 = 3.0
-// A dragged note can leave its group for good. Past this share of the
-// group's radius it no longer shapes the outline.
-priv const OUTLINE_REACH: f64 = 1.2
+// The layout wall settles notes inside the radius. A note farther out was
+// dragged there, possibly for good, and no longer shapes the outline.
+priv const OUTLINE_REACH: f64 = 1.05
 
 @derive(Copy)
 priv struct Bounds {
