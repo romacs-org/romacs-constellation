@@ -63,8 +63,8 @@ priv fn lens_path(parent: Vec<u64>, start: u64) -> Vec<u64> {
 
 // Group membership never changes which notes are adjacent or visitable.
 priv fn related_groups(g: Grouping, a: Active) -> Vec<bool> {
-    if a.hover >= g.id.len() || a.selected != NONE || a.start != NONE || a.depth != 0 { return [] }
-    let source = g.id[a.hover]
+    if a.landmark >= g.id.len() || a.hover != NONE || a.selected != NONE || a.start != NONE || a.depth != 0 { return [] }
+    let source = g.id[a.landmark]
     let related = Vec.filled(g.regions.len(), false)
     related[source] = true
     for link in g.bridges {
@@ -78,17 +78,37 @@ priv fn group_preview(f: Filter, a: Active, v: View) -> bool {
     !f.related.is_empty() && a.browsing == NONE && overview_scale(f.visible.len(), v)
 }
 
+priv fn combine_direction(old: Direction, next: Direction) -> Direction {
+    match old {
+        .None => next,
+        .Incoming if next is .Incoming => old,
+        .Outgoing if next is .Outgoing => old,
+        _ => .Both,
+    }
+}
+
 pub fn project(g: Catalog, active: Active) -> Filter {
     let n = g.names.len()
     let focus = if active.hover < n { active.hover } else { active.selected }
     let nearby = Vec.filled(n, false)
     if focus < n { nearby[focus] = true }
     let degree: Vec<u64> = Vec.filled(n, 0)
+    let incoming = 0u64
+    let directions = if focus < n && !g.groups.id.is_empty() && active.depth == 0 && active.start == NONE {
+        Vec.filled<Direction>(n, .None)
+    } else { [] }
     for edge in g.edges {
         degree[edge.a] += 1
         degree[edge.b] += 1
-        if edge.a == focus { nearby[edge.b] = true }
-        if edge.b == focus { nearby[edge.a] = true }
+        if edge.a == focus {
+            nearby[edge.b] = true
+            if !directions.is_empty() { directions[edge.b] = combine_direction(directions[edge.b], .Outgoing) }
+        }
+        if edge.b == focus {
+            nearby[edge.a] = true
+            incoming += 1
+            if !directions.is_empty() { directions[edge.a] = combine_direction(directions[edge.a], .Incoming) }
+        }
     }
 
     let limited = active.selected < n && active.depth != 0
@@ -98,5 +118,5 @@ pub fn project(g: Catalog, active: Active) -> Filter {
     } else { [] }
     let visible = Vec.from_fn(n) { i => !limited || parent[i] != NONE }
     let path = lens_path(parent, active.start)
-    Filter { visible, path, nearby, degree, related: related_groups(g.groups, active) }
+    Filter { visible, path, nearby, degree, directions, incoming, related: related_groups(g.groups, active) }
 }

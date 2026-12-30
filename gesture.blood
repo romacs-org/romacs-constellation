@@ -146,6 +146,7 @@ priv fn gesture_release(mut c: Controls, hit: u64, now: f64) -> u64 {
     if press.target is .Some(title) {
         c.pointer = .None
         c.active.hover = NONE
+        c.active.landmark = NONE
         c.active.selected = NONE
         c.active.browsing = title.index
         c.camera = .Explore(title.center, title.radius)
@@ -193,6 +194,7 @@ priv fn gesture_pointer(mut c: Controls, mut pos: Vec<Point>, books: [bool], fil
         gesture_clear(mut c)
         c.pointer = .None
         c.active.hover = NONE
+        c.active.landmark = NONE
         return NONE
     }
     let p = Point { x: data.x, y: data.y }
@@ -237,6 +239,7 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
     if kind == "leave" || kind == "cancel" || kind == "resize" {
         c.pointer = .None
         c.active.hover = NONE
+        c.active.landmark = NONE
     } else if kind == "pause" {
         c.active.paused = !c.active.paused
     } else if kind == "trace" {
@@ -357,10 +360,11 @@ pub fn follow(mut c: Controls, pos: Vec<Point>, books: [bool], filter: Filter, n
     c.view.arrival = 0.0
     let animating = gesture_advance(mut c, pos, filter, now)
     c.frame = .Some(now)
-    c.active.hover = match c.pointer {
-        .Some(p) if caption_at(c, p).is_some() => NONE,
-        .Some(p) => gesture_pick(c.view, p, pos, books, filter),
-        .None => NONE,
+    c.active.hover = NONE
+    c.active.landmark = NONE
+    if c.pointer is .Some(p) {
+        if caption_at(c, p) is .Some(title) { c.active.landmark = title.index }
+        else { c.active.hover = gesture_pick(c.view, p, pos, books, filter) }
     }
     animating
 }

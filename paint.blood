@@ -43,12 +43,17 @@ priv fn marker_radius(radius: f64, book: bool) -> f64 {
 
 priv const DIAMOND_AXIS: f64 = 0.7071
 priv const SELECTED_RING_GAP: f64 = 3.5
+priv const RING_EDGE: f64 = 1.25
 priv const EDGE_PAD: f64 = 0.6
 priv const OVERVIEW_DEGREE: u64 = 8
 priv const PICK_RADIUS: f64 = 12.0
 
 priv fn diamond_distance(dx: f64, dy: f64) -> f64 {
     (dx.abs() + dy.abs()) * DIAMOND_AXIS
+}
+
+priv fn marker_outline(degree: u64, zoom: f64) -> f64 {
+    if degree >= OVERVIEW_DEGREE { (2.0 - 2.0 * zoom).clamp(0.0, 1.25) } else { 0.0 }
 }
 
 priv fn marker_extent(radius: f64, book: bool) -> f64 {
@@ -131,8 +136,8 @@ priv fn ring(mut p: Vec<u8>, v: View, at: Point, r: f64, c: Ink, alpha: f64) {
         for x in bound(at.x - r - 2.0, v.w)..bound(at.x + r + 2.0, v.w) {
             let dx = x.to_f64() - at.x
             let d = ((dx * dx + dy * dy).sqrt() - r).abs()
-            if d < 1.25 {
-                blend(mut p, 4 * (y * v.w + x), c, alpha * std.num.min(1.0, 1.25 - d))
+            if d < RING_EDGE {
+                blend(mut p, 4 * (y * v.w + x), c, alpha * std.num.min(1.0, RING_EDGE - d))
             }
         }
     }
@@ -381,7 +386,7 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
         else if s.group != std.u16.MAX && v.zoom < 0.45 && !s.book && !s.active && s.path == NONE {
             0.64 + 0.36 * (degree / 30.0).min(1.0)
         } else { 1.0 }
-    let outline = if s.degree >= OVERVIEW_DEGREE { (2.0 - 2.0 * v.zoom).clamp(0.0, 1.25) } else { 0.0 }
+    let outline = marker_outline(s.degree, v.zoom)
     jewel(mut p, v, s.at, s.radius, s.book, core, alpha, halo, outline)
     if s.active || s.path != NONE {
         let c = if s.selected || (s.active && s.group != std.u16.MAX) { PEARL }
@@ -403,17 +408,17 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     }
     if active.browsing < stars.len() { stars[active.browsing].active = true }
     let bundle = active.depth == 0 && overview_scale(pos.len(), view) && !g.groups.id.is_empty()
-    let preview = bundle && group_preview(filter, active, view)
     if bundle {
-        if preview {
-            for s in mut stars { if filter.related[s.group.to_u64()] { s.dim = false } }
-        }
-        paint_bridges(mut pixels, view, g.groups, focus, preview)
+        let emphasis = if group_preview(filter, active, view) {
+            for s in mut stars { s.dim = !filter.related[s.group.to_u64()] }
+            BridgeEmphasis.Landmark(g.groups.id[active.landmark])
+        } else if focus != NONE { BridgeEmphasis.Dim } else { BridgeEmphasis.Rest }
+        paint_bridges(mut pixels, view, g.groups, emphasis)
     }
     for layer in 0..2 {
         for e in g.edges {
             if !filter.visible[e.a] || !filter.visible[e.b] { continue }
-            let incident = !preview && (e.a == focus || e.b == focus)
+            let incident = e.a == focus || e.b == focus
             if layer == 0 && bundle && stars[e.a].group != stars[e.b].group { continue }
             if (incident || (stars[e.a].path != NONE && stars[e.b].path != NONE)) == (layer == 1) {
                 connect(mut pixels, view, stars, e, incident, time)
@@ -441,8 +446,7 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     }
 }
 
-// Overview hover shows one stroke per pair. Selecting or tracing a note
-// restores individual directed links.
+// Group rings and promoted bridges belong only to landmark previews.
 priv const GROUP_RIM: f64 = 0.90
 
 priv fn group_center(area: Region, v: View) -> Point {
@@ -462,17 +466,20 @@ priv fn small_groups(mut p: Vec<u8>, v: View, g: Grouping) {
     }
 }
 
-priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64, preview: bool) {
-    let source = if focus == NONE { NONE } else { g.id[focus] }
-    if source == NONE { small_groups(mut p, v, g) }
-    if preview {
-        let area = g.regions[source]
-        let at = group_center(area, v)
-        let r = area.radius * v.zoom * GROUP_RIM
-        let color = note_ink(area.hue.to_u8())
-        jewel(mut p, v, at, r.clamp(9.0, 40.0), false, color, 0.14, 0.42, 0.0)
-        if r >= 5.0 { ring(mut p, v, at, r, tint(color, PEARL, 0.35), 0.95) }
-    }
+@derive(Copy)
+priv enum BridgeEmphasis { Rest, Dim, Landmark(u64) }
+
+priv fn highlight_region(mut p: Vec<u8>, v: View, area: Region) {
+    let at = group_center(area, v)
+    let r = area.radius * v.zoom * GROUP_RIM
+    let color = note_ink(area.hue.to_u8())
+    jewel(mut p, v, at, r.clamp(9.0, 40.0), false, color, 0.14, 0.42, 0.0)
+    if r >= 5.0 { ring(mut p, v, at, r, tint(color, PEARL, 0.35), 0.95) }
+}
+
+priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmphasis) {
+    if emphasis is .Rest { small_groups(mut p, v, g) }
+    if emphasis is .Landmark(source) { highlight_region(mut p, v, g.regions[source]) }
     for link in g.bridges {
         let a = g.regions[link.a]
         let b = g.regions[link.b]
@@ -481,19 +488,19 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, focus: u64, preview:
         let length = (dx * dx + dy * dy).sqrt()
         if length < 1.0 { continue }
         let origin = group_center(a, v)
-        let related = source == link.a || source == link.b
         let ink = tint(note_ink(a.hue.to_u8()), note_ink(b.hue.to_u8()), 0.5)
-        let gain = if related { 1.65 } else if focus != NONE { 0.36 }
-                   else if link.weight == 1 { 0.25 } else { 0.52 }
-        let weight = (0.105 + 0.10 * link.weight.to_f64().ln()).min(0.52) * gain
-        if preview { weight = if related { weight.max(0.60) } else { weight * 0.4 } }
-        if preview && related {
+        let base = (0.105 + 0.10 * link.weight.to_f64().ln()).min(0.52)
+        let weight = base * if link.weight == 1 { 0.25 } else { 0.52 }
+        if !(emphasis is .Rest) { weight = base * 0.15 }
+        let lit = false
+        if emphasis is .Landmark(source) && (source == link.a || source == link.b) {
+            lit = true
+            weight = (base * 1.65).max(0.60)
             let dest = if source == link.a { b } else { a }
             let at = group_center(dest, v)
             let r = dest.radius * v.zoom * GROUP_RIM
             if r >= 5.0 { ring(mut p, v, at, r, note_ink(dest.hue.to_u8()), 0.44) }
         }
-        let lit = preview && related
         let rim = if lit { GROUP_RIM } else { 0.46 }
         let cap = if lit { 1.0 } else { 0.4 }
         let begin = (a.radius * v.zoom * rim / length).min(cap)

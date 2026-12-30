@@ -54,6 +54,7 @@ priv fn region_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Ve
             let rect = LabelRect { x, y, w: size.w, h: size.h }
             if !label_inside(rect, v, avoid.inset) || !label_clear(rect, taken) ||
                !label_clear(rect, avoid.markers) || !region_clear(rect, avoid.groups, item) { continue }
+            if item.pinned && !label_clear(rect, avoid.preferred) { continue }
             let stem = LabelRect { x: item.x + dx * radius / d, y: item.y + dy * radius / d,
                                    w: dx * extra / d, h: dy * extra / d }
             let bounds = stem_bounds(stem)
@@ -104,7 +105,7 @@ priv fn landmark_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filte
             obstacles.push(stem_bounds(plan.caption.stem))
         }
         let status = label_readout(b, g, v, a, f, obstacles, trace, hint)
-        if status.is_some() { return status }
+        if status.is_some() || group_preview(f, a, v) { return status }
     }
     label_readout(b, g, v, a, f, taken, trace, hint)
 }
@@ -117,28 +118,37 @@ priv fn landmark_line(b: LabelBrush, item: LabelCandidate, line: LabelRect) need
     LabelText.stroke(b.c)
 }
 
-// Aim for the nearest free side of the group, keeping the stem attached
-// to the same axis as the hovered note. A dragged note may be outside it.
-priv fn preview_caption(g: Catalog, v: View, t: LabelTitle, avoid: Vec<LabelRect>,
-                        obstacles: LabelObstacles) -> Option<Caption> {
-    let area = g.groups.regions[g.groups.id[t.item.index]]
-    let x = (area.center.x - v.center.x) * v.zoom + 0.5 * v.w.to_f64() - t.item.x.to_f64()
-    let y = (area.center.y - v.center.y) * v.zoom + 0.5 * v.h.to_f64() - t.item.y.to_f64()
-    let available = area.radius * v.zoom * GROUP_RIM - (x*x + y*y).sqrt()
+priv fn marker_caption(g: Catalog, v: View, t: LabelTitle, avoid: Vec<LabelRect>,
+                       obstacles: LabelObstacles) -> Option<Caption> {
     let anchor = t.item
-    anchor.cluster = std.num.max(t.gap, available.to_i32())
-    region_caption(anchor, t.size, v, avoid, obstacles)
+    anchor.cluster = t.gap + 3
+    if t.item.pinned {
+        let area = g.groups.regions[g.groups.id[t.item.index]]
+        let center = group_center(area, v)
+        let x = center.x - t.item.x.to_f64()
+        let y = center.y - t.item.y.to_f64()
+        let available = area.radius * v.zoom * GROUP_RIM - (x*x + y*y).sqrt()
+        anchor.cluster = std.num.max(t.gap, available.to_i32())
+    }
+    anchor.pinned = true
+    let choice = region_caption(anchor, t.size, v, avoid, obstacles)
+    if choice.is_some() || t.item.pinned { return choice }
+    // A named endpoint can cover dim dots when there is no clear patch.
+    let clear = LabelObstacles { markers: [], groups: [], occupied: [], inset: obstacles.inset,
+                                 preferred: obstacles.preferred.clone() }
+    region_caption(anchor, t.size, v, avoid, clear)
 }
 
 priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLandmark>,
-                       mut taken: Vec<LabelRect>, mut map: Vec<Landmark>) needs { LabelText } {
+                       margins: Vec<LabelRect>, mut taken: Vec<LabelRect>, mut map: Vec<Landmark>) needs { LabelText } {
     for plan in plans {
         let item = plan.item
         let rect = plan.caption.rect
         let line = plan.caption.stem
-        if !label_clear(rect, taken) || !label_clear(stem_bounds(line), taken) { continue }
+        if !label_clear(rect, taken) { continue }
         let .Some(t) = label_measure(b, g, v, item, 0) else { continue }
-        landmark_line(b, item, line)
+        let stem = stem_bounds(line)
+        if label_clear(stem, taken) && label_clear(stem, margins) { landmark_line(b, item, line) }
         label_draw(b.c, b.l, item, rect, t.ink, g.books[item.index])
         let area = g.groups.regions[g.groups.id[item.index]]
         map.push(Landmark { index: item.index, rect, center: area.center, radius: area.radius })
@@ -160,17 +170,47 @@ priv fn linked_groups(f: Filter) -> str {
 }
 
 priv fn group_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
-    let area = g.groups.regions[g.groups.id[a.hover]]
-    let groups = linked_groups(f)
-    let status = groups.clone()
+    let area = g.groups.regions[g.groups.id[a.landmark]]
+    let status = linked_groups(f)
     if full {
-        let n = f.degree[a.hover]
-        let links = if n == 1 { "1 link" } else { "$n links" }
-        let subject = item_links(links, g.books[a.hover])
         let size = if area.size == 1 { "1 item" } else { "${area.size} items" }
-        status = "${g.names[area.leader]}   ·   $size   ·   $groups     /     Click for $subject"
+        status = "${g.names[area.leader]}   ·   $size   ·   $status     /     Click to zoom"
     }
     if a.paused { "$status   ·   Paused" } else { status }
+}
+
+priv fn marker_preview(g: Catalog, a: Active, v: View) -> bool {
+    !g.groups.id.is_empty() && overview_scale(g.names.len(), v) &&
+        a.hover < g.names.len() && a.start == NONE && a.depth == 0
+}
+
+priv fn marker_name(g: Catalog, i: u64) -> str {
+    let kind = if g.books[i] { "Library" } else { "Note" }
+    "$kind   ${g.names[i]}"
+}
+
+priv fn marker_count(f: Filter, i: u64) -> str {
+    let n = f.degree[i]
+    let links = if n == 1 { "1 link" } else { "$n links" }
+    "$links   ·   ${f.incoming} in   ·   ${n - f.incoming} out"
+}
+
+priv fn marker_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
+    let title = if full { marker_name(g, a.hover) } else if g.books[a.hover] { "Library" } else { "Note" }
+    let counts = marker_count(f, a.hover)
+    let pause = if a.paused { "   ·   Paused" } else { "" }
+    "$title   ·   $counts$pause"
+}
+
+priv fn endpoint_name(g: Catalog, i: u64, direction: Direction) -> str {
+    let prefix = match direction {
+        .Incoming => "From",
+        .Outgoing => "To",
+        .Both => "Both ways",
+        .None => "",
+    }
+    let title = if g.books[i] { "Library   ${g.names[i]}" } else { g.names[i] }
+    "$prefix   $title"
 }
 
 // In a group with several major references, face their names away from
@@ -198,17 +238,12 @@ priv fn side_caption(t: LabelTitle, v: View, taken: Vec<LabelRect>, avoid: Vec<L
     .Some(Caption { rect: r, stem })
 }
 
-
-// The first row names the item a click will select. The group count
-// below explains the rings. Keep the compact title in tight views.
 priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filter,
                      taken: Vec<LabelRect>, obstacles: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
     let i = t.item.index
     let area = g.groups.regions[g.groups.id[i]]
-    let kind = if g.books[i] { "Library" } else { "Note" }
-    let top = "$kind   ${g.names[i]}"
-    let bottom = if area.leader == i { linked_groups(f) }
-                 else { "${g.names[area.leader]}   /   ${linked_groups(f)}" }
+    let top = marker_name(g, i)
+    let bottom = "${f.incoming} incoming   ·   ${f.degree[i] - f.incoming} outgoing"
     let l = label_layout(b.c)
     defer LabelText.unref(l)
     LabelText.ellipsis(l, 2)
@@ -220,13 +255,13 @@ priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filte
     let lower = label_shape(l, bottom, width)
     title.size = LabelRect { w: std.num.max(upper.w, lower.w) + 24, h: upper.h + lower.h + 12 }
     let r = LabelRect {}
-    if preview_caption(g, v, title, taken, obstacles) is .Some(choice) {
+    if marker_caption(g, v, title, taken, obstacles) is .Some(choice) {
         r = choice.rect
         landmark_line(b, t.item, choice.stem)
     } else {
         let .Some(nearby) = label_anchors(t.item, title.size, t.gap, v, taken, obstacles.markers,
                                          obstacles.inset, obstacles.occupied) else { return .None }
-        if label_crowding(nearby, v, obstacles.occupied) > 2 { return .None }
+        if !label_clear(nearby, obstacles.preferred) || label_crowding(nearby, v, obstacles.occupied) > 2 { return .None }
         r = nearby
     }
     LabelText.color(b.c, 0.02, 0.055, 0.105, 0.98)

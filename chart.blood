@@ -33,7 +33,8 @@ priv fn chart_init(mut chart: Chart, move g: Catalog, w: u64, h: u64) {
 priv fn refilter(mut chart: Chart, old: Active, now: f64) {
     let a = chart.camera.active
     if old.paused != a.paused { chart.pulse_at = now }
-    if old.selected != a.selected || old.hover != a.hover || old.start != a.start || old.depth != a.depth {
+    if old.selected != a.selected || old.hover != a.hover || old.landmark != a.landmark ||
+       old.start != a.start || old.depth != a.depth {
         let next = project(chart.g, a)
         // The visible set and its positions must change together. The old
         // layout is still on screen during a double-click or held press.
