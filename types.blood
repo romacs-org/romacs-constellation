@@ -16,6 +16,7 @@ pub struct Point { pub x: f64 = 0.0, pub y: f64 = 0.0 }
 @derive(Copy)
 pub struct View {
     priv traveling: bool = false,
+    priv arrival: f64 = 0.0,
     pub w: u64 = 1000, pub h: u64 = 680,
     pub center: Point = Point {}, pub zoom: f64 = 1.0,
 }

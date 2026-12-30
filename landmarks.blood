@@ -73,7 +73,7 @@ priv fn plan_landmarks(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandi
     if g.groups.id.is_empty() || !overview_scale(g.names.len(), v) { return plans }
     let reserved = hubs.clone()
     for item in items {
-        if !item.landmark { continue }
+        if !item.landmark || item.opacity < 0.12 { continue }
         let .Some(t) = label_measure(b, g, v, item, 0) else { continue }
         let .Some(caption) = region_caption(item, t.size, v, reserved, avoid) else { continue }
         reserved.push(caption.rect)
@@ -99,7 +99,7 @@ priv fn landmark_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filte
 }
 
 priv fn landmark_line(b: LabelBrush, item: LabelCandidate, line: LabelRect) needs { LabelText } {
-    label_color(b.c, item.tone, 1.0)
+    label_color(b.c, item.tone, item.opacity)
     LabelText.weight(b.c, 2.0)
     LabelText.at(b.c, line.x.to_f64(), line.y.to_f64())
     LabelText.line(b.c, (line.x + line.w).to_f64(), (line.y + line.h).to_f64())
@@ -113,7 +113,7 @@ priv fn preview_caption(g: Catalog, v: View, t: LabelTitle, avoid: Vec<LabelRect
     let area = g.groups.regions[g.groups.id[t.item.index]]
     let x = (area.center.x - v.center.x) * v.zoom + 0.5 * v.w.to_f64() - t.item.x.to_f64()
     let y = (area.center.y - v.center.y) * v.zoom + 0.5 * v.h.to_f64() - t.item.y.to_f64()
-    let available = area.radius * v.zoom * 0.90 - (x*x + y*y).sqrt()
+    let available = area.radius * v.zoom * GROUP_RIM - (x*x + y*y).sqrt()
     let anchor = t.item
     anchor.cluster = std.num.max(t.gap, available.to_i32())
     region_caption(anchor, t.size, v, avoid, obstacles)

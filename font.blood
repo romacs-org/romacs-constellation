@@ -16,6 +16,7 @@ priv struct LabelCandidate {
     on_path: bool = false,
     tone: u8 = 0,
     landmark: bool = false,
+    opacity: f64 = 1.0,
 }
 
 priv struct LabelCell {
@@ -143,7 +144,8 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         }
         let rank = label_rank(i, a, f)
         let area = if g.groups.id.is_empty() { Region {} } else { g.groups.regions[g.groups.id[i]] }
-        let representative = regional && i == area.leader && area.size >= 8
+        let representative = regional && i == area.leader && area.size >= 8 &&
+                             (!v.traveling || v.arrival > 0.0)
         let landmark = representative && !pinned
         if landmark { rank = HUB_RANK + area.size }
         // With just a few neighbors, each endpoint gets a title attempt
@@ -158,7 +160,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
                 hubs.push(label_marker(at, gap))
             }
         }
-        if mapped && v.traveling && !pinned { continue }
+        if mapped && v.traveling && !pinned && !landmark { continue }
         if mapped && a.browsing < pos.len() && !pinned && !regional &&
            g.groups.id[a.browsing] != g.groups.id[i] && !f.nearby[i] { continue }
         if regional && !pinned && !landmark { continue }
@@ -184,7 +186,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         if rank >= HUB_RANK { result.push(item) }
         if pinned {
             pins += 1
-            if representative && !v.traveling {
+            if representative {
                 let caption = item
                 caption.pinned = false
                 caption.landmark = true
@@ -207,7 +209,10 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
             if preview { item.dim = !f.related[g.groups.id[item.index]] }
             item.x = ((area.center.x - v.center.x) * v.zoom + v.w.to_f64() * 0.5).round().to_i32()
             item.y = ((area.center.y - v.center.y) * v.zoom + v.h.to_f64() * 0.5).round().to_i32()
-            item.cluster = (area.radius * v.zoom * 0.90).to_i32()
+            item.cluster = (area.radius * v.zoom * GROUP_RIM).to_i32()
+            if v.traveling {
+                item.opacity = if area.size >= 50 { v.arrival } else { v.arrival * v.arrival }
+            }
         }
     } else if overview { label_clusters(mut titles, g.edges, pos, v, f) }
     LabelSelection { titles, active_obstacles: hubs, occupied }
@@ -434,15 +439,15 @@ priv fn label_draw(c: LabelContext, l: LabelLayout, item: LabelCandidate, box_re
         LabelText.color(c, 0.96, 0.99, 1.0, 1.0)
     } else {
         if item.backed {
-            LabelText.color(c, 0.01, 0.035, 0.07, if item.landmark { 0.95 } else { 0.78 })
+            LabelText.color(c, 0.01, 0.035, 0.07, if item.landmark { 0.95 * item.opacity } else { 0.78 })
             label_background(c, box_rect)
         }
         LabelText.at(c, x, y + 1.0)
-        LabelText.color(c, 0.01, 0.035, 0.07, 0.94)
+        LabelText.color(c, 0.01, 0.035, 0.07, 0.94 * item.opacity)
         LabelText.show(c, l)
         let alpha = if item.dim { 0.38 } else { 1.0 }
         if item.landmark {
-            label_color(c, item.tone, if item.dim { 0.86 } else { 1.0 })
+            label_color(c, item.tone, item.opacity * if item.dim { 0.68 } else { 1.0 })
             let tip = (box_rect.x + box_rect.w - 10).to_f64()
             let middle = (box_rect.y + box_rect.h / 2).to_f64()
             LabelText.weight(c, 1.5)

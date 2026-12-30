@@ -610,3 +610,45 @@ test "the persistent group ring leaves room for a short incoming arrow during ho
         assert pixels[4 * (y * v.w + 110) + 1] > 140
     }
 }
+
+test "group previews outline destinations but not a group crossed on the way" {
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let g = Grouping { id: [0, 1, 2],
+        regions: [Region { center: Point { x: -1000.0 }, radius: 250.0 },
+                  Region { center: Point { x: 1000.0 }, radius: 250.0 }, Region { radius: 250.0 }],
+        bridges: [Bridge { a: 0, b: 1, weight: 1 }] }
+    for hovered in [0u64, 1] {
+        let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+        paint_bridges(mut p, v, g, hovered, true)
+        for x in [200u64, 600] { assert p[4 * (v.w * 155 + x) + 1] > 60 }
+        assert p[4 * (v.w * 155 + 400) + 1] == 0
+    }
+}
+
+test "a mapped hub with many spokes keeps its wings brighter than the thin shaft" {
+    let v = View { w: 200, h: 120, zoom: 1.0 }
+    let c = shared_hubs()
+    let pos = Vec.filled(c.g.names.len(), Point {})
+    pos[5] = Point { x: -90.0 }
+    let f = project(c.g, Active { selected: 0 })
+    let stars = constellation(pos, c.g, v, f, 0, 0)
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    arrow(mut p, v, stars[5], stars[0], MINT, 0.0, false)
+    let peak = 0u8
+    for x in 20..80 { peak = std.num.max(peak, p[4 * (v.w * 62 + x) + 1]) }
+    assert peak > 65
+    assert p[4 * (v.w * 60 + 22) + 1] < 60
+}
+
+test "returning close to overview reveals landmarks before the camera stops" {
+    let c = shared_at(720, 440)
+    c.camera.view.zoom *= 1.02
+    let _ = interact(mut c, "global", Input {}, 6.0)
+    advance(mut c, 6.01)
+    assert c.dirty && c.camera.view.zoom < 0.45
+    provide { LabelText } { draw_chart(mut c) }
+    assert !c.camera.captions.is_empty()
+    advance(mut c, 7.0)
+    provide { LabelText } { draw_chart(mut c) }
+    assert !c.dirty && !c.camera.captions.is_empty()
+}

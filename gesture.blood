@@ -330,6 +330,11 @@ priv fn gesture_ease(mut c: Controls, goal: View, elapsed: f64) -> bool {
         return false
     }
     c.view.center = Point { x, y }
+    if c.camera is .Refit {
+        // Fade landmarks as the last few pixels of pan and zoom settle.
+        let remaining = error * zoom + (zoom / goal.zoom - 1.0).abs() * span
+        c.view.arrival = 1.0 - (remaining / 40.0).min(1.0).sqrt()
+    }
     if c.camera is .Fit { c.view.zoom = gesture_contain(c.view, goal) }
     true
 }
@@ -349,6 +354,7 @@ priv fn gesture_advance(mut c: Controls, pos: Vec<Point>, filter: Filter, now: f
 
 pub fn follow(mut c: Controls, pos: Vec<Point>, books: [bool], filter: Filter, now: f64) -> bool {
     if !gesture_validate(mut c.view) { return false }
+    c.view.arrival = 0.0
     let animating = gesture_advance(mut c, pos, filter, now)
     c.frame = .Some(now)
     c.active.hover = match c.pointer {
