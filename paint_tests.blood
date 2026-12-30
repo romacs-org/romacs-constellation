@@ -81,3 +81,61 @@ test "a zero length edge between distinct nodes draws no loop" {
     paint(mut linked, g, pos, v, Active {}, f, 0.0)
     for i in 0..linked.len() { assert linked[i] == baseline[i] }
 }
+
+test "degree scale stays progressive at overview and bounded at maximum zoom" {
+    assert (star_radius(0, 1.0) - 2.0).abs() < 0.2
+    assert (star_radius(8, 1.0) - 5.0).abs() < 0.4
+    assert (star_radius(36, 1.0) - 8.0).abs() < 0.3
+    assert (star_radius(283, 1.0) - 12.0).abs() < 0.3
+    for z in [0.000001f64, 1.0, 16.0] {
+        let scale = star_radius(0, z) / 2.0
+        for d in 1..284 {
+            let step = star_radius(d, z) - star_radius(d - 1, z)
+            assert step > 0.0 && step < scale
+        }
+        assert star_radius(50, z) - star_radius(36, z) > 0.3
+        assert star_radius(283, z) - star_radius(50, z) > 1.5
+        let limit = star_radius(std.u64.MAX, z)
+        assert limit >= star_radius(283, z) && limit <= 24.0
+    }
+}
+
+priv fn degree_pixels(d: u64, zoom: f64, book: bool, a: Active) -> Vec<u8> {
+    let v = View { w: 128, h: 128, zoom }
+    let g = Catalog { names: ["A"], books: [book], edges: [] }
+    let f = Filter { visible: [true], nearby: [true], degree: [d], path: [] }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut pixels, g, [Point {}], v, a, f, 0.0)
+    pixels
+}
+
+test "degree glow separates quiet stars and hubs at overview without a selection rim" {
+    let center = 4u64 * (64 * 128 + 64)
+    let last = 0u8
+    for d in [0u64, 1, 2, 3, 8, 11] {
+        let p = degree_pixels(d, 0.1, false, Active {})
+        assert p[center + 1] > 140
+        assert p[center + 4 * 2 + 1] > last
+        last = p[center + 4 * 2 + 1]
+    }
+    let small = degree_pixels(36, 0.1, false, Active {})
+    let medium = degree_pixels(50, 0.1, false, Active {})
+    let large = degree_pixels(283, 0.1, false, Active {})
+    let i = center + 4 * 5 + 1
+    assert medium[i] > small[i] + 20
+    assert large[i] > medium[i] + 60
+    assert large[i + 8] > large[i + 16] && large[i + 16] > large[i + 28]
+    assert large[i + 16] < 130
+}
+
+test "degree rings and arrow wings clear large diamond tips" {
+    let v = View { w: 256, h: 128, zoom: 16.0 }
+    let g = Catalog { names: ["A", "B"], books: [false, true], edges: [Edge { a: 0, b: 1 }] }
+    let f = Filter { visible: [true, true], nearby: [true, true], degree: [1, 283], path: [] }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut pixels, g, [Point { x: -6.0 }, Point { x: 3.0 }], v, Active { selected: 1 }, f, 0.0)
+    let at = 4u64 * (64 * v.w + 176)
+    assert pixels[at + 4 * 28] < 110 && pixels[at + 4 * 28 + 2] > 230
+    assert pixels[at + 4 * 32] > 175
+    assert pixels[at - 4 * 40 + 2 * 4 * v.w + 1] > 140
+}

@@ -253,3 +253,31 @@ test "gesture single local click refits after the window unless overridden" {
     assert follow(mut fit, pos, [], all, 0.15)
     assert fit.view.center.x > 0.0
 }
+
+test "degree picking follows the nearest solid circle and diamond beyond twelve pixels" {
+    let v = View { w: 256, h: 256, zoom: 16.0 }
+    let pos: Vec<Point> = [Point {}, Point { x: 2.25 }]
+    let f = Filter { visible: [true, true], path: [], nearby: [], degree: [283, 283] }
+    let p = Point { x: 0.5 + 19.0 / 256.0, y: 0.5 }
+    assert gesture_pick(v, p, pos, [true, false], f) == 1
+    f.visible[1] = false
+    assert gesture_pick(v, p, pos, [false, false], f) == 0
+    assert gesture_pick(v, Point { x: 0.5, y: 0.61 }, pos, [true, false], f) == 0
+    assert gesture_pick(v, Point { x: 0.59, y: 0.5 }, pos, [false, false], f) == NONE
+    assert gesture_pick(v, Point { x: 0.56, y: 0.56 }, pos, [true, false], f) == NONE
+    assert gesture_pick(v, Point { x: 0.5, y: 0.62 }, pos, [true, false], f) == NONE
+}
+
+test "degree picking respects the minimum and the extreme marker bound" {
+    let v = View { w: 256, h: 256, zoom: 0.000001 }
+    let f = Filter { visible: [true], path: [], nearby: [], degree: [std.u64.MAX] }
+    assert gesture_pick(v, Point { x: 0.546, y: 0.5 }, [Point {}], [false], f) == 0
+    assert gesture_pick(v, Point { x: 0.547, y: 0.5 }, [Point {}], [true], f) == NONE
+    v.zoom = 16.0
+    for book in [false, true] {
+        let reach = pick_reach(marker_radius(star_radius(std.u64.MAX, v.zoom), book), book)
+        assert reach > 20.0 && reach < 36.0
+        assert gesture_pick(v, Point { x: 0.5 + (reach - 0.1) / 256.0, y: 0.5 }, [Point {}], [book], f) == 0
+        assert gesture_pick(v, Point { x: 0.5 + (reach + 0.1) / 256.0, y: 0.5 }, [Point {}], [book], f) == NONE
+    }
+}
