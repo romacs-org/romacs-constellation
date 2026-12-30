@@ -14,6 +14,9 @@ priv enum GestureCamera {
 @derive(Copy)
 priv enum TitleHit { Group(Landmark), Link(LinkTitle) }
 
+@derive(Copy)
+priv enum LastClick { Marker(u64), Link(Point) }
+
 priv struct GesturePress {
     priv at: Point,
     priv node: u64,
@@ -32,7 +35,7 @@ pub struct Controls {
     priv captions: Vec<Landmark> = [],
     priv links: Vec<LinkTitle> = [],
     priv press: Option<GesturePress> = .None,
-    priv clicked: u64 = NONE,
+    priv clicked: Option<LastClick> = .None,
     priv clicked_at: f64 = 0.0,
     priv camera: GestureCamera = .Fit,
     priv frame: Option<f64> = .None,
@@ -40,6 +43,7 @@ pub struct Controls {
 
 priv const GESTURE_MIN_ZOOM: f64 = 0.000001
 priv const GESTURE_MAX_ZOOM: f64 = 16.0
+priv const GESTURE_SLOP_SQUARED: f64 = 16.0
 priv const GESTURE_DOUBLE_CLICK: f64 = 0.35
 
 priv fn gesture_size(w: u64, h: u64) -> bool {
@@ -111,20 +115,20 @@ priv fn gesture_pick(v: View, p: Point, pos: Vec<Point>, books: [bool], filter: 
 priv fn gesture_clear(mut c: Controls) {
     c.press = .None
     c.pin = NONE
-    c.clicked = NONE
+    c.clicked = .None
 }
 
 priv fn gesture_drag(mut c: Controls, mut pos: Vec<Point>, p: Point, filter: Filter) {
     let .Some(press) = c.press else { return }
     let dx = (p.x - press.at.x) * c.view.w.to_f64()
     let dy = (p.y - press.at.y) * c.view.h.to_f64()
-    if !press.dragging && dx * dx + dy * dy < 16.0 { return }
+    if !press.dragging && dx * dx + dy * dy < GESTURE_SLOP_SQUARED { return }
     c.active.browsing = NONE
     press.dragging = true
     let node = press.node
     let origin = press.origin
     c.press = .Some(press)
-    c.clicked = NONE
+    c.clicked = .None
     c.camera = .Fixed
     if node == NONE {
         c.view.center = Point {
@@ -154,6 +158,8 @@ priv fn activate_title(mut c: Controls, target: TitleHit, now: f64) {
             let .Some(p) = c.pointer else { return }
             let .Some(.Link(end)) = caption_at(c, p) else { return }
             if end.source != link.source || end.index != link.index { return }
+            c.clicked = .Some(LastClick.Link(p))
+            c.clicked_at = now
             c.active.selected = link.index
             c.active.browsing = NONE
             if c.camera is .Focus(_) { c.camera = .Fixed }
@@ -171,12 +177,29 @@ priv fn activate_title(mut c: Controls, target: TitleHit, now: f64) {
     c.links = []
 }
 
+// A label vanishes on the first click. Keep the second release on its
+// destination, even when the new scene exposes another marker there.
+priv fn same_click(v: View, a: Point, b: Point) -> bool {
+    let dx = (a.x - b.x) * v.w.to_f64()
+    let dy = (a.y - b.y) * v.h.to_f64()
+    dx * dx + dy * dy < GESTURE_SLOP_SQUARED
+}
+
 priv fn gesture_release(mut c: Controls, hit: u64, now: f64) -> u64 {
     let previous = c.clicked
     let held = c.press
     gesture_clear(mut c)
     let .Some(press) = held else { return NONE }
     if press.dragging { return NONE }
+    let repeat = now >= c.clicked_at && now <= c.clicked_at + GESTURE_DOUBLE_CLICK
+    if previous is .Some(.Link(at)) {
+        if repeat && same_click(c.view, at, press.at) {
+            c.pointer = .None
+            c.active.hover = NONE
+            c.active.landmark = NONE
+            return c.active.selected
+        }
+    }
     if press.target is .Some(target) {
         activate_title(mut c, target, now)
         return NONE
@@ -195,10 +218,10 @@ priv fn gesture_release(mut c: Controls, hit: u64, now: f64) -> u64 {
         if c.active.depth != 0 { c.camera = .DelayedRefit(now + GESTURE_DOUBLE_CLICK) }
         else if c.camera is .Focus(_) { c.camera = .Fixed }
     }
-    if previous == hit && now >= c.clicked_at && now <= c.clicked_at + GESTURE_DOUBLE_CLICK {
-        return hit
+    if previous is .Some(.Marker(i)) {
+        if repeat && i == hit { return hit }
     }
-    c.clicked = hit
+    c.clicked = .Some(LastClick.Marker(hit))
     c.clicked_at = now
     NONE
 }
@@ -263,7 +286,7 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
     }
     let selected = c.active.selected
     gesture_clear(mut c)
-    if kind != "pause" { c.links = [] }
+    if kind != "pause" && kind != "open" && kind != "fit" { c.links = [] }
     if kind != "leave" && kind != "cancel" && kind != "pause" { c.captions = [] }
     if kind == "leave" || kind == "cancel" || kind == "resize" {
         c.pointer = .None
@@ -390,7 +413,11 @@ pub fn follow(mut c: Controls, pos: Vec<Point>, books: [bool], filter: Filter, n
     let animating = gesture_advance(mut c, pos, filter, now)
     c.frame = .Some(now)
     c.active.landmark = NONE
-    if c.pointer is .Some(p) {
+    // Pin the selected route while crossing other markers to reach a
+    // displayed link. Clicks still pick any exposed marker directly.
+    if !c.links.is_empty() && c.links[0].source == c.active.selected {
+        c.active.hover = NONE
+    } else if c.pointer is .Some(p) {
         match caption_at(c, p) {
             .Some(.Group(title)) => { c.active.hover = NONE; c.active.landmark = title.index },
             // Keep the source active while crossing its label, even over another dot.

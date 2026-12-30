@@ -70,8 +70,10 @@ links to. **Both ways** means each links to the other. In smaller maps,
 closer views and traces, follow the arrowheads. To see a crowded
 neighborhood on its own, click the marker and press `1`.
 
-Click your starting marker to keep its links visible. Click a **From**
-label to select the note that links back, then press `RET` to open it.
+Click your starting marker before moving to a label. This keeps the
+named links in place while you cross other notes. Double-click a
+**From** label to open the note that links back, or click it once
+and press `RET`.
 Find the link to your starting note and read the surrounding passage.
 Does it change how you think about the idea?
 
