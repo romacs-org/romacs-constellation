@@ -28,6 +28,12 @@ test "a previewed group link passes a third group without a break" {
     }
 }
 
+priv fn strip_ink(p: Vec<u8>, v: View, x: u64) -> u64 {
+    let sum = 0u64
+    for col in x..(x + 20) { for y in 280..320 { sum += green_at(p, v, col, y).to_u64() } }
+    sum
+}
+
 // Hub 400 has no link to either end and sits right between them.
 priv fn blocked_chart(reverse: bool) -> Chart {
     let c = paths_chart(reverse)
@@ -45,11 +51,19 @@ test "a note link passes an unrelated hub in both directions and from both ends"
             let p = paths_paint(c, a)
             assert green_at(p, v, 374, 300) < 60 && green_at(p, v, 396, 300) < 60
             for x in 230..530 { assert green_at(p, v, x, row_peak(p, v, x, 240, 120)) > 120 }
-            // The head hugs the shaft on the destination's side only.
-            let near = row_peak(p, v, 516, 280, 40)
-            let far = row_peak(p, v, 254, 280, 40)
-            assert near == far
         }
+    }
+}
+
+test "a bent link moves its arrowhead to the other end when reversed" {
+    for hover in [241u64, 321] {
+        let a = Active { hover, paused: true }
+        let v = View { w: 1100 }
+        let p = paths_paint(blocked_chart(false), a)
+        let q = paths_paint(blocked_chart(true), a)
+        assert green_at(p, v, 374, 300) < 60
+        assert strip_ink(p, v, 528) > strip_ink(q, v, 528) + 400
+        assert strip_ink(q, v, 222) > strip_ink(p, v, 222) + 400
     }
 }
 
@@ -76,6 +90,35 @@ test "only the strongest group links step forward at rest" {
 }
 
 // Helpers from here on.
+test "the heads of twelve incoming links stay on a bent one" {
+    let c = shared_hubs()
+    let v = View { w: 1100, h: 600, zoom: 0.2 }
+    c.g.books[719] = true
+    c.g.edges = c.g.edges.filter { e => e.a != 719 && e.b != 719 }
+    let pos = Vec.filled(c.g.names.len(), Point { y: 4500.0 })
+    pos[719] = Point {}
+    pos[400] = Point { x: -825.0 }
+    for i in 0..12 {
+        c.g.edges.push(Edge { a: 401 + i, b: 719 })
+        pos[401 + i] = if i == 0 { Point { x: -1650.0 } } else { Point { x: 1200.0, y: -1000.0 + 180.0 * i.to_f64() } }
+    }
+    let a = Active { hover: 719, paused: true }
+    let f = project(c.g, a)
+    assert f.incoming == 12 && f.degree[400] >= 50
+    let p = visibility_paint(c, pos, v, a)
+    let stars = constellation(pos, c.g, v, f, 719, NONE)
+    let path = direct_path(stars[401].at, stars[719].at, Edge { a: 401, b: 719 }, direct_discs(c.g, pos, v, f, a, 719), v)
+    assert path.len() > 2
+    // Between the hub and the ring only this link outshines the background stars.
+    for x in 410..520 {
+        for y in 240..360 {
+            if green_at(p, v, x, y) < 125 { continue }
+            let near = Disc { id: 0, at: Point { x: x.to_f64(), y: y.to_f64() }, radius: 6.5 }
+            assert path_crosses(path, near, 0.0)
+        }
+    }
+}
+
 test "a link with nothing in its way or no way around stays straight" {
     let v = View { w: 800, h: 400 }
     let a = Point { x: 100.0, y: 200.0 }

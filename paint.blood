@@ -292,10 +292,8 @@ priv fn bold_head(shaft: f64) -> f64 {
 }
 
 priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
-                  shaft: f64, trail: bool, bold: bool, emphasis: f64) {
+                  shaft: f64, crowded: bool, bold: bool, emphasis: f64) {
     let room = (shaft - HEAD_SPACE).max(0.0)
-    // Each wing pair needs about six pixels of circumference at the tip.
-    let crowded = !trail && b.incoming.to_f64() > end
     // A fixed fraction draws the shape of the viewport around a busy hub.
     // Vary it by direction so the heads stay still while panning.
     let fraction = if !crowded { 0.0 } else if b.group != std.u16.MAX && b.incoming > 48 {
@@ -344,7 +342,10 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
         shaft = len - arrow_clearance(a, true) - end_gap
     }
     if shaft >= 2.5 {
-        arrowhead(mut p, v, b, u, c, end_gap, shaft, trail, bold,
+        // Each wing pair needs about six pixels of circumference at the tip.
+        // A head can only move back along a straight shaft.
+        let crowded = !trail && path.len() == 2 && b.incoming.to_f64() > end_gap
+        arrowhead(mut p, v, b, u, c, end_gap, shaft, crowded, bold,
                   if a.group == std.u16.MAX { 1.0 } else { (alpha * 2.0).clamp(0.56, 1.0) })
     }
     let start = marker_extent(a.radius, a.book).max(inset_a)
