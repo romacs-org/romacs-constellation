@@ -18,6 +18,11 @@ priv struct LabelRect {
     w: i32 = 0, h: i32 = 0,
 }
 
+priv struct LabelSelection {
+    titles: Vec<LabelCandidate>,
+    active_obstacles: Vec<LabelRect>,
+}
+
 priv fn label_intersects(x: f64, y: f64, v: View, radius: f64) -> bool {
     let dx = x - std.num.clamp(x, 0.0, v.w.to_f64())
     let dy = y - std.num.clamp(y, 0.0, v.h.to_f64())
@@ -44,13 +49,15 @@ priv fn label_in_view(x: f64, y: f64, v: View, i: u64, a: Active, book: bool, de
     label_intersects(x, y, v, reach)
 }
 
-priv fn label_candidates(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> Vec<LabelCandidate> {
+priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> LabelSelection {
     let overview = pos.len() > 350 && v.zoom < 0.45
     let pitch: u64 = if v.zoom < 0.45 { 180 } else if v.zoom < 1.1 { 116 } else { 72 }
     let columns = std.num.clamp(v.w / pitch, 1, 20)
     let rows = std.num.clamp(v.h * 2 / pitch, 1, 12)
     let cells = Vec.filled(columns * rows, LabelCandidate {})
     let result: Vec<LabelCandidate> = []
+    let hubs: Vec<LabelRect> = []
+    let active = a.selected != NONE || a.hover != NONE
     let pins = 0u64
     for i in 0..pos.len() {
         if !f.visible[i] { continue }
@@ -58,6 +65,14 @@ priv fn label_candidates(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Fil
         let y = (pos[i].y - v.center.y) * v.zoom + v.h.to_f64() * 0.5
         let pinned = i == a.selected || i == a.hover
         let rank = label_rank(i, a, f)
+        // Only the two active titles check every hub (at most 200,000 edge ends / 50).
+        if active && !pinned && rank >= HUB_RANK {
+            let gap = label_gap(LabelCandidate { index: i }, g, v, f)
+            if label_intersects(x, y, v, gap.to_f64()) {
+                let at = LabelCandidate { x: x.round().to_i32(), y: y.round().to_i32() }
+                hubs.push(label_marker(at, gap))
+            }
+        }
         if !pinned && ((overview && rank < HUB_RANK) || g.names[i].is_empty()) { continue }
         if !label_in_view(x, y, v, i, a, g.books[i], f.degree[i]) { continue }
         let item = LabelCandidate { index: i, x: x.round().to_i32(), y: y.round().to_i32(), rank, pinned }
@@ -73,8 +88,10 @@ priv fn label_candidates(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Fil
     result.sort_by { left, right =>
         if left.rank == right.rank { left.index.cmp(right.index) } else { right.rank.cmp(left.rank) }
     }
-    if result.len() <= LABEL_BUDGET + pins { return result }
-    Vec.from_fn(LABEL_BUDGET + pins) { i => result[i] }
+    if result.len() > LABEL_BUDGET + pins {
+        result = Vec.from_fn(LABEL_BUDGET + pins) { i => result[i] }
+    }
+    LabelSelection { titles: result, active_obstacles: hubs }
 }
 
 priv fn label_clear(rect: LabelRect, taken: Vec<LabelRect>) -> bool {
@@ -284,7 +301,15 @@ priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
     let width = std.num.min(limit, v.w.to_i32() - pad - 8)
     if width < 16 { return .None }
     let ink = label_shape(b.l, g.names[i], width)
-    let size = LabelRect { w: ink.w + pad, h: ink.h + if item.pinned { 10 } else { 4 } }
+    let padding: i32 = if item.pinned { 10 } else { 4 }
+    if item.pinned {
+        let vertical = std.num.max(item.y, v.h.to_i32() - item.y) - gap - 2
+        let side = std.num.max(item.x, v.w.to_i32() - item.x) - gap - 2 - pad
+        if ink.h + padding > vertical && ink.w > side && side >= 18 {
+            ink = label_shape(b.l, g.names[i], side - 2)
+        }
+    }
+    let size = LabelRect { w: ink.w + pad, h: ink.h + padding }
     .Some(LabelTitle { item, gap, ink, size })
 }
 
@@ -350,7 +375,8 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandida
 }
 
 priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: Active,
-                     items: Vec<LabelCandidate>, trace: Vec<LabelRect>) needs { LabelText } {
+                     selection: LabelSelection, trace: Vec<LabelRect>) needs { LabelText } {
+    let items = selection.titles
     let gaps = Vec.from_fn(items.len()) { i => label_gap(items[i], g, v, f) }
     let taken: Vec<LabelRect> = []
     let hubs: Vec<LabelRect> = []
@@ -361,7 +387,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     }
     let hub_start = taken.len()
     let ordinary_start = hub_start + hubs.len()
-    let placed = label_active(brush, g, v, items, gaps, taken, hubs)
+    let placed = label_active(brush, g, v, items, gaps, taken, selection.active_obstacles)
     for r in placed { taken.push(r) }
     for marker in hubs { taken.push(marker) }
     let status = label_readout(brush, g, v, active, f, taken, trace)
@@ -385,8 +411,8 @@ priv fn label_render(c: LabelContext, g: Catalog, v: View, f: Filter, active: Ac
     let strong = LabelText.font(c"Noto Sans Semi-Bold 13px")
     defer LabelText.free(strong)
     let brush = LabelBrush { c, l, normal, strong }
-    let items = label_candidates(g, pos, v, active, f)
-    label_layers(brush, g, v, f, active, items, label_trace(g, pos, v, f))
+    let selection = label_scan(g, pos, v, active, f)
+    label_layers(brush, g, v, f, active, selection, label_trace(g, pos, v, f))
 }
 
 pub fn labels(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, active: Active, filter: Filter) needs { LabelText } {

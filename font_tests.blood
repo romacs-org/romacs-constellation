@@ -1,5 +1,9 @@
 namespace stars
 
+priv fn label_candidates(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> Vec<LabelCandidate> {
+    label_scan(g, pos, v, a, f).titles
+}
+
 test "labels reserve both active titles at viewport corners" {
     let v = View { w: 200, h: 96 }
     let size = LabelRect { w: 184, h: 28 }
@@ -388,5 +392,56 @@ test "moving Atlas around a Library hub preserves the full width Orion hover" {
     for y in 72..93 {
         let i = 4 * (y * v.w + 150)
         for k in 0..3 { assert p[i + k] == sky[i + k] }
+    }
+}
+
+test "active title avoids a Library hub below the title budget cutoff" {
+    let v = View { w: 800, h: 400 }
+    let a = Active { selected: 0 }
+    let n: u64 = 242
+    let pos = Vec.filled(n, Point { x: -300.0 })
+    pos[0] = Point {}
+    pos[1] = Point { y: 26.0 }
+    let g = Catalog { names: Vec.filled(n, "Orion"), books: Vec.filled(n, false), edges: [] }
+    g.names[0] = "Atlas"
+    g.books[1] = true
+    let f = Filter { path: [], degree: Vec.filled(n, 51), visible: Vec.filled(n, true), nearby: Vec.filled(n, true) }
+    f.degree[0] = 1
+    f.degree[1] = 50
+    let items = label_candidates(g, pos, v, a, f)
+    assert items.len() == 241 && items[0].index == 0 && items[240].index == 241
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, a, f, 0.0)
+    for name in ["Orion", ""] {
+        g.names[1] = name.clone()
+        let p = sky.clone()
+        provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+        let i = 4 * (226 * v.w + 400)
+        for k in 0..3 { assert p[i + k] == sky[i + k] }
+        assert title_ink(p, v, 360, 152, 80, 36) > 40
+    }
+}
+
+test "long active Library titles fit beside the full ring in a shallow viewport" {
+    let g = Catalog { names: ["Orion, the winter constellation of the northern sky"], books: [true], edges: [] }
+    let pos: Vec<Point> = [Point {}]
+    let f = Filter { path: [], degree: [50], visible: [true], nearby: [true] }
+    for zoom in [1.0f64, 3.0] {
+        let v = View { w: 300, h: 96, zoom }
+        let radius = marker_radius(star_radius(50, zoom), true)
+        let reach = label_active_reach(radius, true, true).ceil().to_u64() + 2
+        for a in [Active { selected: 0 }, Active { hover: 0 }] {
+            let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+            paint(mut sky, g, pos, v, a, f, 0.0)
+            let p = sky.clone()
+            provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+            assert title_ink(p, v, 190, 32, 108, 32) > 100
+            for y in (48 - reach)..(49 + reach) {
+                for x in (150 - reach)..(151 + reach) {
+                    let i = 4 * (y * v.w + x)
+                    for k in 0..3 { assert p[i + k] == sky[i + k] }
+                }
+            }
+        }
     }
 }
