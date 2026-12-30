@@ -1,6 +1,6 @@
 namespace stars
 
-priv fn label_clear(rect: LabelRect, taken: Vec<LabelRect>) -> bool {
+priv fn label_clear(rect: LabelRect, taken: [LabelRect]) -> bool {
     for old in taken {
         if rect.x < old.x + old.w && old.x < rect.x + rect.w &&
            rect.y < old.y + old.h && old.y < rect.y + rect.h { return false }
@@ -508,7 +508,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
         taken.push(preview_bounds(item, g, v, f))
         margins.push(label_marker(item, label_gap(item, g, v, f)))
     }
-    let status = landmark_readout(brush, g, v, active, f, taken, trace, plans, hint)
+    let status = landmark_readout(brush, g, v, active, f, taken, trace, obstacles.preferred, plans, hint)
     if status is .Some(r) { taken.push(r) }
     else if hint is .Deferred(r) {
         let item = stack.items[0]
@@ -519,7 +519,8 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     }
     if active.browsing != NONE {
         if status is .Some(plate) {
-            if legend_draw(brush, v, plate, taken, trace, true) is .Some(r) { taken.push(r) }
+            let lanes = if obstacles.preferred.is_empty() { trace } else { obstacles.preferred }
+            if legend_draw(brush, v, plate, taken, lanes, true) is .Some(r) { taken.push(r) }
         }
         for marker in stack.hubs { taken.push(marker) }
     }
@@ -543,7 +544,8 @@ priv fn label_remaining(brush: LabelBrush, g: Catalog, v: View, active: Active,
         // books which lost their cell to another title.
         obstacles.markers = avoid
     } else { reserve_minor(mut obstacles, stack.items, stack.gaps, ordinary_start) }
-    if !obstacles.preferred.is_empty() {
+    let routes = obstacles.preferred.len()
+    if routes != 0 {
         for marker in obstacles.markers { obstacles.preferred.push(marker) }
     }
     for i in hub_start..ordinary_start {
@@ -551,7 +553,8 @@ priv fn label_remaining(brush: LabelBrush, g: Catalog, v: View, active: Active,
         let _ = label_title(brush, g, v, stack.items[i], stack.gaps[i], mut taken, obstacles)
     }
     if active.browsing == NONE && status is .Some(plate) {
-        if legend_draw(brush, v, plate, taken, trace, !g.groups.id.is_empty()) is .Some(r) { taken.push(r) }
+        let lanes = if routes == 0 { trace[..] } else { obstacles.preferred[..routes] }
+        if legend_draw(brush, v, plate, taken, lanes, !g.groups.id.is_empty()) is .Some(r) { taken.push(r) }
     }
     if !g.groups.id.is_empty() && v.traveling { return }
     if detail {

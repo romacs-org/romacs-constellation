@@ -97,3 +97,38 @@ test "a short spoke keeps the pulse only when an arrowhead cannot fit" {
         assert (p == q) == (distance == 23)
     }
 }
+
+test "a panned destination and its arrow stay clear of the status and legend" {
+    provide { LabelText } {
+        for view in 0..4 {
+            let wide = view >= 2
+            let c = paths_chart(view % 2 == 0)
+            let w = if wide { 1100u64 } else { 360u64 }
+            let x = if wide { 1065u64 } else { 35u64 }
+            let v = View { w, h: 240, zoom: 1.0, center: Point { x: -1650.0 + 0.5 * w.to_f64() - x.to_f64(), y: -88.0 } }
+            c.camera.view = v
+            if wide {
+                c.positions[241].x = -3300.0
+                c.positions[240].x = -4950.0
+            }
+            c.camera.active = Active { selected: 241, paused: true }
+            c.lens = project(c.g, c.camera.active)
+            let ink = paths_paint(c, c.camera.active)
+            let words = title_pixels(c.g, c.positions, v, c.camera.active, c.lens)
+            let center = 4 * (208 * w + x)
+            assert ink[center+1] > 110
+            assert words[center+3] == 0
+            assert words[4 * (32 * w + x) + 3] > 180
+            let count = 0u64
+            for y in 204..212 {
+                for col in (x-18)..(x+19) {
+                    let i = (w*y + col)*4
+                    if ink[i+1] <= 110 { continue }
+                    assert words[i+3] == 0
+                    count += 1
+                }
+            }
+            assert count > 20
+        }
+    }
+}
