@@ -60,20 +60,22 @@ to each other.
 
 **Explore the overview.** Larger groups take their names from a
 well-connected note. With nothing selected, hover over a group title to
-see which groups it connects to. A brighter line means more links between
-the groups. Click the title marked `›` to zoom in.
+see which groups it connects to. Click the title marked `›` to zoom in.
 
-**Follow an idea.** Hover over a marker to see its incoming and outgoing
-links. For items with up to 12 links, the overview names neighbors where
-space permits. **From** marks a note that links here. **To** marks an item
-this note links to. **Both ways** means each links to the other. To see
-a crowded neighborhood on its own, click the marker and press `1`.
+**Follow an idea.** Hover over a marker to see its own links. On maps
+with more than 350 items, zoom out to the group overview. For items
+with up to 12 links, the map names neighbors where space permits.
+**From** marks a note that links here. **To** marks an item this note
+links to. **Both ways** means each links to the other. In smaller maps,
+closer views and traces, follow the arrowheads. To see a crowded
+neighborhood on its own, click the marker and press `1`.
 
-To explore a backlink, first notice the note marked **From**. Select
+To explore a backlink, first locate a note marked **From**. Select
 your starting note and press `t`, then click that other note. Press `RET`
-to read the passage that links back to your idea. Switch back to
-`*Constellation*` to see the trail. Press `0` to clear it and return
-to the whole map.
+to open it. Find the link back to your starting note and read the
+surrounding passage. Does it change how you think about the idea?
+Switch back to `*Constellation*` to see the trail. Press `0` to clear it
+and return to the whole map.
 
 On smaller maps notes stay turquoise. At closer zoom levels, titles of
 items with 50 or more links get priority. The zoom level and grouping
