@@ -198,24 +198,30 @@ test "equal-degree shapes have comparable areas and fifty links outweigh thirty-
     }
 }
 
-priv fn spokes(visible: u64, incoming: u64, time: f64, reciprocal: bool, start: u64) -> Vec<u8> {
-    let v = View { w: 256, h: 256, zoom: 16.0 }
+@derive(Copy)
+priv struct Fan {
+    visible: u64 = 50, incoming: u64 = 50, reciprocal: bool = false, start: u64 = NONE,
+    radius: f64 = 6.0, angle: f64 = 0.0, center: Point = Point {},
+}
+
+priv fn spokes(fan: Fan, time: f64) -> Vec<u8> {
+    let v = View { w: 256, h: 256, zoom: 16.0, center: fan.center }
     let g = Catalog {
         names: Vec.filled(51, "Star"), books: Vec.filled(51, false),
         edges: Vec.from_fn(50) { i =>
-            if i < incoming { Edge { a: i + 1, b: 0 } } else { Edge { a: 0, b: i + 1 } }
+            if i < fan.incoming { Edge { a: i + 1, b: 0 } } else { Edge { a: 0, b: i + 1 } }
         },
     }
-    if reciprocal { g.edges.push(Edge { a: 0, b: 1 }) }
+    if fan.reciprocal { g.edges.push(Edge { a: 0, b: 1 }) }
     g.books[0] = true
     let pos: Vec<Point> = [Point {}]
     for i in 0..50 {
-        let angle = i.to_f64() * 6.283185 / 50.0
-        pos.push(Point { x: 6.0 * std.f64.cos(angle), y: 6.0 * std.f64.sin(angle) })
+        let angle = fan.angle + i.to_f64() * 6.283185 / 50.0
+        pos.push(Point { x: fan.radius * std.f64.cos(angle), y: fan.radius * std.f64.sin(angle) })
     }
-    let a = Active { selected: 0, paused: reciprocal, start }
+    let a = Active { selected: 0, paused: fan.reciprocal, start: fan.start }
     let f = project(g, a)
-    for i in (visible + 1)..51 { f.visible[i] = false }
+    for i in (fan.visible + 1)..51 { f.visible[i] = false }
     let p = Vec.filled<u8>(v.w * v.h * 4, 0)
     paint(mut p, g, pos, v, a, f, time)
     p
@@ -235,12 +241,12 @@ priv fn bright_spokes(p: Vec<u8>) -> u64 {
 }
 
 test "crowded spokes leave the rings clear and keep moving beads" {
-    let p = spokes(50, 50, 0.0, false, NONE)
+    let p = spokes(Fan {}, 0.0)
     let at = 4u64 * (128 * 256 + 128)
     assert bright_spokes(p) < 120
     assert p[at + 4 * 22 + 1] < 130
-    let incoming = spokes(50, 50, 0.25, false, NONE)
-    let later = spokes(50, 50, 0.5, false, NONE)
+    let incoming = spokes(Fan {}, 0.25)
+    let later = spokes(Fan {}, 0.5)
     assert incoming[at + 4 * 76 + 2] > 155 && later[at + 4 * 76 + 2] < 100
     assert later[at + 4 * 65 + 2] > 155 && incoming[at + 4 * 65 + 2] < 100
     assert p[at + 4 * 66 + 1] > 120
@@ -248,8 +254,8 @@ test "crowded spokes leave the rings clear and keep moving beads" {
 
 test "a visible lone incoming link still has wings at a high-degree destination" {
     let wing = 4u64 * (130 * 256 + 157) + 1
-    assert spokes(1, 50, 0.0, false, NONE)[wing] > 140
-    assert spokes(50, 1, 0.0, false, NONE)[wing] > 140
+    assert spokes(Fan { visible: 1 }, 0.0)[wing] > 140
+    assert spokes(Fan { incoming: 1 }, 0.0)[wing] > 140
 }
 
 priv fn overlap(book: bool, degree: u64, x: f64, path: Vec<u64>) -> Vec<u8> {
@@ -276,7 +282,7 @@ test "a mint leaf stays distinct from a mint hub in overview" {
 }
 
 test "paused reciprocal spoke shows opposing wings away from the crowded ring" {
-    let p = spokes(50, 50, 0.45, true, NONE)
+    let p = spokes(Fan { reciprocal: true }, 0.45)
     let wing = 4u64 * (130 * 256 + 128) + 1
     assert bright_spokes(p) < 120
     assert p[wing + 4 * 85] > 140
@@ -300,7 +306,45 @@ test "a thirteen pixel trace reaches a crowded note even inside its arrow cleara
 }
 
 test "a violet trace keeps its wing at the crowded destination ring" {
-    let p = spokes(50, 50, 0.0, false, 1)
+    let p = spokes(Fan { start: 1 }, 0.0)
     let wing = 4u64 * (130 * 256 + 157)
     assert p[wing] > 170 && p[wing] > p[wing + 1]
+}
+
+test "paused long spoke keeps inward wings away from the hub and outbound tip" {
+    let p = spokes(Fan { reciprocal: true, radius: 30.0 }, 0.45)
+    let row = 4u64 * 130 * 256 + 1
+    assert p[row + 4 * 194] > 100 && p[row + 4 * 190] < 80
+    assert bright_spokes(p) < 120
+}
+
+test "paused long spoke keeps outward wings just inside the clipped end" {
+    let p = spokes(Fan { reciprocal: true, radius: 30.0 }, 0.45)
+    let row = 4u64 * 130 * 256 + 1
+    assert p[row + 4 * 248] > 140 && p[row + 4 * 252] < 80
+}
+
+test "panning a long spoke shortens the gap between reciprocal wings" {
+    let p = spokes(Fan { reciprocal: true, radius: 60.0, center: Point { x: -4.5 } }, 0.45)
+    let row = 4u64 * 130 * 256 + 1
+    assert p[row + 4 * 237] > 100 && p[row + 4 * 248] > 140
+    assert p[row + 4 * 243] < 80
+}
+
+test "diagonal long spoke clips against the bottom edge" {
+    let p = spokes(Fan { reciprocal: true, radius: 30.0, angle: 0.785398, center: Point { y: -4.0 } }, 0.45)
+    assert p[4 * (226 * 256 + 165) + 1] > 90
+    assert p[4 * (251 * 256 + 183) + 1] > 100
+}
+
+test "a long shaft just inside the top edge keeps its inward-facing cue" {
+    let p = spokes(Fan { reciprocal: true, radius: 30.0, center: Point { y: 7.9375 } }, 0.45)
+    let row = 4u64 * 3 * 256 + 1
+    assert p[row + 4 * 194] > 100 && p[row + 4 * 248] > 140
+}
+
+test "a visible sparse tip stays put when its leaf is just offscreen" {
+    let p = spokes(Fan { reciprocal: true, radius: 8.33 }, 0.45)
+    let row = 4u64 * 130 * 256 + 1
+    assert p[row + 4 * 250] > 140
 }

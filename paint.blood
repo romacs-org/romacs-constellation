@@ -186,11 +186,43 @@ priv fn arrow_clearance(s: Star) -> f64 {
     else { marker_extent(s.radius, s.book) + 1.0 }
 }
 
+priv const HEAD_SPACE: f64 = 5.0
+
+priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, crowded: bool) -> f64 {
+    if !crowded && on_screen(Point { x: at.x - u.x * end, y: at.y - u.y * end }, v, 0.0) { return end }
+    // Clip backwards from the destination. Prefer both wings inside the frame,
+    // then allow a partial wing when the shaft grazes the viewport edge.
+    for pass in 0..2 {
+        let margin = if pass == 0 && v.w >= 7 && v.h >= 7 { 3.0 } else { 0.0 }
+        let near = end
+        let far = end + room + HEAD_SPACE
+        for axis in 0..2 {
+            let origin = if axis == 0 { at.x } else { at.y }
+            let step = if axis == 0 { u.x } else { u.y }
+            let last = (if axis == 0 { v.w } else { v.h }).to_f64() - 1.0
+            if step == 0.0 {
+                if origin < 0.0 || origin > last { return end }
+                continue
+            }
+            let a = (origin - margin) / step
+            let b = (origin - last + margin) / step
+            near = near.max(a.min(b))
+            far = far.min(a.max(b))
+        }
+        let travel = far - near - HEAD_SPACE
+        if travel < 0.0 { continue }
+        if !crowded { return near }
+        // Keep the opposite end available for a reciprocal head.
+        return near + (0.4 * travel).min((travel - HEAD_SPACE).max(0.0))
+    }
+    end
+}
+
 priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, room: f64, trail: bool) {
     let end = arrow_clearance(b)
     // Each wing pair needs about six pixels of circumference at the tip.
     let crowded = !trail && b.incoming.to_f64() > end
-    let offset = if crowded { end + 0.4 * room } else { end }
+    let offset = if trail { end } else { arrow_offset(v, b.at, u, end, room, crowded) }
     let scale = if crowded { 0.75 } else { 1.0 }
     let alpha = if crowded { 0.72 } else { 0.96 }
     let tip = Point { x: b.at.x - u.x * offset, y: b.at.y - u.y * offset }
@@ -207,7 +239,7 @@ priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, tra
     if len == 0.0 { return }
     let ux = dx / len
     let uy = dy / len
-    let room = len - arrow_clearance(a) - arrow_clearance(b) - 5.0
+    let room = len - arrow_clearance(a) - arrow_clearance(b) - HEAD_SPACE
     let crowded_a = a.spokes > 16
     let crowded_b = b.spokes > 16
     let inset_a = if room >= 0.0 && crowded_a { arrow_clearance(a) } else { 0.0 }
