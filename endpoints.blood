@@ -75,6 +75,15 @@ priv fn endpoint_penalty(rect: LabelRect, v: View, field: EndpointField, owner: 
     4 * depth.max(0.0).round().to_i32() + 2 * cells.to_i32()
 }
 
+priv fn clear_endpoint_caption(t: LabelTitle, rect: LabelRect, v: View,
+                               fixed: Vec<LabelRect>, routes: Vec<LabelRect>) -> Option<Caption> {
+    if !label_inside(rect, v, 2) || !label_clear(rect, fixed) || !label_clear(rect, routes) { return .None }
+    let stem = marker_stem(t.item, t.gap, rect)
+    let bounds = stem_bounds(stem)
+    if !label_clear(bounds, fixed) || !label_clear(bounds, routes) { return .None }
+    .Some(Caption { rect, stem })
+}
+
 priv fn radial_endpoint(t: LabelTitle, v: View, fixed: Vec<LabelRect>, routes: Vec<LabelRect>,
                         limit: i32, field: EndpointField = EndpointField {}, owner: u64 = NONE,
                         initial: i32 = std.i32.MAX) -> Option<Caption> {
@@ -100,22 +109,19 @@ priv fn radial_endpoint(t: LabelTitle, v: View, fixed: Vec<LabelRect>, routes: V
                     else { item.x - if i < 14 { 3 * size.w / 4 } else { size.w / 4 } }
             let y = item.y + dy - if dy == 0 { size.h/2 } else if dy < 0 { size.h } else { 0 }
             let rect = LabelRect { x, y, w: size.w, h: size.h }
-            if !label_inside(rect, v, 2) || !label_clear(rect, fixed) || !label_clear(rect, routes) { continue }
-            let stem = marker_stem(item, t.gap, rect)
-            let bounds = stem_bounds(stem)
-            if !label_clear(bounds, fixed) || !label_clear(bounds, routes) { continue }
+            let .Some(choice) = clear_endpoint_caption(t, rect, v, fixed, routes) else { continue }
             let score = extra + endpoint_penalty(rect, v, field, owner)
             if score < low {
                 low = score
-                best = .Some(Caption { rect, stem })
+                best = .Some(choice)
             }
         }
     }
     best
 }
 
-priv fn clearer_endpoint(plan: EndpointPlan, i: u64, v: View, groups: Vec<PlannedLandmark>) -> Caption {
-    let old = plan.items[i].caption
+priv fn endpoint_obstacles(plan: EndpointPlan, i: u64, groups: Vec<PlannedLandmark>,
+                           tolerance: i32 = 0) -> Vec<LabelRect> {
     let t = plan.items[i].title
     let fixed = plan.fixed.clone()
     for group in groups {
@@ -124,22 +130,70 @@ priv fn clearer_endpoint(plan: EndpointPlan, i: u64, v: View, groups: Vec<Planne
         if group.item.index == t.item.index {
             plate.y -= t.size.h
             plate.h += 2 * t.size.h
+        } else {
+            plate.y += tolerance
+            plate.h -= 2 * tolerance
         }
         fixed.push(plate)
         fixed.push(pin_clearance(stem_bounds(group.caption.stem)))
     }
-    let stem = stem_bounds(old.stem)
-    let clear = label_clear(old.rect, fixed) && label_clear(stem, fixed) &&
-                label_clear(stem, plan.routes) && label_clear(old.rect, plan.routes)
-    let length = std.num.max(stem.w, stem.h)
-    // Give adjacent captions breathing room only if both leaders can stay short.
-    let short = clear && length <= old.rect.h
+    fixed
+}
+
+priv fn reserve_peers(mut fixed: Vec<LabelRect>, plan: EndpointPlan, i: u64, short: bool) {
     for j in 0..plan.items.len() {
         if i == j { continue }
         let other = plan.items[j].caption
         if short { other.rect = pin_clearance(other.rect) }
         reserve_caption(mut fixed, other)
     }
+}
+
+// Slide a short vertical leader's plate between the nearest obstacles on its row.
+// Only unrelated titles can lend space. Keep the leader in the flat part of the plate.
+priv fn shorter_stagger(plan: EndpointPlan, i: u64, v: View, groups: Vec<PlannedLandmark>,
+                        ordinary: Caption) -> Caption {
+    let t = plan.items[i].title
+    let length = std.num.max(ordinary.stem.w.abs(), ordinary.stem.h.abs())
+    if length <= 2 * t.size.h || groups.is_empty() { return ordinary }
+    let fixed = endpoint_obstacles(plan, i, groups, 4)
+    reserve_peers(mut fixed, plan, i, true)
+    let d = t.gap + 3 + LEADER
+    let best = ordinary
+    let budget = length - t.size.h
+    for y in [t.item.y - d - t.size.h, t.item.y + d] {
+        let inset = t.size.h / 2
+        let left = std.num.max(2i32, t.item.x - t.size.w + inset)
+        let right = std.num.min(v.w.to_i32() - 2 - t.size.w, t.item.x - inset)
+        for r in fixed {
+            if r.y >= y + t.size.h || r.y + r.h <= y { continue }
+            if r.x > t.item.x { right = std.num.min(right, r.x - t.size.w) }
+            else { left = std.num.max(left, r.x + r.w) }
+        }
+        if left > right { continue }
+        let x = std.num.clamp(t.item.x - t.size.w / 2, left, right)
+        let rect = LabelRect { x, y, w: t.size.w, h: t.size.h }
+        let .Some(choice) = clear_endpoint_caption(t, rect, v, fixed, plan.routes) else { continue }
+        let score = LEADER + endpoint_penalty(rect, v, plan.field, plan.items[i].owner)
+        if score < budget {
+            best = choice
+            budget = score
+        }
+    }
+    best
+}
+
+priv fn clearer_endpoint(plan: EndpointPlan, i: u64, v: View, groups: Vec<PlannedLandmark>) -> Caption {
+    let old = plan.items[i].caption
+    let t = plan.items[i].title
+    let fixed = endpoint_obstacles(plan, i, groups)
+    let stem = stem_bounds(old.stem)
+    let clear = label_clear(old.rect, fixed) && label_clear(stem, fixed) &&
+                label_clear(stem, plan.routes) && label_clear(old.rect, plan.routes)
+    let length = std.num.max(stem.w, stem.h)
+    // Give adjacent captions breathing room only if both leaders can stay short.
+    let short = clear && length <= old.rect.h
+    reserve_peers(mut fixed, plan, i, short)
     let owner = plan.items[i].owner
     let spaced = clear && label_clear(old.rect, fixed)
     let budget = std.i32.MAX
@@ -150,7 +204,8 @@ priv fn clearer_endpoint(plan: EndpointPlan, i: u64, v: View, groups: Vec<Planne
         budget = length + penalty - LEADER
     }
     let limit = if short && !spaced { old.rect.h } else { ENDPOINT_REACH }
-    radial_endpoint(t, v, fixed, plan.routes, limit, plan.field, owner, budget) ?? old
+    let ordinary = radial_endpoint(t, v, fixed, plan.routes, limit, plan.field, owner, budget) ?? old
+    shorter_stagger(plan, i, v, groups, ordinary)
 }
 
 priv fn space_endpoints(move plan: EndpointPlan, v: View, groups: Vec<PlannedLandmark>,
