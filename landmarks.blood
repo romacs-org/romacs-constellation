@@ -46,6 +46,12 @@ priv fn caption_left(item: LabelCandidate, size: LabelRect, dx: i32, i: u64, v: 
     x
 }
 
+priv fn caption_clear(rect: LabelRect, item: LabelCandidate, v: View, taken: Vec<LabelRect>,
+                      avoid: LabelObstacles) -> bool {
+    label_inside(rect, v, avoid.inset) && label_clear(rect, taken) &&
+        label_clear(rect, avoid.markers) && region_clear(rect, avoid.groups, item)
+}
+
 priv fn fit_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Vec<LabelRect>,
                     avoid: LabelObstacles, gap: i32) -> Option<Caption> {
     let best: Option<Caption> = .None
@@ -69,8 +75,7 @@ priv fn fit_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Vec<L
             let x = caption_left(item, size, dx, i, v)
             let y = item.y + dy - if dy == 0 { size.h/2 } else if dy < 0 { size.h } else { 0 }
             let rect = LabelRect { x, y, w: size.w, h: size.h }
-            if !label_inside(rect, v, avoid.inset) || !label_clear(rect, taken) ||
-               !label_clear(rect, avoid.markers) || !region_clear(rect, avoid.groups, item) { continue }
+            if !caption_clear(rect, item, v, taken, avoid) { continue }
             if item.pinned && !label_clear(rect, avoid.preferred) { continue }
             let stem = if item.pinned { marker_stem(item, gap, rect) }
                        else if i >= 12 { rim_stem(Point { x: item.x.to_f64(), y: item.y.to_f64() }, radius.to_f64(), rect) }
@@ -280,7 +285,8 @@ priv fn landmark_plate(b: LabelBrush, plan: PlannedLandmark, ink: LabelRect, hov
     } else {
         label_background(b, r, .Caption, fade * if item.opacity < 1.0 { 0.44 } else { 0.95 })
     }
-    let x = (r.x + (if plan.compact { 6 } else { 8 }) - ink.x).to_f64()
+    let padding = if plan.compact { 6i32 } else { 8 }
+    let x = (r.x + padding - ink.x).to_f64()
     let y = (r.y + (r.h - ink.h) / 2 - ink.y).to_f64()
     LabelText.at(c, x, y + 1.0)
     plate_tint(b, 0.01, 0.035, 0.07, 0.94 * fade)
@@ -288,7 +294,8 @@ priv fn landmark_plate(b: LabelBrush, plan: PlannedLandmark, ink: LabelRect, hov
     label_color(b, item.tone, if hovered { fade } else { fade * item.opacity })
     LabelText.at(c, x, y)
     LabelText.show(c, b.l)
-    let tip = (r.x + r.w - 10).to_f64()
+    let inset = std.num.min(10i32, (r.w - ink.w - padding) / 2)
+    let tip = (r.x + r.w - inset).to_f64()
     let middle = (r.y + r.h / 2).to_f64()
     if hovered { text_tint(b, 0.96, 0.99, 1.0, fade) }
     LabelText.weight(c, if hovered { 2.0 } else { 1.5 })

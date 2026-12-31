@@ -65,6 +65,34 @@ priv fn clearer_rim(rect: LabelRect, old: LabelRect, area: Region, v: View, fixe
     separation(rect, discs, owner) >= separation(old, discs, owner) + LEADER.to_f64()
 }
 
+// A compact plate still has eight pixels of spare chevron padding.
+// Try each end at the chosen height and midway between the two inner anchors.
+priv fn space_ends(plan: PlannedLandmark, area: Region, v: View, fixed: Vec<LabelRect>,
+                   avoid: LabelObstacles, discs: Vec<Disc>, owner: u64, budget: u64) -> Caption {
+    let best = plan.caption
+    let base = best.rect
+    let room = separation(base, discs, owner)
+    if room >= 0.0 { return best }
+    let trim = 8i32
+    let offset = plan.item.cluster + 15
+    let middle = if base.y < plan.item.y { plan.item.y - offset - base.h } else { plan.item.y + offset }
+    for dx in [0i32, trim] {
+        for y in [base.y, middle] {
+            let rect = LabelRect { x: base.x + dx, y, w: base.w - trim, h: base.h }
+            let gap = separation(rect, discs, owner)
+            if gap < 0.0 || gap <= room || !caption_clear(rect, plan.item, v, fixed, avoid) { continue }
+            let stem = outline_stem(area, v, rect)
+            let square = stem.w*stem.w + stem.h*stem.h
+            if square < LEADER*LEADER || square > 21*21 ||
+               !stem_penalty(stem, plan.item, v, avoid, fixed).is_some() { continue }
+            if hidden_length(rect, avoid.bridges) > budget || !label_clear(rect, avoid.rings) { continue }
+            best = Caption { rect, stem }
+            room = gap
+        }
+    }
+    best
+}
+
 // Try another anchor with the usual padding, then a smaller plate.
 // Move only if the new plate hides less than half as much of the route.
 priv fn clearer_title(plan: PlannedLandmark, small: LabelRect, v: View, fixed: Vec<LabelRect>,
@@ -79,6 +107,9 @@ priv fn clearer_title(plan: PlannedLandmark, small: LabelRect, v: View, fixed: V
         if hidden == best && !clearer_rim(choice.rect, result.caption.rect, area, v, fixed, discs, owner) { continue }
         best = hidden
         result = PlannedLandmark { item: plan.item, caption: choice, compact }
+    }
+    if result.compact {
+        result.caption = space_ends(result, area, v, fixed, avoid, discs, owner, best)
     }
     result
 }
