@@ -388,7 +388,7 @@ priv const STRAND: Ink = Ink { r: 53.0, g: 102.0, b: 138.0 }
 priv const FAINT: Ink = Ink { r: 23.0, g: 40.0, b: 60.0 }
 
 priv fn finish_strands(mut p: Vec<u8>, v: View, quiet: bool) {
-    let c = if quiet { FAINT } else { STRAND }
+    let c = if !quiet { STRAND } else if themed(v.palette) { tint(FAINT, STRAND, 0.80) } else { FAINT }
     let ink = if v.palette.paper { paper_ink(c) } else { c }
     for pixel in 0..(v.w * v.h) {
         let i = 4 * pixel

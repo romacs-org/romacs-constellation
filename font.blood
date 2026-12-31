@@ -238,8 +238,9 @@ priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect
     } else {
         if !(item.direction is .None) {
             label_background(b, box_rect, .Endpoint, 1.0)
-        } else if item.backed {
-            label_background(b, box_rect, .Caption, 0.78 * item.fade)
+        } else {
+            let strength = if item.backed { 0.78 } else { 0.62 }
+            label_background(b, box_rect, .Caption, strength * item.fade)
         }
         LabelText.at(c, x, y + 1.0)
         plate_tint(b, 0.94 * item.fade)
@@ -607,7 +608,11 @@ priv fn label_remaining(brush: LabelBrush, g: Catalog, v: View, stack: TitleStac
     // On a zoomed map, place the main titles before adding margins for lesser
     // markers. Their positions still contribute to crowding.
     let detail = !overview_scale(g.names.len(), v)
-    if detail { obstacles.markers = avoid } else { reserve_minor(mut obstacles, stack.items, stack.gaps, ordinary_start) }
+    if !detail && stack.pins.is_empty() {
+        for marker in avoid { obstacles.keepouts.push(marker) }
+    }
+    if detail || stack.pins.is_empty() { obstacles.markers = avoid }
+    if !detail { reserve_minor(mut obstacles, stack.items, stack.gaps, ordinary_start) }
     let routes = obstacles.preferred.len()
     if routes != 0 {
         for marker in obstacles.markers { obstacles.preferred.push(marker) }

@@ -113,6 +113,15 @@ priv fn Readout.path_detail(mut line: Readout, g: Catalog, a: Active, f: Filter)
     } else { line.route(g, f.path) }
 }
 
+priv fn trace_distance(a: Active, f: Filter) -> str {
+    let count = link_count(f.path.len() - 1)
+    if !f.visible[a.start] {
+        // Every suffix of this shortest path is itself a shortest path to the selection.
+        return "${a.depth} of $count in local view"
+    }
+    if a.gap { "$count apart" } else { count }
+}
+
 priv fn trace_summary(g: Catalog, a: Active, f: Filter, full: bool, pair: bool = true) -> Readout {
     let line = Readout {}
     if a.gap {
@@ -128,8 +137,7 @@ priv fn trace_summary(g: Catalog, a: Active, f: Filter, full: bool, pair: bool =
         line.scope("No path")
         if full { line.name_after(g, a.start); line.name_after(g, a.selected) }
     } else {
-        line.scope(link_count(n - 1))
-        if !f.visible[a.start] { line.scope("outside local view") }
+        line.scope(trace_distance(a, f))
         if !full { line.pause(a) }
         line.path_detail(g, a, f)
         if full && stepping && a.gap && pair { line.route(g, f.path) }
@@ -175,7 +183,7 @@ priv fn exhausted_summary(g: Catalog, a: Active, f: Filter, full: bool) -> Reado
     line
 }
 
-priv fn scope_summary(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
+priv fn scope_summary(g: Catalog, a: Active, f: Filter, full: bool, wide: bool = false) -> Readout {
     if a.exhausted { return exhausted_summary(g, a, f, full) }
     let line = Readout {}
     if a.start != NONE { return trace_summary(g, a, f, full) }
@@ -191,15 +199,17 @@ priv fn scope_summary(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
     }
     line.scope("${item_count(g.names.len())} · ${link_count(g.edges.len())}")
     line.pause(a)
-    if full { line.action("r random path · / search") }
+    if full {
+        line.action("r random path · / search")
+        if wide && !g.names.is_empty() { line.tint(" · Select a note for possible links", READOUT_ACTION) }
+    }
     line
 }
 
 priv fn trace_header(a: Active, f: Filter) -> Readout {
     let line = Readout {}
     if a.gap { line.text.push("Possible link · ") }
-    line.text.push(link_count(f.path.len() - 1))
-    if !f.visible[a.start] { line.scope("outside local view") }
+    line.text.push(trace_distance(a, f))
     line
 }
 
@@ -260,7 +270,7 @@ priv fn compact_trace(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
 priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
                       taken: Vec<LabelRect>, trace: Vec<LabelRect>, hint: PinReadout) -> Option<LabelRect> needs { LabelText } {
     if v.w < 360 || v.h < 240 { return .None }
-    let full = scope_summary(g, a, f, true)
+    let full = scope_summary(g, a, f, true, v.w >= 1050)
     if hint is .Hint && a.start == NONE && !a.exhausted {
         full = Readout {}
         full.action("Click to select")

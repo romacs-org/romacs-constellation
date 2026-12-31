@@ -238,8 +238,8 @@ test "a possible link names the intervening note without suggesting a direct edg
     let a = Active { selected: 2, start: 0, gap: true, depth: 1 }
     let f = project(g, a)
     let line = scope_text(g, a, f)
-    assert line.starts_with("Possible link / No direct link / 2 links / outside local view")
+    assert line.starts_with("Possible link / No direct link / 1 of 2 links in local view")
     assert line.contains("Game → Library Trade routes ← History")
     let compact = scope_summary(g, a, f, false)
-    assert compact.text == "Possible link / 2 links / outside local view / Game → Library Trade routes ← History"
+    assert compact.text == "Possible link / 1 of 2 links in local view / Game → Library Trade routes ← History"
 }
