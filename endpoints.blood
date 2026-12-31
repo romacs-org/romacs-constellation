@@ -1,0 +1,136 @@
+namespace stars
+
+priv struct Endpoint {
+    title: LabelTitle, caption: Caption,
+}
+
+priv struct EndpointPlan {
+    items: Vec<Endpoint> = [],
+    fixed: Vec<LabelRect> = [],
+    routes: Vec<LabelRect> = [],
+}
+
+priv fn endpoint_margins(items: Vec<LabelCandidate>, g: Catalog, v: View, f: Filter,
+                         preview: bool, pins: Vec<LabelRect>, mut taken: Vec<LabelRect>) -> Vec<LabelRect> {
+    let margins: Vec<LabelRect> = if preview { [pins[0]] } else { [] }
+    for item in items {
+        taken.push(preview_bounds(item, g, v, f))
+        margins.push(label_marker(item, label_gap(item, g, v, f)))
+    }
+    margins
+}
+
+priv fn endpoint_caption(g: Catalog, v: View, t: LabelTitle, taken: Vec<LabelRect>,
+                         avoid: LabelObstacles) -> Option<Caption> {
+    let choice = marker_caption(g, v, t, taken, avoid)
+    if choice.is_some() { return choice }
+    let anchor = t.item
+    anchor.cluster = std.num.max(8i32, t.gap)
+    if anchor_target(anchor, t.size, anchor.cluster + LEADER, v, taken, avoid) is .Some(rect) {
+        let stem = marker_stem(t.item, t.gap, rect)
+        if !label_clear(stem_bounds(stem), taken) { stem = LabelRect {} }
+        return .Some(Caption { rect, stem })
+    }
+    if label_anchors(t.item, t.size, t.gap, v, taken, avoid.markers, avoid.inset, avoid.occupied) is .Some(rect) {
+        return .Some(Caption { rect, stem: LabelRect {} })
+    }
+    .None
+}
+
+priv fn reserve_caption(mut taken: Vec<LabelRect>, choice: Caption) {
+    taken.push(choice.rect)
+    if choice.stem.w != 0 || choice.stem.h != 0 { taken.push(stem_bounds(choice.stem)) }
+}
+
+// Keep the original reservations through legend placement. A clearer leader
+// must never cost a later endpoint its name or move the legend.
+priv fn plan_endpoints(b: LabelBrush, g: Catalog, v: View, f: Filter, items: Vec<LabelCandidate>,
+                       avoid: LabelObstacles,
+                       mut taken: Vec<LabelRect>) -> EndpointPlan needs { LabelText } {
+    if items.is_empty() { return EndpointPlan {} }
+    let plan = EndpointPlan { fixed: taken.clone(), routes: avoid.preferred.clone() }
+    for item in items {
+        let .Some(title) = label_measure(b, g, v, item, label_gap(item, g, v, f)) else { continue }
+        let .Some(caption) = endpoint_caption(g, v, title, taken, avoid) else { continue }
+        reserve_caption(mut taken, caption)
+        plan.items.push(Endpoint { title, caption })
+    }
+    plan
+}
+
+priv fn radial_endpoint(t: LabelTitle, v: View, fixed: Vec<LabelRect>, routes: Vec<LabelRect>,
+                        limit: i32) -> Option<Caption> {
+    let item = t.item
+    let size = t.size
+    for extra in [9i32, 21, 27, 33, 48, 60, 72, 84, 96] {
+        if extra > limit { break }
+        let d = t.gap + 3 + extra
+        let side = d * 7 / 10
+        let offsets = [(0i32, -d), (0, d), (-d, 0), (d, 0),
+                       (-side, -side), (side, -side), (-side, side), (side, side),
+                       (0, -d), (0, d), (0, -d), (0, d)]
+        for i in 0..offsets.len() {
+            let (dx, dy) = offsets[i]
+            let x = caption_left(item, size, dx, i, v)
+            let y = item.y + dy - if dy == 0 { size.h/2 } else if dy < 0 { size.h } else { 0 }
+            let rect = LabelRect { x, y, w: size.w, h: size.h }
+            if !label_inside(rect, v, 2) || !label_clear(rect, fixed) || !label_clear(rect, routes) { continue }
+            let stem = marker_stem(item, t.gap, rect)
+            let bounds = stem_bounds(stem)
+            if label_clear(bounds, fixed) && label_clear(bounds, routes) {
+                return .Some(Caption { rect, stem })
+            }
+        }
+    }
+    .None
+}
+
+priv fn clearer_endpoint(plan: EndpointPlan, i: u64, v: View, groups: Vec<PlannedLandmark>) -> Caption {
+    let old = plan.items[i].caption
+    let t = plan.items[i].title
+    let fixed = plan.fixed.clone()
+    for group in groups {
+        let plate = pin_clearance(group.caption.rect)
+        // Keep the group and the note that names it from reading as a stack.
+        if group.item.index == t.item.index {
+            plate.y -= t.size.h
+            plate.h += 2 * t.size.h
+        }
+        fixed.push(plate)
+        fixed.push(pin_clearance(stem_bounds(group.caption.stem)))
+    }
+    let stem = stem_bounds(old.stem)
+    let clear = label_clear(old.rect, fixed) && label_clear(stem, fixed) &&
+                label_clear(stem, plan.routes) && label_clear(old.rect, plan.routes)
+    let length = std.num.max(stem.w, stem.h)
+    if clear && length <= old.rect.h { return old }
+    for j in 0..plan.items.len() {
+        if i != j { reserve_caption(mut fixed, plan.items[j].caption) }
+    }
+    let limit = if clear { length - 1 } else { 96 }
+    radial_endpoint(t, v, fixed, plan.routes, limit) ?? old
+}
+
+priv fn space_endpoints(move plan: EndpointPlan, v: View, groups: Vec<PlannedLandmark>,
+                        remaining: [LabelRect]) -> Vec<Endpoint> {
+    if plan.items.is_empty() { return [] }
+    for r in remaining { plan.fixed.push(r) }
+    for i in 0..plan.items.len() {
+        let choice = clearer_endpoint(plan, i, v, groups)
+        plan.items[i].caption = choice
+    }
+    plan.items
+}
+
+priv fn draw_endpoints(b: LabelBrush, g: Catalog, v: View, items: Vec<Endpoint>,
+                       mut hits: LabelHits) needs { LabelText } {
+    for endpoint in items {
+        let choice = endpoint.caption
+        let t = endpoint.title
+        let item = t.item
+        let .Some(measured) = label_measure(b, g, v, item, t.gap) else { continue }
+        marker_line(b, item, choice.stem)
+        label_draw(b.c, b.l, item, choice.rect, measured.ink, g.books[item.index])
+        record_link(mut hits, item, choice.rect)
+    }
+}
