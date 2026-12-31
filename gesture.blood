@@ -302,14 +302,20 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
         c.camera = if c.active.start == NONE { .Focus(data.index) } else { .Route }
         c.frame = .Some(now)
     } else if kind == "global" || kind == "fit" || ((kind == "one" || kind == "two") && selected < pos.len()) {
-        if kind == "global" { gesture_deselect(mut c) }
-        if kind == "one" || kind == "two" { c.active.step = NONE }
-        if kind == "one" { c.active.depth = 1 }
-        if kind == "two" { c.active.depth = 2 }
-        c.camera = .Refit
-        c.frame = .Some(now)
+        change_view(mut c, kind, now)
     }
     NONE
+}
+
+priv fn change_view(mut c: Controls, kind: str, now: f64) {
+    if kind == "global" { gesture_deselect(mut c) }
+    if c.active.exhausted { clear_suggestion(mut c.active) }
+    if kind == "one" || kind == "two" {
+        c.active.step = NONE
+        c.active.depth = if kind == "one" { 1 } else { 2 }
+    }
+    c.camera = .Refit
+    c.frame = .Some(now)
 }
 
 priv fn gesture_fit(v: View, pos: Vec<Point>, filter: Filter, route: bool = false) -> View {

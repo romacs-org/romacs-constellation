@@ -70,3 +70,26 @@ test "failed discovery clears the old route and keeps its origin available" {
     let _ = interact(mut c, "trace", Input {}, 0.5)
     assert c.camera.active.start == 0 && !c.camera.active.exhausted
 }
+
+test "local navigation drops a failed search but preserves a real suggestion" {
+    let c = Chart {}
+    chart_init(mut c, ashina(), 1080, 720)
+    let _ = interact(mut c, "focus", Input { index: 1 }, 0.1)
+    let _ = interact(mut c, "missing", Input {}, 0.2)
+    assert c.camera.active.exhausted && c.camera.active.gap
+    let _ = interact(mut c, "one", Input {}, 0.3)
+    advance(mut c, 0.4)
+    assert !c.camera.active.exhausted && !c.camera.active.gap && c.local_depth == 1
+    let _ = interact(mut c, "focus", Input { index: 0 }, 0.5)
+    advance(mut c, 0.6)
+    let _ = interact(mut c, "missing", Input {}, 0.7)
+    advance(mut c, 0.8)
+    assert c.lens.path == [0, 1, 2] && c.camera.active.gap && c.local_depth == 0
+    let _ = interact(mut c, "one", Input {}, 0.9)
+    advance(mut c, 1.0)
+    assert c.camera.active.gap && !c.lens.visible[0] && c.lens.path.len() == 3
+    let _ = interact(mut c, "wander", Input {}, 1.1)
+    advance(mut c, 1.2)
+    assert c.local_depth == 0 && c.camera.active.start == 0
+    assert !c.camera.active.gap && c.lens.path.len() >= 2 && c.lens.visible[0]
+}
