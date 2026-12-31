@@ -191,11 +191,12 @@ priv fn marker_stem(item: LabelCandidate, gap: i32, r: LabelRect) -> LabelRect {
                 h: (dy * end / distance).round().to_i32() - y }
 }
 
-priv fn marker_line(b: LabelBrush, item: LabelCandidate, stem: LabelRect) needs { LabelText } {
+priv fn marker_line(b: LabelBrush, item: LabelCandidate, stem: LabelRect, linked_pin: bool = false) needs { LabelText } {
     if stem.w == 0 && stem.h == 0 { return }
     let x = stem.x.to_f64() + 0.5
     let y = stem.y.to_f64() + 0.5
-    label_color(b, item.tone, 0.45)
+    label_color(b, item.tone, if linked_pin { 0.72 } else { 0.45 })
+    if linked_pin { LabelText.cap(b.c, 1) }
     LabelText.weight(b.c, 1.0)
     LabelText.at(b.c, x, y)
     LabelText.line(b.c, x + stem.w.to_f64(), y + stem.h.to_f64())

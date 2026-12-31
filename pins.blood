@@ -10,24 +10,32 @@ priv fn pin_ink(item: LabelCandidate, overview: bool) -> LabelCandidate {
 priv fn measure_pin(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
                     gap: i32) -> Option<LabelTitle> needs { LabelText } {
     let ink = pin_ink(item, overview_scale(g.names.len(), v))
+    if ink.pinned { return label_measure(b, g, v, item, gap) }
+    let ring: Vec<LabelRect> = [label_marker(item, gap)]
     let .Some(t) = label_measure(b, g, v, ink, gap) else { return .None }
-    if !ink.pinned && LabelText.clipped(b.l) != 0 {
-        let .Some(small) = label_measure(compact_brush(b), g, v, ink, gap) else { return .None }
+    if LabelText.clipped(b.l) != 0 || label_place(item, t.size, gap, v, ring) is .None {
+        let compact = compact_brush(b)
+        let .Some(small) = label_measure(compact, g, v, ink, gap) else { return .None }
         t = small
+        // Use the pin's side width but retain the endpoint's padding.
+        if label_place(item, t.size, gap, v, ring) is .None {
+            let .Some(fit) = label_measure(compact, g, v, item, gap) else { return .None }
+            t.size.w += fit.ink.w - t.ink.w
+            t.size.h += fit.ink.h - t.ink.h
+            t.ink = fit.ink
+        }
     }
     t.item = item
     .Some(t)
 }
 
 priv fn measure_pins(b: LabelBrush, layouts: [LabelLayout], g: Catalog, v: View, stack: TitleStack,
-                     f: Filter, direct: bool) -> Vec<LabelTitle> needs { LabelText } {
+                     f: Filter) -> Vec<LabelTitle> needs { LabelText } {
     let titles: Vec<LabelTitle> = []
     let brush = b
     for i in 0..stack.pins.len() {
         brush.l = layouts[titles.len()]
-        let item = stack.items[i]
-        if !direct { item.direction = .None }
-        let .Some(t) = measure_pin(brush, g, v, item, stack.gaps[i]) else { continue }
+        let .Some(t) = measure_pin(brush, g, v, stack.items[i], stack.gaps[i]) else { continue }
         if t.item.on_path {
             let radius = star_radius(f.degree[t.item.index], v.zoom)
             let book = g.books[t.item.index]
@@ -79,7 +87,8 @@ priv fn clear_pin_leaders(titles: Vec<LabelTitle>, v: View, pins: Vec<LabelRect>
             continue
         }
         if t.item.direction is .None { continue }
-        for side in [-1i32, 1] {
+        let outward = if t.item.side == 0 { -1 } else { t.item.side }
+        for side in [outward, -outward] {
             t.item.side = side
             if pin_side(t, v, [pins[i]], fixed, obstacles, LEADER) is .Some(rect) {
                 positions[i] = .Some(rect)
@@ -89,25 +98,13 @@ priv fn clear_pin_leaders(titles: Vec<LabelTitle>, v: View, pins: Vec<LabelRect>
     }
 }
 
-priv fn pin_line(b: LabelBrush, item: LabelCandidate, stem: LabelRect) needs { LabelText } {
-    if stem.w == 0 && stem.h == 0 { return }
-    let x = stem.x.to_f64() + 0.5
-    let y = stem.y.to_f64() + 0.5
-    label_color(b, item.tone, 0.72)
-    LabelText.cap(b.c, 1)
-    LabelText.weight(b.c, 1.0)
-    LabelText.at(b.c, x, y)
-    LabelText.line(b.c, x + stem.w.to_f64(), y + stem.h.to_f64())
-    LabelText.stroke(b.c)
-}
-
 priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
                      avoid: Vec<LabelRect>, f: Filter,
                      obstacles: LabelObstacles, preview: bool, mut hits: LabelHits) -> (Vec<LabelRect>, PinReadout) needs { LabelText } {
     let second = if stack.pins.len() == 2 { label_layout(b.c) } else { b.l }
     defer { if stack.pins.len() == 2 { LabelText.unref(second) } }
     let layouts = [b.l, second]
-    let titles = measure_pins(b, layouts, g, v, stack, f, obstacles.direct)
+    let titles = measure_pins(b, layouts, g, v, stack, f)
     if preview && titles.len() == 1 {
         let t = titles[0]
         if preview_hint(b, g, v, t, f, avoid, obstacles) is .Some(choice) {
@@ -137,8 +134,7 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
             let stem = marker_stem(t.item, t.gap, r)
             let clear = !zoom || label_clear(stem_bounds(stem), obstacles.preferred)
             if clear && pin_stem_clear(stem, i, positions, stack.pins, avoid) {
-                if zoom && !(t.item.direction is .None) { pin_line(b, t.item, stem) }
-                else { marker_line(b, t.item, stem) }
+                marker_line(b, t.item, stem, zoom && !(t.item.direction is .None))
                 placed.push(stem_bounds(stem))
             }
         }

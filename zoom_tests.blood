@@ -409,3 +409,38 @@ test "zoom reciprocal pin slides between spokes when radial leaders cross the ro
     assert stem.w.abs() + stem.h.abs() >= LEADER
     assert label_clear(stem_bounds(stem), selection.routes)
 }
+
+test "zoom staggered retry favors the outward side when both sides fit" {
+    let v = View { w: 500, h: 300, zoom: 1.0 }
+    let routes: Vec<LabelRect> = [LabelRect { w: 500, h: 125 }, LabelRect { y: 150, w: 500, h: 1 },
+                  LabelRect { y: 175, w: 500, h: 125 }]
+    let obstacles = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2, preferred: routes }
+    for side in [-1i32, 1] {
+        let item = LabelCandidate { x: 250, y: 150, pinned: true, direction: .Incoming, side }
+        let t = LabelTitle { item, gap: 21, size: LabelRect { w: 100, h: 24 }, ink: LabelRect {} }
+        let other = LabelTitle { item: LabelCandidate { x: 30, y: 30 }, gap: 10, size: t.size, ink: t.ink }
+        let pins: Vec<LabelRect> = [label_marker(item, t.gap), label_marker(other.item, other.gap)]
+        let positions: Vec<Option<LabelRect>> = [.Some(LabelRect { x: 280, y: 138, w: 100, h: 24 }), .None]
+        clear_pin_leaders([t, other], v, pins, [], obstacles, mut positions)
+        let r = positions[0] ?? LabelRect {}
+        assert label_clear(r, obstacles.preferred) && label_clear(stem_bounds(marker_stem(item, 21, r)), obstacles.preferred)
+        if side > 0 { assert r.x > item.x } else { assert r.x + r.w < item.x }
+    }
+}
+
+test "zoom shallow view keeps a long browsed hub title beside its marker" {
+    let c = zoom_winds("Spaced repetition and long term memory")
+    let v = View { w: 500, h: 90, zoom: 1.0 }
+    let a = Active { browsing: 4, hover: 197 }
+    let f = project(c.g, a)
+    let pos = Vec.filled(c.g.names.len(), Point { x: -2000.0 })
+    pos[4] = Point {}
+    pos[197] = Point { x: -180.0 }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let hits = provide { LabelText } { labels(mut pixels, c.g, pos, v, a, f) }
+    assert hits.links.len() == 1 && hits.links[0].index == 4 && hits.links[0].source == 197
+    let r = hits.links[0].rect
+    assert label_inside(r, v, 2) && r.x > 250
+    let (_, green) = zoom_colors(pixels, v, r)
+    assert green > 10
+}
