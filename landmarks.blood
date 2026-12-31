@@ -195,7 +195,7 @@ priv fn marker_line(b: LabelBrush, item: LabelCandidate, stem: LabelRect) needs 
     if stem.w == 0 && stem.h == 0 { return }
     let x = stem.x.to_f64() + 0.5
     let y = stem.y.to_f64() + 0.5
-    label_color(b.c, item.tone, 0.45)
+    label_color(b, item.tone, 0.45)
     LabelText.weight(b.c, 1.0)
     LabelText.at(b.c, x, y)
     LabelText.line(b.c, x + stem.w.to_f64(), y + stem.h.to_f64())
@@ -203,7 +203,7 @@ priv fn marker_line(b: LabelBrush, item: LabelCandidate, stem: LabelRect) needs 
 }
 
 priv fn landmark_line(b: LabelBrush, item: LabelCandidate, line: LabelRect) needs { LabelText } {
-    label_color(b.c, item.tone, item.fade * if item.opacity < 1.0 { 0.23 } else if item.dim { 0.4 } else { 0.9 })
+    label_color(b, item.tone, item.fade * if item.opacity < 1.0 { 0.23 } else if item.dim { 0.4 } else { 0.9 })
     LabelText.weight(b.c, 2.0)
     LabelText.at(b.c, line.x.to_f64(), line.y.to_f64())
     LabelText.line(b.c, (line.x + line.w).to_f64(), (line.y + line.h).to_f64())
@@ -265,26 +265,26 @@ priv fn landmark_plate(b: LabelBrush, plan: PlannedLandmark, ink: LabelRect, hov
     let c = b.c
     let fade = item.fade
     if hovered {
-        label_color(c, item.tone, 0.68 * fade)
+        label_color(b, item.tone, 0.68 * fade)
         label_background(c, r)
         let fill = tint(NIGHT, note_ink(item.tone), 0.20)
-        LabelText.color(c, fill.r / 255.0, fill.g / 255.0, fill.b / 255.0, fade)
+        text_tint(b, fill.r / 255.0, fill.g / 255.0, fill.b / 255.0, fade)
         label_background(c, LabelRect { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 })
     } else {
-        LabelText.color(c, 0.01, 0.035, 0.07, fade * if item.opacity < 1.0 { 0.44 } else { 0.95 })
+        text_tint(b, 0.01, 0.035, 0.07, fade * if item.opacity < 1.0 { 0.44 } else { 0.95 })
         label_background(c, r)
     }
     let x = (r.x + (if plan.compact { 6 } else { 8 }) - ink.x).to_f64()
     let y = (r.y + (r.h - ink.h) / 2 - ink.y).to_f64()
     LabelText.at(c, x, y + 1.0)
-    LabelText.color(c, 0.01, 0.035, 0.07, 0.94 * fade)
+    text_tint(b, 0.01, 0.035, 0.07, 0.94 * fade)
     LabelText.show(c, b.l)
-    label_color(c, item.tone, fade * item.opacity)
+    label_color(b, item.tone, if hovered { fade } else { fade * item.opacity })
     LabelText.at(c, x, y)
     LabelText.show(c, b.l)
     let tip = (r.x + r.w - 10).to_f64()
     let middle = (r.y + r.h / 2).to_f64()
-    if hovered { LabelText.color(c, 0.96, 0.99, 1.0, fade) }
+    if hovered { text_tint(b, 0.96, 0.99, 1.0, fade) }
     LabelText.weight(c, if hovered { 2.0 } else { 1.5 })
     LabelText.at(c, tip - 3.0, middle - 3.0)
     LabelText.line(c, tip, middle)
@@ -329,11 +329,11 @@ priv fn title_shape(l: LabelLayout, g: Catalog, item: LabelCandidate, width: i32
 }
 
 // Apply the foreground to the prefix bytes in the original shaped line.
-priv fn accent_direction(l: LabelLayout, direction: Direction) needs { LabelText } {
+priv fn accent_direction(l: LabelLayout, direction: Direction, paper: bool) needs { LabelText } {
     let attributes = match direction {
-        .Incoming => LabelText.attributes(c"0 4 foreground #82caff"),
-        .Outgoing => LabelText.attributes(c"0 2 foreground #70f4d0"),
-        .Both => LabelText.attributes(c"0 9 foreground #70f4d0"),
+        .Incoming => LabelText.attributes(if paper { c"0 4 foreground #005489" } else { c"0 4 foreground #82caff" }),
+        .Outgoing => LabelText.attributes(if paper { c"0 2 foreground #006451" } else { c"0 2 foreground #70f4d0" }),
+        .Both => LabelText.attributes(if paper { c"0 9 foreground #006451" } else { c"0 9 foreground #70f4d0" }),
         .None => return,
     }
     LabelText.apply(l, attributes)
@@ -425,14 +425,14 @@ priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filte
     let .Some(choice) = caption else { return .None }
     let r = choice.rect
     marker_line(b, t.item, choice.stem)
-    LabelText.color(b.c, 0.02, 0.055, 0.105, 0.98)
+    text_tint(b, 0.02, 0.055, 0.105, 0.98)
     label_background(b.c, r)
-    label_color(b.c, area.hue.to_u8(), 1.0)
+    label_color(b, area.hue.to_u8(), 1.0)
     LabelText.at(b.c, (r.x + 12 - lower.x).to_f64(), (r.y + 8 + upper.h - lower.y).to_f64())
     LabelText.show(b.c, l)
     LabelText.select(l, b.strong)
     let _ = label_shape(l, top, width)
-    if g.books[i] { label_accent(b.c, true, 1.0) } else { LabelText.color(b.c, 0.95, 0.97, 1.0, 1.0) }
+    if g.books[i] { label_accent(b, true, 1.0) } else { text_tint(b, 0.95, 0.97, 1.0, 1.0) }
     LabelText.at(b.c, (r.x + 12 - upper.x).to_f64(), (r.y + 4 - upper.y).to_f64())
     LabelText.show(b.c, l)
     caption

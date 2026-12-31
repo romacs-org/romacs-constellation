@@ -130,7 +130,7 @@ priv fn draw_endpoints(b: LabelBrush, g: Catalog, v: View, items: Vec<Endpoint>,
         let item = t.item
         let .Some(measured) = label_measure(b, g, v, item, t.gap) else { continue }
         marker_line(b, item, choice.stem)
-        label_draw(b.c, b.l, item, choice.rect, measured.ink, g.books[item.index])
+        label_draw(b, b.l, item, choice.rect, measured.ink, g.books[item.index])
         record_link(mut hits, item, choice.rect)
     }
 }

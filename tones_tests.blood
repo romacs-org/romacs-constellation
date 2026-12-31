@@ -1,0 +1,30 @@
+namespace stars
+
+test "changing paper keeps blue incoming and green outgoing ink, with the same targets" {
+    let c = paths_chart(false)
+    provide { LabelText } { draw_chart(mut c) }
+    let night = c.pixels.clone()
+    let hits = c.camera.links.clone()
+    assert hits.len() == 2
+    let at = (50 * c.camera.view.w + 30) * 4
+    c.background = 0xeff1f5
+    provide { LabelText } { draw_chart(mut c) }
+    assert c.pixels[at + 2] > 195 && night[at + 2] < 60
+    assert c.camera.links.len() == hits.len()
+    for i in 0..hits.len() {
+        let a = hits[i].rect
+        let b = c.camera.links[i].rect
+        assert a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h
+    }
+    let left = (300 * c.camera.view.w + 350) * 4
+    let right = (300 * c.camera.view.w + 750) * 4
+    assert c.pixels[left] > c.pixels[left + 1] + 20
+    assert c.pixels[right + 1] > c.pixels[right] + 6
+    assert c.pixels[left + 2] < 80 && c.pixels[right + 2] < 80
+    assert c.pixels[3] == 0
+    let edge = 50 * 4
+    for i in 0..3 { assert c.pixels[edge + i] <= c.pixels[edge + 3] }
+    c.background = 0
+    provide { LabelText } { draw_chart(mut c) }
+    assert c.pixels == night
+}

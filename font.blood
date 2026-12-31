@@ -160,14 +160,14 @@ priv fn label_shape(l: LabelLayout, name: str, width: i32) -> LabelRect needs { 
     }
 }
 
-priv fn label_color(c: LabelContext, hue: u8, alpha: f64) needs { LabelText } {
+priv fn label_color(b: LabelBrush, hue: u8, alpha: f64) needs { LabelText } {
     let ink = tint(note_ink(hue), PEARL, 0.34)
-    LabelText.color(c, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
+    text_tint(b, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
 }
 
-priv fn label_accent(c: LabelContext, book: bool, alpha: f64) needs { LabelText } {
-    if book { LabelText.color(c, 1.0, 0.77, 0.42, alpha) }
-    else { LabelText.color(c, 0.43, 0.95, 0.83, alpha) }
+priv fn label_accent(b: LabelBrush, book: bool, alpha: f64) needs { LabelText } {
+    if book { text_tint(b, 1.0, 0.77, 0.42, alpha) }
+    else { text_tint(b, 0.43, 0.95, 0.83, alpha) }
 }
 
 priv fn label_background(c: LabelContext, r: LabelRect) needs { LabelText } {
@@ -181,40 +181,42 @@ priv fn label_background(c: LabelContext, r: LabelRect) needs { LabelText } {
     LabelText.stroke(c)
 }
 
-priv fn label_plate(c: LabelContext, r: LabelRect, book: bool, hue: u8) needs { LabelText } {
-    LabelText.color(c, 0.065, 0.12, 0.18, 0.93)
+priv fn label_plate(b: LabelBrush, r: LabelRect, book: bool, hue: u8) needs { LabelText } {
+    let c = b.c
+    text_tint(b, 0.065, 0.12, 0.18, 0.93)
     label_background(c, r)
     let x = r.x.to_f64()
     let y = (r.y + r.h / 2).to_f64()
-    if book || hue == 0 { label_accent(c, book, 1.0) }
-    else { label_color(c, hue, 1.0) }
+    if book || hue == 0 { label_accent(b, book, 1.0) }
+    else { label_color(b, hue, 1.0) }
     LabelText.weight(c, 3.0)
     LabelText.at(c, x + 10.0, y - 2.0)
     LabelText.line(c, x + 10.0, y + 2.0)
     LabelText.stroke(c)
 }
 
-priv fn label_draw(c: LabelContext, l: LabelLayout, item: LabelCandidate, box_rect: LabelRect, ink: LabelRect, book: bool) needs { LabelText } {
+priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect: LabelRect, ink: LabelRect, book: bool) needs { LabelText } {
+    let c = b.c
     let inset: i32 = if item.pinned { 17 } else if item.backed { 8 } else { 4 }
     let x = (box_rect.x + inset - ink.x).to_f64()
     let y = (box_rect.y + (box_rect.h - ink.h) / 2 - ink.y).to_f64()
     if item.pinned {
-        label_plate(c, box_rect, book, item.tone)
-        LabelText.color(c, 0.96, 0.99, 1.0, 1.0)
+        label_plate(b, box_rect, book, item.tone)
+        text_tint(b, 0.96, 0.99, 1.0, 1.0)
     } else {
         if item.backed {
-            LabelText.color(c, 0.01, 0.035, 0.07, 0.78)
+            text_tint(b, 0.01, 0.035, 0.07, 0.78)
             label_background(c, box_rect)
         }
         LabelText.at(c, x, y + 1.0)
-        LabelText.color(c, 0.01, 0.035, 0.07, 0.94 * item.fade)
+        text_tint(b, 0.01, 0.035, 0.07, 0.94 * item.fade)
         LabelText.show(c, l)
         let alpha = if item.dim { 0.38 } else { 1.0 }
-        if book { LabelText.color(c, 0.95, 0.81, 0.59, 0.91 * alpha) }
-        else if item.rank >= 4 { LabelText.color(c, 0.78, 0.91, 0.93, 0.96 * alpha) }
-        else { LabelText.color(c, 0.64, 0.76, 0.82, 0.87 * alpha) }
+        if book { text_tint(b, 0.95, 0.81, 0.59, 0.91 * alpha) }
+        else if item.rank >= 4 { text_tint(b, 0.78, 0.91, 0.93, 0.96 * alpha) }
+        else { text_tint(b, 0.64, 0.76, 0.82, 0.87 * alpha) }
     }
-    if !(item.direction is .None) { accent_direction(l, item.direction) }
+    if !(item.direction is .None) { accent_direction(l, item.direction, b.palette.paper) }
     LabelText.at(c, x, y)
     LabelText.show(c, l)
     if !(item.direction is .None) { LabelText.apply(l, 0) }
@@ -235,7 +237,7 @@ priv fn label_marker(item: LabelCandidate, gap: i32) -> LabelRect {
 
 @derive(Copy)
 priv struct LabelBrush {
-    c: LabelContext, l: LabelLayout, normal: LabelFont, strong: LabelFont, compact: LabelFont,
+    c: LabelContext, l: LabelLayout, normal: LabelFont, strong: LabelFont, compact: LabelFont, palette: Palette = Palette {},
 }
 
 priv struct LabelTitle {
@@ -306,10 +308,11 @@ priv fn label_leader(item: LabelCandidate, r: LabelRect) -> LabelRect {
     LabelRect { x, y: r.y + r.h / 2 - 1, w: LEADER + 1, h: 2 }
 }
 
-priv fn label_connect(c: LabelContext, stem: LabelRect, book: bool, item: LabelCandidate) needs { LabelText } {
+priv fn label_connect(b: LabelBrush, stem: LabelRect, book: bool, item: LabelCandidate) needs { LabelText } {
+    let c = b.c
     let alpha = if item.dim { 0.26 } else { 0.86 }
-    if !book && item.cluster > 0 && item.rank < HUB_RANK { label_color(c, item.tone, 0.8) }
-    else { label_accent(c, book, alpha) }
+    if !book && item.cluster > 0 && item.rank < HUB_RANK { label_color(b, item.tone, 0.8) }
+    else { label_accent(b, book, alpha) }
     LabelText.cap(c, 1)
     LabelText.weight(c, 2.0)
     LabelText.at(c, (stem.x + 1).to_f64(), (stem.y + 1).to_f64())
@@ -326,7 +329,7 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
     if caption is .Some(choice) {
         if item.direction is .None { landmark_line(b, item, choice.stem) }
         else { marker_line(b, item, choice.stem) }
-        label_draw(b.c, b.l, item, choice.rect, t.ink, book)
+        label_draw(b, b.l, item, choice.rect, t.ink, book)
         reserve_caption(mut taken, choice)
         return .Some(choice.rect)
     }
@@ -338,10 +341,10 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
             if item.rank < HUB_RANK && !item.on_path && covered >= 4 { return .None }
             if offset > item.cluster {
                 let stem = label_leader(item, r)
-                label_connect(b.c, stem, book, item)
+                label_connect(b, stem, book, item)
                 taken.push(stem)
             }
-            label_draw(b.c, b.l, item, r, t.ink, book)
+            label_draw(b, b.l, item, r, t.ink, book)
             taken.push(r)
             return .Some(r)
         }
@@ -381,16 +384,16 @@ priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
         if minor && label_crowding(r, v, avoid.occupied) > 0 { return .None }
         if linked {
             let stem = label_leader(anchor, r)
-            label_connect(b.c, stem, book, anchor)
+            label_connect(b, stem, book, anchor)
             taken.push(stem)
         }
-        label_draw(b.c, b.l, item, r, t.ink, book)
+        label_draw(b, b.l, item, r, t.ink, book)
         taken.push(r)
         return .Some(r)
     } else if linked && !minor {
         // A tight pair of hubs can leave room only for the title itself.
         if label_anchors(item, t.size, gap, v, taken, avoid.markers, avoid.inset, avoid.occupied) is .Some(r) {
-            label_draw(b.c, b.l, item, r, t.ink, book)
+            label_draw(b, b.l, item, r, t.ink, book)
             taken.push(r)
             return .Some(r)
         }
@@ -504,7 +507,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     else if hint is .Deferred(r) {
         let item = stack.items[0]
         if label_measure(brush, g, v, item, stack.gaps[0]) is .Some(t) {
-            label_draw(brush.c, brush.l, item, r, t.ink, g.books[item.index])
+            label_draw(brush, brush.l, item, r, t.ink, g.books[item.index])
             taken.push(pin_clearance(r))
         }
     }
@@ -572,7 +575,7 @@ priv fn label_render(c: LabelContext, g: Catalog, v: View, f: Filter, active: Ac
     defer LabelText.free(strong)
     let compact = LabelText.font(c"Noto Sans Semi-Bold 12px")
     defer LabelText.free(compact)
-    let brush = LabelBrush { c, l, normal, strong, compact }
+    let brush = LabelBrush { c, l, normal, strong, compact, palette: v.palette }
     let selection = label_scan(g, pos, v, active, f)
     label_layers(brush, g, v, f, active, selection, label_trace(g, pos, v, f), mut map)
 }

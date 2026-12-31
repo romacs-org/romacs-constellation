@@ -15,8 +15,9 @@ priv fn legend_place(v: View, status: LabelRect, width: i32, taken: Vec<LabelRec
     .None
 }
 
-priv fn legend_key(c: LabelContext, x: f64, y: f64, book: bool) needs { LabelText } {
-    label_accent(c, book, 1.0)
+priv fn legend_key(b: LabelBrush, x: f64, y: f64, book: bool) needs { LabelText } {
+    let c = b.c
+    label_accent(b, book, 1.0)
     if book {
         // A square-capped diagonal has the same silhouette as the Library marker.
         LabelText.cap(c, 2)
@@ -40,26 +41,26 @@ priv fn legend_text(b: LabelBrush, text: str, x: i32, y: i32) needs { LabelText 
 
 priv fn legend_thread(b: LabelBrush, x: i32, y: i32, gap: i32) needs { LabelText } {
     let c = b.c
-    legend_key(c, x.to_f64(), y.to_f64(), false)
-    LabelText.color(c, 0.97, 1.0, 1.0, 1.0)
+    legend_key(b, x.to_f64(), y.to_f64(), false)
+    text_tint(b, 0.97, 1.0, 1.0, 1.0)
     LabelText.weight(c, 5.0)
     LabelText.at(c, x.to_f64(), y.to_f64())
     LabelText.line(c, x.to_f64(), y.to_f64())
     LabelText.stroke(c)
-    LabelText.color(c, 0.88, 0.94, 1.0, 1.0)
+    text_tint(b, 0.88, 0.94, 1.0, 1.0)
     legend_text(b, LEGEND_THREAD, x + gap, y)
 }
 
 priv fn legend_scale(b: LabelBrush, x: i32, y: i32, key: str, gap: i32) needs { LabelText } {
     let c = b.c
-    LabelText.color(c, 0.77, 0.89, 0.92, 0.35)
+    text_tint(b, 0.77, 0.89, 0.92, 0.35)
     LabelText.weight(c, 1.0)
     let divider = (x - gap).to_f64() + 0.5
     LabelText.at(c, divider, (y - 6).to_f64())
     LabelText.line(c, divider, (y + 6).to_f64())
     LabelText.stroke(c)
     LabelText.select(b.l, b.normal)
-    LabelText.color(c, 0.77, 0.89, 0.92, 0.97)
+    text_tint(b, 0.77, 0.89, 0.92, 0.97)
     legend_text(b, key, x, y)
 }
 
@@ -99,22 +100,22 @@ priv fn legend_row(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelRe
     if short && r.y != status.y { return .None }
     let y = r.y + r.h / 2
     let c = b.c
-    LabelText.color(c, 0.065, 0.12, 0.18, 0.93)
+    text_tint(b, 0.065, 0.12, 0.18, 0.93)
     label_background(c, r)
     LabelText.select(b.l, b.strong)
-    legend_key(c, (r.x + 19).to_f64(), y.to_f64(), false)
+    legend_key(b, (r.x + 19).to_f64(), y.to_f64(), false)
     if grouped {
         for i in 1..3 {
-            label_color(c, i.to_u8(), 1.0)
+            label_color(b, i.to_u8(), 1.0)
             let x = (r.x + 19).to_f64() + i.to_f64() * 12.0
             LabelText.at(c, x, y.to_f64())
             LabelText.line(c, x, y.to_f64())
             LabelText.stroke(c)
         }
-        LabelText.color(c, 0.88, 0.94, 1.0, 1.0)
+        text_tint(b, 0.88, 0.94, 1.0, 1.0)
     }
     legend_text(b, note, r.x + text_x, y)
-    legend_key(c, (r.x + library).to_f64(), y.to_f64(), true)
+    legend_key(b, (r.x + library).to_f64(), y.to_f64(), true)
     legend_text(b, "Library", r.x + library + gap, y)
     if connectors { legend_thread(b, r.x + library_end + space, y, gap) }
     legend_scale(b, r.x + scale, y, key, gap)

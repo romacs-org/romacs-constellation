@@ -54,7 +54,7 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
         }
         if marker_caption(g, v, t, avoid, obstacles) is .Some(choice) {
             marker_line(b, t.item, choice.stem)
-            label_draw(b.c, b.l, t.item, choice.rect, t.ink, g.books[t.item.index])
+            label_draw(b, b.l, t.item, choice.rect, t.ink, g.books[t.item.index])
             return ([pin_clearance(choice.rect), stem_bounds(choice.stem)], title_readout(b.l, g.names[t.item.index]))
         }
     }
@@ -76,7 +76,7 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
                 placed.push(stem_bounds(stem))
             }
         }
-        label_draw(b.c, layouts[i], t.item, r, t.ink, g.books[t.item.index])
+        label_draw(b, layouts[i], t.item, r, t.ink, g.books[t.item.index])
         record_link(mut hits, t.item, r)
         if preview { hint = title_readout(layouts[i], g.names[t.item.index]) }
         placed.push(if g.groups.id.is_empty() { r } else { pin_clearance(r) })
