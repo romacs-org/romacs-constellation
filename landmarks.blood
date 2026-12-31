@@ -282,14 +282,15 @@ priv fn landmark_plate(b: LabelBrush, plan: PlannedLandmark, ink: LabelRect, hov
         label_background(b, r, .Rim(item.tone), 0.68 * fade)
         let inner = LabelRect { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 }
         label_background(b, inner, .Group(item.tone), fade)
-    } else {
-        label_background(b, r, .Caption, fade * if item.opacity < 1.0 { 0.44 } else { 0.95 })
-    }
+    } else if item.opacity < 1.0 {
+        // A lit link may pass behind an unrelated title.
+        label_background(b, r, .Caption, 0.9 * fade)
+    } else { label_background(b, r, .Title, 0.95 * fade) }
     let padding = if plan.compact { 6i32 } else { 8 }
     let x = (r.x + padding - ink.x).to_f64()
     let y = (r.y + (r.h - ink.h) / 2 - ink.y).to_f64()
     LabelText.at(c, x, y + 1.0)
-    plate_tint(b, 0.01, 0.035, 0.07, 0.94 * fade)
+    plate_tint(b, 0.94 * fade)
     LabelText.show(c, b.l)
     label_color(b, item.tone, if hovered { fade } else { fade * item.opacity })
     LabelText.at(c, x, y)
