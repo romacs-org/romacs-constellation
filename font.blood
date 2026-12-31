@@ -194,18 +194,15 @@ priv fn label_accent(b: LabelBrush, book: bool, alpha: f64) needs { LabelText } 
 }
 
 @derive(Copy)
-priv enum LabelFill { Status, Endpoint, Title, Caption, Hint, Group(u8), Rim(u8), Badge }
+priv enum LabelFill { Status, Endpoint, Caption, Hint, Badge }
 
 priv fn label_background(b: LabelBrush, r: LabelRect, fill: LabelFill, alpha: f64) needs { LabelText } {
     let c = b.c
     match fill {
         .Status => card_tint(b, alpha),
         .Endpoint => endpoint_tint(b, alpha),
-        .Title => raised_tint(b, TITLE_LIFT, 0.01, 0.035, 0.07, alpha),
         .Caption => plate_tint(b, alpha),
         .Hint => raised_tint(b, CARD_LIFT, 0.02, 0.055, 0.105, alpha),
-        .Group(hue) => hover_tint(b, hue, alpha),
-        .Rim(hue) => label_color(b, hue, alpha),
         .Badge => text_tint(b, 0.41, 0.79, 1.0, alpha),
     }
     let x = r.x.to_f64()
@@ -243,12 +240,12 @@ priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect
         if !(item.direction is .None) {
             label_background(b, box_rect, .Endpoint, 1.0)
         } else if item.backed {
-            label_background(b, box_rect, .Caption, 0.78)
+            label_background(b, box_rect, .Caption, 0.78 * item.fade)
         }
         LabelText.at(c, x, y + 1.0)
         plate_tint(b, 0.94 * item.fade)
         LabelText.show(c, l)
-        let alpha = if item.dim { 0.38 } else { 1.0 }
+        let alpha = item.fade * if item.dim { 0.38 } else { 1.0 }
         if book { text_tint(b, 0.95, 0.81, 0.59, 0.91 * alpha) }
         else if item.rank >= 4 { text_tint(b, 0.78, 0.91, 0.93, 0.96 * alpha) }
         else { text_tint(b, 0.64, 0.76, 0.82, 0.87 * alpha) }
@@ -285,14 +282,14 @@ priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
                       gap: i32) -> Option<LabelTitle> needs { LabelText } {
     let i = item.index
     if g.names[i].is_empty() { return .None }
-    LabelText.select(b.l, if item.landmark || (item.rank >= 4 && !item.dim && (g.groups.id.is_empty() || item.pinned || item.rank >= HUB_RANK)) { b.strong } else { b.normal })
-    let pad: i32 = if item.pinned { 28 } else if item.landmark { 32 } else if item.backed { 16 } else { 8 }
-    let limit: i32 = if item.pinned { 400 } else if item.landmark { 126 } else if !g.groups.id.is_empty() && (g.books[i] || item.rank >= HUB_RANK) { 258 } else if v.zoom > 1.1 { 220 } else { 146 }
+    LabelText.select(b.l, if item.rank >= 4 && !item.dim && (!item.backed || item.pinned || item.rank >= HUB_RANK) { b.strong } else { b.normal })
+    let pad: i32 = if item.pinned { 28 } else if item.backed { 16 } else { 8 }
+    let limit: i32 = if item.pinned { 400 } else if item.backed && (g.books[i] || item.rank >= HUB_RANK) { 258 } else if v.zoom > 1.1 { 220 } else { 146 }
     let width = std.num.min(limit, v.w.to_i32() - pad - 8)
     if width < 16 { return .None }
-    if !g.groups.id.is_empty() { LabelText.ellipsis(b.l, 2) }
+    LabelText.ellipsis(b.l, 2)
     let ink = title_shape(b.l, g, item, width)
-    let padding: i32 = if item.pinned { 10 } else if item.landmark { 8 } else { 4 }
+    let padding: i32 = if item.pinned { 10 } else { 4 }
     if item.pinned {
         let vertical = std.num.max(item.y, v.h.to_i32() - item.y) - gap - 2
         let side = std.num.max(item.x, v.w.to_i32() - item.x) - gap - 2 - pad
@@ -305,10 +302,7 @@ priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
 }
 
 priv struct LabelObstacles {
-    bridges: Vec<Vec<Point>> = [],
-    rings: Vec<LabelRect> = [],
     preferred: Vec<LabelRect> = [],
-    fixed_sides: bool = false,
     direct: bool = false,
     markers: Vec<LabelRect>,
     groups: Vec<LabelRect>,
@@ -393,16 +387,13 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
                     mut taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
     let .Some(t) = label_measure(b, g, v, item, gap) else { return .None }
     let book = g.books[item.index]
-    let caption = side_caption(t, v, taken, avoid.markers, avoid)
-    if !caption.is_some() && !(item.direction is .None) { caption = endpoint_caption(g, v, t, taken, avoid) }
-    if caption is .Some(choice) {
-        if item.direction is .None { landmark_line(b, item, choice.stem) }
-        else { marker_line(b, item, choice.stem) }
+    if !(item.direction is .None) {
+        let .Some(choice) = endpoint_caption(g, v, t, taken, avoid) else { return .None }
+        marker_line(b, item, choice.stem)
         label_draw(b, b.l, item, choice.rect, t.ink, book)
         reserve_caption(mut taken, choice)
         return .Some(choice.rect)
     }
-    if !(item.direction is .None) { return .None }
     if item.cluster > gap {
         for offset in [item.cluster + LEADER, item.cluster] {
             let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset, avoid.occupied) else { continue }
@@ -439,7 +430,7 @@ priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
     let item = t.item
     let gap = t.gap
     let book = g.books[item.index]
-    let linked = !g.groups.id.is_empty() && !item.on_path
+    let linked = item.backed && !item.on_path && !overview_scale(g.names.len(), v)
     let minor = linked && item.rank < HUB_RANK
     let anchor = item
     if linked { anchor.cluster = std.num.max(8i32, gap) }
@@ -549,22 +540,14 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     for rect in trace { avoid.push(rect) }
     let obstacles = label_obstacles(stack.items, stack.gaps, trace, inset, selection.occupied)
     obstacles.preferred = selection.routes
-    obstacles.fixed_sides = selection.fixed_sides
     obstacles.direct = selection.direct
-    let plans = plan_landmarks(brush, g, v, stack.items, obstacles, stack.hubs)
-    clear_landmarks(brush, g, mut plans, selection.outlines, v, obstacles, stack.hubs, move selection.rings)
-    if v.traveling { plans = visible_landmarks(plans) }
-    for plan in plans {
-        avoid.push(pin_clearance(plan.caption.rect))
-        avoid.push(pin_clearance(stem_bounds(plan.caption.stem)))
-    }
     let (placed, hint) = label_active(brush, g, v, stack, avoid, f, obstacles, preview, mut map)
     let taken = stack.pins.clone()
     if preview { taken[0] = preview_bounds(stack.items[0], g, v, f) }
     for r in placed { taken.push(r) }
-    if active.browsing == NONE { for marker in stack.hubs { taken.push(marker) } }
+    for marker in stack.hubs { taken.push(marker) }
     let margins = endpoint_margins(selection.endpoints, g, v, f, preview, stack.pins, mut taken)
-    let status = landmark_readout(brush, g, v, active, f, taken, trace, obstacles.preferred, plans, hint)
+    let status = corner_readout(brush, g, v, active, f, taken, trace, obstacles.preferred, hint)
     if status is .Some(r) { taken.push(r) }
     else if hint is .Deferred(r) {
         let item = stack.items[0]
@@ -573,21 +556,11 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
             taken.push(pin_clearance(r))
         }
     }
-    if active.browsing != NONE {
-        if status is .Some(plate) {
-            let lanes = if obstacles.preferred.is_empty() { trace } else { obstacles.preferred }
-            if legend_draw(brush, v, plate, taken, lanes, true, !browsed_notes(g, f.degree, active).is_empty()) is .Some(r) { taken.push(r) }
-        }
-        for marker in stack.hubs { taken.push(marker) }
-    }
-    let outlines = if group_preview(f, active, v) { selection.outlines } else { [] }
-    draw_landmarks(brush, g, v, plans, outlines, active.landmark, margins, obstacles.preferred, mut taken, mut map.landmarks)
     for r in margins { taken.push(r) }
     let endpoints = plan_endpoints(brush, g, v, f, selection.endpoints, obstacles, mut taken)
     let after = taken.len()
-    label_remaining(brush, g, v, active, stack, status,
-                    move trace, move avoid, move obstacles, mut taken, mut map)
-    draw_endpoints(brush, g, v, space_endpoints(move endpoints, v, plans, taken[after..], selection.outlines), mut map)
+    label_remaining(brush, g, v, stack, status, trace, move avoid, move obstacles, mut taken, mut map)
+    draw_endpoints(brush, g, v, space_endpoints(move endpoints, v, taken[after..]), mut map)
 }
 
 priv fn draw_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
@@ -605,37 +578,30 @@ priv fn draw_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap
     }
 }
 
-priv fn label_remaining(brush: LabelBrush, g: Catalog, v: View, active: Active,
-                        stack: TitleStack, status: Option<LabelRect>, move trace: Vec<LabelRect>,
-                        move avoid: Vec<LabelRect>, move obstacles: LabelObstacles, mut taken: Vec<LabelRect>,
+priv fn label_remaining(brush: LabelBrush, g: Catalog, v: View, stack: TitleStack, status: Option<LabelRect>,
+                        trace: Vec<LabelRect>, move avoid: Vec<LabelRect>,
+                        move obstacles: LabelObstacles, mut taken: Vec<LabelRect>,
                         mut hits: LabelHits) needs { LabelText } {
-    // In a group, reserve room for the main titles before adding margins
-    // for lesser markers. Their positions still contribute to crowding.
     let hub_start = stack.pins.len()
     let ordinary_start = hub_start + stack.hubs.len()
-    let detail = active.browsing != NONE && !overview_scale(g.names.len(), v)
-    if detail {
-        // The active exclusions contain every visible source, including
-        // books which lost their cell to another title.
-        obstacles.markers = avoid
-    } else { reserve_minor(mut obstacles, stack.items, stack.gaps, ordinary_start) }
+    // On a zoomed map, place the main titles before adding margins for lesser
+    // markers. Their positions still contribute to crowding.
+    let detail = !overview_scale(g.names.len(), v)
+    if detail { obstacles.markers = avoid } else { reserve_minor(mut obstacles, stack.items, stack.gaps, ordinary_start) }
     let routes = obstacles.preferred.len()
     if routes != 0 {
         for marker in obstacles.markers { obstacles.preferred.push(marker) }
     }
     for i in hub_start..ordinary_start {
-        if stack.items[i].landmark { continue }
         draw_title(brush, g, v, stack.items[i], stack.gaps[i], mut taken, obstacles, mut hits)
     }
-    if active.browsing == NONE && status is .Some(plate) {
-        let lanes = if routes == 0 { trace[..] } else { obstacles.preferred[..routes] }
-        if legend_draw(brush, v, plate, taken, lanes, !g.groups.id.is_empty(), has_thread_notes(g, v, active)) is .Some(r) {
-            taken.push(r)
-        }
+    if status is .Some(plate) {
+        // A trace always stays clear of the key.
+        let lanes = if trace.is_empty() { obstacles.preferred[..routes] } else { trace[..] }
+        if legend_draw(brush, v, plate, taken, lanes) is .Some(r) { taken.push(r) }
     }
-    if !g.groups.id.is_empty() && v.traveling { return }
     if detail {
-        obstacles.markers = trace
+        obstacles.markers = trace.clone()
         reserve_minor(mut obstacles, stack.items, stack.gaps, ordinary_start)
     }
     for i in ordinary_start..stack.items.len() {
@@ -648,13 +614,14 @@ priv fn label_render(c: LabelContext, g: Catalog, v: View, f: Filter, active: Ac
     defer LabelText.unref(l)
     let normal = LabelText.font(c"Noto Sans 12px")
     defer LabelText.free(normal)
-    let strong = if !g.groups.id.is_empty() && v.w >= 900 && v.zoom >= 0.45 { LabelText.font(c"Noto Sans Semi-Bold 14px") }
+    let strong = if v.w >= 900 && v.zoom >= 0.45 { LabelText.font(c"Noto Sans Semi-Bold 14px") }
         else { LabelText.font(c"Noto Sans Semi-Bold 13px") }
     defer LabelText.free(strong)
     let compact = LabelText.font(c"Noto Sans Semi-Bold 12px")
     defer LabelText.free(compact)
     let brush = LabelBrush { c, l, normal, strong, compact, palette: v.palette }
     let selection = label_scan(g, pos, v, active, f)
+    if !f.path.is_empty() { selection.routes = trail_routes(pos, v, f) }
     label_layers(brush, g, v, f, active, selection, label_trace(g, pos, v, f), mut map)
 }
 
