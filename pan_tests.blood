@@ -41,3 +41,26 @@ test "overview panning keeps an unoccluded title on the same side" {
         }
     }
 }
+
+test "fractional drag positions cannot flip a title between whole pixels" {
+    for p in [Point { x: 290.0, y: -290.0 }, Point { y: -400.0 }] {
+        let c = clearance_chart()
+        c.g.groups.bridges = []
+        c.positions[10] = p
+        c.camera.active = Active { paused: true }
+        c.lens = project(c.g, c.camera.active)
+        provide { LabelText } { draw_chart(mut c) }
+        let rest = c.camera.captions[0].rect
+        let v = c.camera.view
+        let _ = interact(mut c, "down", Input { x: 0.1, y: 0.1 }, 0.0)
+        for step in 0..21 {
+            let d = 5.0 + step.to_f64() / 20.0
+            let to = Input { x: 0.1 + d / v.w.to_f64(), y: 0.1 + d / v.h.to_f64() }
+            let _ = interact(mut c, "move", to, d)
+            provide { LabelText } { draw_chart(mut c) }
+            let r = c.camera.captions[0].rect
+            assert (r.x - rest.x - 5).abs() <= 1
+            assert (r.y - rest.y - 5).abs() <= 1
+        }
+    }
+}

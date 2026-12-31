@@ -214,8 +214,10 @@ priv fn shortlist_item(mut grid: TitleGrid, mut selection: LabelSelection, g: Ca
 @derive(Copy)
 priv struct CellGrid { x: u64, y: u64, pitch: u64, rows: u64 }
 
-priv fn cell_offset(delta: f64) -> u8 {
-    ((delta.round().to_i64() % 8 + 8) % 8).to_u8()
+// The cell and its label must move by the same number of whole pixels.
+priv fn pan_axis(origin: f64, center: f64, zoom: f64) -> (f64, u8) {
+    let pixels = ((center - origin) * zoom).round()
+    (origin + pixels / zoom, ((pixels.to_i64() % 8 + 8) % 8).to_u8())
 }
 
 priv fn cell_grid(v: View) -> CellGrid {
