@@ -141,6 +141,22 @@ test "unlinked notes never rearrange a linked shape" {
     for i in 0..120 { assert weave_distance(small[i], large[i]) == 0.0 }
 }
 
+test "an unlinked note between two linked hubs never turns their spokes" {
+    let edges: Vec<Edge> = [Edge { a: 0, b: 1 }]
+    for i in 2..10 { edges.push(Edge { a: i, b: i % 2 }) }
+    let before = seed(weave_graph(350, edges.clone()))
+    // The loose note takes number 1, so every later note moves up by one.
+    for e in mut edges {
+        if e.a > 0 { e.a += 1 }
+        if e.b > 0 { e.b += 1 }
+    }
+    let after = seed(weave_graph(351, move edges))
+    for i in 0..10 {
+        let moved = if i == 0 { 0 } else { i + 1 }
+        assert weave_distance(before[i], after[moved]) == 0.0
+    }
+}
+
 test "notes at more links apart sit farther apart" {
     let g = weave_graph(1093, Vec.from_fn(1092) { i => Edge { a: i + 1, b: i / 3 } })
     let pos = weave_settle(g)
