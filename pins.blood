@@ -23,6 +23,23 @@ priv fn title_readout(l: LabelLayout, name: str) -> PinReadout needs { LabelText
     if name.len() <= 1024 && LabelText.clipped(l) == 0 { .Titled } else { .Standard }
 }
 
+// Slide the plate while it still straddles the pin's row. The leader
+// starts at the real marker, even when the plate moves to clear a neighbor.
+priv fn pin_side(t: LabelTitle, v: View, reserved: Vec<LabelRect>, avoid: Vec<LabelRect>,
+                 obstacles: LabelObstacles) -> Option<LabelRect> {
+    let candidate = t
+    for i in 0..t.size.h {
+        let shift = if i % 2 == 0 { i / 2 } else { -(i + 1) / 2 }
+        candidate.item.y = t.item.y + shift
+        let .Some(choice) = side_caption(candidate, v, reserved, avoid, obstacles) else { continue }
+        let stem = stem_bounds(marker_stem(t.item, t.gap, choice.rect))
+        if !label_clear(stem, reserved[1..]) || !label_clear(stem, avoid) { continue }
+        if !obstacles.fixed_sides && !label_clear(stem, obstacles.preferred) { continue }
+        return .Some(choice.rect)
+    }
+    .None
+}
+
 priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
                      avoid: Vec<LabelRect>, f: Filter,
                      obstacles: LabelObstacles, preview: bool, mut hits: LabelHits) -> (Vec<LabelRect>, PinReadout) needs { LabelText } {

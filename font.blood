@@ -494,7 +494,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     for rect in trace { avoid.push(rect) }
     let obstacles = label_obstacles(stack.items, stack.gaps, trace, inset, selection.occupied)
     obstacles.preferred = selection.routes
-    obstacles.fixed_sides = fixed_sides(stack.items, active, f)
+    obstacles.fixed_sides = selection.fixed_sides
     let plans = plan_landmarks(brush, g, v, stack.items, obstacles, stack.hubs)
     clear_landmarks(brush, g, mut plans, selection.outlines, v, obstacles, stack.hubs, move selection.rings)
     if v.traveling { plans = visible_landmarks(plans) }

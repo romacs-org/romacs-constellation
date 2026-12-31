@@ -70,6 +70,7 @@ priv struct LabelSelection {
     rings: Vec<LabelRect> = [],
     active_obstacles: Vec<LabelRect> = [],
     routes: Vec<LabelRect> = [],
+    fixed_sides: bool = false,
     occupied: Vec<bool>,
 }
 
@@ -161,7 +162,6 @@ priv fn label_nominate(mut cell: LabelCell, item: LabelCandidate, overview: bool
 priv struct TitleGrid {
     columns: u64, rows: u64, cells: Vec<LabelCell>,
     visible: u64 = 0, pins: u64 = 0,
-    core_x: i64 = 0, core_count: i64 = 0,
 }
 
 priv fn title_grid(v: View, a: Active, mapped: bool, overview: bool) -> TitleGrid {
@@ -202,10 +202,6 @@ priv fn shortlist_item(mut grid: TitleGrid, mut selection: LabelSelection, g: Ca
     }
     if mapped && a.hover == NONE && a.selected == NONE && !item.pinned && !g.books[i] &&
        a.browsing == NONE && v.zoom < 1.1 && f.degree[i] < 3 { return }
-    if mapped && a.browsing < f.visible.len() && f.degree[i] >= 50 && g.groups.id[a.browsing] == g.groups.id[i] {
-        grid.core_x += item.x.to_i64()
-        grid.core_count += 1
-    }
     if mapped && item.dim && a.depth == 0 { return }
     if item.rank >= HUB_RANK { selection.titles.push(item) }
     if item.pinned { grid.pins += 1 }
@@ -290,10 +286,11 @@ priv fn finish_titles(move selection: LabelSelection, grid: TitleGrid, g: Catalo
                 item.opacity = if direct[g.groups.id[item.index]] { 1.0 } else { 0.5 }
             } else if item.dim { item.opacity = 0.68 }
         }
-    } else if mapped && a.browsing < pos.len() && a.start == NONE && a.selected == NONE && !v.traveling {
-        face_outward(mut titles, g, f, a.browsing, grid.core_x, grid.core_count)
     } else if overview { label_clusters(mut titles, g.edges, pos, v, f) }
     selection.titles = move titles
+    if mapped && a.browsing < pos.len() && a.start == NONE && a.selected == NONE && (!overview || v.traveling) {
+        face_outward(mut selection, g, pos, f, a)
+    }
     selection
 }
 
