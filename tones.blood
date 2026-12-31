@@ -51,6 +51,23 @@ priv fn text_tint(b: LabelBrush, r: f64, g: f64, blue: f64, alpha: f64) needs { 
     LabelText.color(b.c, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
 }
 
+// A diamond only a few pixels wide needs a solid core on paper.
+priv const PAPER_AMBER: Ink = Ink { r: 166.0, g: 102.0, b: 0.0 }
+
+priv fn paper_diamond(b: LabelBrush) needs { LabelText } {
+    LabelText.color(b.c, PAPER_AMBER.r / 255.0, PAPER_AMBER.g / 255.0, PAPER_AMBER.b / 255.0, 1.0)
+}
+
+priv fn raised_tint(b: LabelBrush, r: f64, g: f64, blue: f64, alpha: f64) needs { LabelText } {
+    let p = b.palette
+    if p.paper || (p.r == 0 && p.g == 0 && p.b == 0) {
+        text_tint(b, r, g, blue, alpha)
+        return
+    }
+    let ink = tint(ground(p), PEARL, 0.085)
+    LabelText.color(b.c, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
+}
+
 priv fn plate_tint(b: LabelBrush, r: f64, g: f64, blue: f64, alpha: f64) needs { LabelText } {
     let p = b.palette
     if p.paper || (p.r == 0 && p.g == 0 && p.b == 0) {

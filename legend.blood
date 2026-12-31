@@ -17,7 +17,7 @@ priv fn legend_place(v: View, status: LabelRect, width: i32, taken: Vec<LabelRec
 
 priv fn legend_key(b: LabelBrush, x: f64, y: f64, book: bool) needs { LabelText } {
     let c = b.c
-    label_accent(b, book, 1.0)
+    if book && b.palette.paper { paper_diamond(b) } else { label_accent(b, book, 1.0) }
     if book {
         // A square-capped diagonal has the same silhouette as the Library marker.
         LabelText.cap(c, 2)
@@ -31,6 +31,7 @@ priv fn legend_key(b: LabelBrush, x: f64, y: f64, book: bool) needs { LabelText 
         LabelText.line(c, x, y)
     }
     LabelText.stroke(c)
+    if book && b.palette.paper { label_accent(b, book, 1.0) }
 }
 
 priv fn legend_text(b: LabelBrush, text: str, x: i32, y: i32) needs { LabelText } {
