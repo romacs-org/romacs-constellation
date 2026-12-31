@@ -43,6 +43,18 @@ priv fn occupied_cells(r: LabelRect, v: View, occupied: Vec<bool>, pad: i32) -> 
     score
 }
 
+// The leader is shorter than one grid cell. Keep the near probe a full
+// cell from its own marker, even when the marker rounds across a cell edge.
+priv fn nearby_dot(item: LabelCandidate, r: LabelRect, v: View, occupied: Vec<bool>) -> bool {
+    let rect = r
+    let trim = 8 - LEADER
+    if rect.y > item.y { rect.y += trim; rect.h -= trim }
+    else if rect.y + rect.h <= item.y { rect.h -= trim }
+    else if rect.x > item.x { rect.x += trim; rect.w -= trim }
+    else { rect.w -= trim }
+    occupied_cells(rect, v, occupied, item.cluster) > 0
+}
+
 priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
                       taken: Vec<LabelRect>, hubs: Vec<LabelRect>, inset: i32, occupied: Vec<bool>) -> Option<LabelRect> {
     let .Some((center, right, bottom)) = label_bounds(item, size, v, inset) else { return .None }
@@ -50,30 +62,41 @@ priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
     let y = center.y
     let below = item.y + gap
     let above = item.y - gap - size.h
-    let leftward = item.x + 14 - size.w
-    let rightward = item.x - 14
+    let leader = item.cluster > 0 && gap == item.cluster + LEADER
+    let secondary = item.rank < HUB_RANK && leader
+    let ordinary = secondary && item.backed && v.zoom >= 0.45 && !item.diagonal && !item.pinned && item.direction is .None
+    let reach = if ordinary { std.num.max(14i32, size.w / 2 - 28) } else { 14 }
+    let leftward = item.x + reach - size.w
+    let rightward = item.x - reach
     let left = item.x - gap - size.w
     let right_edge = item.x + gap
     let anchors = [(x, below), (x, above), (item.x + gap, y), (item.x - gap - size.w, y),
                    (leftward, above), (rightward, above), (leftward, below), (rightward, below),
                    (left, above), (right_edge, above), (left, below), (right_edge, below)]
-    let count: u64 = if item.diagonal { 12 } else if item.pinned && !hubs.is_empty() { 8 }
+    let count: u64 = if item.diagonal { 12 } else if ordinary || (item.pinned && !hubs.is_empty()) { 8 }
                      else if item.pinned || item.backed { 4 } else { 2 }
     let best: Option<LabelRect> = .None
     let fewest = std.u64.MAX
     let first = if item.diagonal { 8u64 } else { 0u64 }
     for i in first..count {
+        // Only slide an existing title. A missing one may still need the route fallback.
+        if ordinary && i == 4 && fewest > 2 { break }
         let (left, top) = anchors[i]
         if left < inset || left > right || top < inset || top > bottom { continue }
         let rect = LabelRect { x: left, y: top, w: size.w, h: size.h }
         if !label_clear(rect, taken) || !label_clear(rect, hubs) { continue }
-        if !occupied.is_empty() && item.cluster > 0 && gap == item.cluster + LEADER {
+        if !occupied.is_empty() && leader {
             let stem = label_leader(item, rect)
             if !label_inside(stem, v, inset) || !label_clear(stem, taken) || !label_clear(stem, hubs) { continue }
         }
         let score = label_crowding(rect, v, occupied)
+        if ordinary {
+            // A tight fit still beats covering a dot.
+            if score > 0 { score += 2 }
+            else if !label_inside(rect, v, 16) { score = 2 }
+            else if nearby_dot(item, rect, v, occupied) { score = 1 }
+        }
         // A single occupied cell may contain the outer leaf itself.
-        let secondary = item.rank < HUB_RANK && item.cluster > 0 && gap == item.cluster + LEADER
         if score == 0 || (score == 1 && !secondary) { return .Some(rect) }
         if score < fewest { best = .Some(rect); fewest = score }
     }
