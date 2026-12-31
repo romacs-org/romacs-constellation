@@ -1,0 +1,113 @@
+namespace stars
+
+test "recentring a local neighborhood waits for the second click" {
+    let c = shared_hubs()
+    let _ = interact(mut c, "focus", Input { index: 0 }, 5.0)
+    let _ = interact(mut c, "one", Input {}, 6.0)
+    advance(mut c, 7.0)
+    let v = c.camera.view
+    let at = c.positions[240]
+    let p = Input { x: 0.5 + (at.x - v.center.x)*v.zoom / v.w.to_f64(),
+                    y: 0.5 + (at.y - v.center.y)*v.zoom / v.h.to_f64() }
+    let _ = interact(mut c, "down", p, 7.1)
+    let _ = interact(mut c, "up", p, 7.12)
+    advance(mut c, 7.20)
+    let _ = interact(mut c, "down", p, 7.25)
+    advance(mut c, 7.28)
+    assert interact(mut c, "up", p, 7.30) == 240
+    advance(mut c, 8.0)
+    assert c.positions[240].x == 0.0 && c.positions[240].y == 0.0
+    assert c.lens.visible[251] && !c.lens.visible[29]
+}
+
+priv fn local_chain() -> Chart {
+    let c = Chart {}
+    let g = layout_fixture(351, [Edge { a: 2, b: 1 }, Edge { a: 1, b: 0 }])
+    chart_init(mut c, move g, 640, 480)
+    let _ = interact(mut c, "focus", Input { index: 2 }, 1.0)
+    let _ = interact(mut c, "one", Input {}, 2.0)
+    advance(mut c, 3.0)
+    let p = map_input(c, 1)
+    let _ = interact(mut c, "down", p, 3.1)
+    let _ = interact(mut c, "up", p, 3.12)
+    advance(mut c, 3.15)
+    c
+}
+
+priv fn map_input(c: Chart, i: u64) -> Input {
+    let v = c.camera.view
+    Input { x: 0.5 + (c.positions[i].x - v.center.x)*v.zoom / v.w.to_f64(),
+            y: 0.5 + (c.positions[i].y - v.center.y)*v.zoom / v.h.to_f64() }
+}
+
+test "switching neighborhoods never puts an unseen star under a double click" {
+    let c = local_chain()
+    let p = map_input(c, 2)
+    let _ = interact(mut c, "down", p, 3.16)
+    let _ = interact(mut c, "up", p, 3.18)
+    advance(mut c, 3.19)
+    let _ = interact(mut c, "down", p, 3.20)
+    assert interact(mut c, "up", p, 3.22) == 2
+}
+
+test "a wheel or pan during a local double click delay takes priority over refitting" {
+    let c = local_chain()
+    let zoom = c.camera.view.zoom
+    let _ = interact(mut c, "wheel", Input { x: 0.5, y: 0.5, delta: 2.0 }, 3.16)
+    advance(mut c, 4.0)
+    assert c.camera.view.zoom > zoom * 1.4 && c.lens.visible[0]
+    c = local_chain()
+    let _ = interact(mut c, "down", Input { x: 0.3, y: 0.3 }, 3.16)
+    let _ = interact(mut c, "up", Input { x: 0.4, y: 0.4 }, 3.2)
+    let p = c.camera.view.center
+    advance(mut c, 4.0)
+    assert c.camera.view.center.x == p.x && c.camera.view.center.y == p.y
+}
+
+test "clicking empty sky never leaves Enter pointing at the old note or its trace" {
+    let c = shared_hubs()
+    c.camera.active.selected = 480
+    c.camera.active.start = 480
+    c.lens = project(c.g, c.camera.active)
+    provide { LabelText } { draw_chart(mut c) }
+    assert interact(mut c, "open", Input {}, 4.0) == 480
+    let blank = Input { x: 0.002, y: 0.002 }
+    let _ = interact(mut c, "down", blank, 5.2)
+    let _ = interact(mut c, "up", blank, 5.3)
+    assert c.camera.active.selected == NONE && c.camera.active.start == NONE
+    assert interact(mut c, "open", Input {}, 5.4) == NONE
+}
+
+test "zooming in keeps only direct neighbors clickable and follows a moved backlink" {
+    let c = paths_chart(false)
+    for zoom in [0.2f64, 0.7, 1.5] {
+        c.camera.view.zoom = zoom
+        c.positions[240].x = 330.0 / zoom
+        c.positions[321].x = -330.0 / zoom
+        c.positions[322].y = 140.0 / zoom
+        for target in [321u64, 322] {
+            c.g.edges[c.g.edges.len() - 1] = Edge { a: target, b: 241 }
+            c.lens = project(c.g, c.camera.active)
+            provide { LabelText } { draw_chart(mut c) }
+            assert c.camera.links.len() == 2
+            let _ = link_input(c, 240)
+            let _ = link_input(c, target)
+            assert c.lens.directions[target] is .Incoming
+        }
+    }
+}
+
+test "hovering a neighbor at one hop cannot offer its hidden second hop" {
+    let c = paths_chart(false)
+    c.camera.active = Active { selected: 241, hover: 321, depth: 1, paused: true }
+    c.positions[320] = Point { x: -1650.0, y: 700.0 }
+    for depth in [1u64, 2] {
+        c.camera.active.depth = depth
+        c.lens = project(c.g, c.camera.active)
+        assert c.lens.nearby[320] && c.lens.visible[320] == (depth == 2)
+        provide { LabelText } { draw_chart(mut c) }
+        assert c.camera.links.len() == depth
+        let _ = link_input(c, 241)
+        if depth == 2 { let _ = link_input(c, 320) }
+    }
+}

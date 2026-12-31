@@ -18,47 +18,6 @@ test "clarity: search centers the note and keeps both ends of a sparse chain rea
     }
 }
 
-test "clarity: only the step RET will visit wears the selected ring" {
-    let g = ashina()
-    let pos: Vec<Point> = [Point { x: -600.0 }, Point {}, Point { x: 600.0 }, Point { y: 900.0 }, Point { y: 800.0 }]
-    let a = Active { selected: 2, start: 0, paused: true, step: 1 }
-    let p = strand_pixels(g, pos, STRAND_VIEW, a, project(g, a))
-    let current = strand_pixel(180, 94) + 1
-    let final = strand_pixel(300, 94) + 1
-    assert p[current].to_i32() > p[final].to_i32() + 55
-}
-
-test "clarity: resting links stand out even without hovering a small graph" {
-    let g = ashina()
-    let pos: Vec<Point> = [Point { x: -120.0 }, Point { x: 120.0 }, Point { x: 400.0 }, Point { x: 470.0 }, Point { x: 550.0 }]
-    for bg in [0u64, 0xeff1f5, 0x2d353b] {
-        let v = STRAND_VIEW
-        v.zoom = 1.0
-        v.palette = chart_palette(bg)
-        let pixels = strand_pixels(g, pos, v, Active {}, project(g, Active {}))
-        let empty = Vec.filled<u8>(pixels.len(), 0)
-        sky(mut empty, v)
-        let mid = strand_pixel(180, 100) + 1
-        assert (pixels[mid].to_i32() - empty[mid].to_i32()).abs() >= 40
-        assert pixels[mid + 4*v.w] == empty[mid + 4*v.w]
-    }
-}
-
-test "clarity: a suggested destination is distinct from a recorded trace and bystanders fade" {
-    let a = Active { selected: 2, start: 0, gap: true, paused: true }
-    let pos: Vec<Point> = [Point { x: -210.0 }, Point { y: -120.0 }, Point { x: 210.0 }, Point { x: 240.0, y: 120.0 }, Point { y: 160.0 }]
-    let c = names_chart(ashina(), pos, View { w: 920, h: 580 }, a)
-    let (question, hits) = provide { LabelText } { names_draw(c) }
-    c.camera.active.gap = false
-    let (trace, _) = provide { LabelText } { names_draw(c) }
-    assert hits.is_empty()
-    assert question[4*920*240..4*920*340] != trace[4*920*240..4*920*340]
-    let scan = names_scan(c)
-    let quiet = false
-    for t in scan.titles { if t.index == 3 { quiet = t.dim } }
-    assert quiet
-}
-
 test "framing: beginning a trace keeps both neighbors of the searched note in view" {
     let c = zoom_chart(false, Active { paused: true })
     c.positions[240].x = 1200.0
@@ -147,20 +106,4 @@ test "choosing a destination keeps the searched note's arrows and clickable name
     let left = 4u64 * (340 * 1000 + 370)
     assert after[left] > 200 && after[left + 2] > after[left + 1]
     assert after[4 * (340 * 1000 + 630)] < 100
-}
-
-test "the trace prompt still avoids an incoming shaft across a lower corner" {
-    let v = View { w: 1200, h: 680, zoom: 1.0 }
-    let g = Catalog { names: ["Origin", "Left"], books: [false, false],
-                      edges: [Edge { a: 1, b: 0 }] }
-    let pos: Vec<Point> = [Point { x: 120.0, y: 306.0 }, Point { x: -660.0, y: 306.0 }]
-    for start in [NONE, 0] {
-        let a = Active { selected: 0, start }
-        let f = project(g, a)
-        let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
-        provide { LabelText } { labels(mut pixels, g, pos, v, a, f) }
-        assert pixels[4 * (646 * v.w + 75) + 3] == 0
-        assert pixels[4 * (36 * v.w + 75) + 3] > 0
-        assert label_trace(g, pos, v, f).is_empty()
-    }
 }

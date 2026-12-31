@@ -1,5 +1,52 @@
 namespace stars
 
+test "context: a five-link path says how many legs are visible in a local view" {
+    let g = Catalog { names: ["Game", "Place", "Story", "Battle", "Date", "Book"],
+        books: [false, false, false, false, false, true],
+        edges: Vec.from_fn(5) { i => Edge { a: i, b: i + 1 } } }
+    for depth in [1u64, 2u64] {
+        let a = Active { selected: 5, start: 0, depth }
+        let f = project(g, a)
+        for full in [true, false] {
+            assert scope_summary(g, a, f, full).text.contains("$depth of 5 links in local view")
+        }
+        assert trace_header(a, f).text.contains("$depth of 5 links in local view")
+    }
+}
+
+test "context: discovery advertises its prerequisite and describes the distance of an unlinked pair" {
+    let g = ashina()
+    let a = Active { selected: 2, start: 0, gap: true }
+    let full = scope_summary(g, a, project(g, a), true)
+    assert full.text.contains("2 links apart")
+    let rest = scope_summary(g, Active {}, project(g, Active {}), true, true)
+    assert rest.text.contains("Select a note for possible links")
+}
+
+test "the local count follows the visible legs while a second click could still arrive" {
+    let c = Chart {}
+    let g = Catalog { names: ["A", "B", "C", "D"], books: Vec.filled(4, false),
+                      edges: Vec.from_fn(3) { i => Edge { a: i, b: i + 1 } } }
+    chart_init(mut c, move g, 1000, 680)
+    let _ = interact(mut c, "pause", Input {}, 0.1)
+    let _ = interact(mut c, "focus", Input { index: 0 }, 0.2)
+    let _ = interact(mut c, "trace", Input {}, 0.3)
+    let _ = interact(mut c, "focus", Input { index: 3 }, 0.4)
+    let _ = interact(mut c, "two", Input {}, 0.5)
+    advance(mut c, 1.5)
+    assert c.lens.path == [0u64, 1, 2, 3] && !c.lens.visible[0]
+    let at = screen_point(c.positions[1], c.camera.view)
+    let cursor = Input { x: at.x / 1000.0, y: at.y / 680.0 }
+    let _ = interact(mut c, "down", cursor, 2.0)
+    let _ = interact(mut c, "up", cursor, 2.02)
+    advance(mut c, 2.1)
+    assert c.lens.path == [0u64, 1] && !c.lens.visible[0]
+    assert trace_header(c.camera.active, c.lens).text == "0 of 1 link in local view"
+    advance(mut c, 3.0)
+    assert c.lens.visible[0]
+    assert trace_header(c.camera.active, c.lens).text == "1 link"
+}
+
 priv fn distance_graph() -> Catalog {
     Catalog {
         names: ["Game", "History", "Trade", "Isolate"],

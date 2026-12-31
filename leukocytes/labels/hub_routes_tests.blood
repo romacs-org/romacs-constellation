@@ -1,0 +1,132 @@
+namespace stars
+
+test "a mapped hub with many spokes keeps its wings brighter than the thin shaft" {
+    let v = View { w: 200, h: 120, zoom: 1.0 }
+    let c = shared_hubs()
+    let pos = Vec.filled(c.g.names.len(), Point {})
+    pos[5] = Point { x: -90.0 }
+    let f = project(c.g, Active { selected: 0 })
+    let stars = constellation(pos, c.g, v, f, 0, 0)
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    arrow(mut p, v, stars[5], stars[0], MINT, 0.0, false)
+    let peak = 0u8
+    for x in 20..80 { peak = std.num.max(peak, p[4 * (v.w * 62 + x) + 1]) }
+    assert peak > 65
+    assert p[4 * (v.w * 60 + 22) + 1] < 60
+}
+
+test "a hub title leaves a direct route between a leaf and a second hub" {
+    let c = shared_hubs()
+    let a = Active { hover: 5 }
+    let v = View { w: 864, h: 432, zoom: 1.0 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    pos[0] = Point {}
+    pos[1] = Point { x: -180.0, y: 30.0 }
+    pos[5] = Point { x: 180.0, y: 30.0 }
+    let f = project(c.g, a)
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert p[4 * (246 * v.w + 432) + 3] == 0
+    assert title_ink(p, v, 360, 140, 144, 60) > 40
+}
+
+test "parallel frame boundaries do not line up a crowd of incoming arrows" {
+    let c = shared_hubs()
+    let v = View { w: 400, h: 300, zoom: 1.0 }
+    let pos = Vec.filled(c.g.names.len(), Point {})
+    let f = project(c.g, Active { selected: 0 })
+    let first = v.w
+    let last = 0u64
+    for i in 5..14 {
+        pos[i] = Point { x: -400.0, y: (i.to_f64() - 9.0) * 55.0 }
+        let stars = constellation(pos, c.g, v, f, 0, 0)
+        let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+        arrow(mut p, v, stars[i], stars[0], MINT, 0.0, false)
+        let peak = 0u8
+        let wing = 0u64
+        for y in 0..v.h {
+            for x in 0..v.w {
+                let green = p[4 * (y * v.w + x) + 1]
+                if green > peak { peak = green; wing = x }
+            }
+        }
+        assert peak > 50
+        first = std.num.min(first, wing)
+        last = std.num.max(last, wing)
+    }
+    assert last - first > 20
+}
+
+test "the hovered title keeps the arrows of neighbors outside the frame visible" {
+    let c = shared_hubs()
+    let a = Active { hover: 5 }
+    let v = View { w: 864, h: 432, zoom: 1.0 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    pos[5] = Point { y: -170.0 }
+    pos[0] = Point {}
+    for i in 1..5 { pos[i] = Point { x: i.to_f64() * 30.0 - 75.0, y: -296.0 } }
+    let f = project(c.g, a)
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert p[4 * (10 * v.w + 432) + 3] == 0
+    assert title_ink(p, v, 290, 28, 284, 36) > 40
+}
+
+test "dense direct routes leave space for the five reference labels" {
+    let c = shared_hubs()
+    c.g.edges.push(Edge { a: 5, b: 241 })
+    let a = Active { hover: 5 }
+    let v = View { w: 1100, h: 800, zoom: 1.0 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    pos[0] = Point {}
+    pos[1] = Point { x: -25.0, y: -93.0 }
+    pos[2] = Point { x: -77.0, y: -20.0 }
+    pos[3] = Point { x: -54.0, y: 58.0 }
+    pos[4] = Point { x: 27.0, y: 74.0 }
+    pos[5] = Point { x: 173.0, y: 146.0 }
+    pos[241] = Point { x: -262.0, y: -154.0 }
+    c.g.names[0] = "Stellar winds"
+    c.g.names[4] = "Hydrogen fusion"
+    let f = project(c.g, a)
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert title_ink(p, v, 350, 240, 400, 270) > 200
+    assert p[4 * (364 * v.w + 572) + 3] == 0
+    assert p[4 * (442 * v.w + 566) + 3] == 0
+}
+
+test "the shifted hover anchor still clears a hub beside the left edge" {
+    let c = shared_hubs()
+    let a = Active { hover: 5 }
+    let v = View { w: 864, h: 432, zoom: 1.0 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0, y: -196.0 })
+    pos[5] = Point { y: -196.0 }
+    let f = project(c.g, a)
+    let preview = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    let width = 0u64
+    for x in 220..644 {
+        if preview[4 * (50 * v.w + x) + 3] > 0 { width += 1 }
+    }
+    assert width >= 50 && width <= 200
+    pos[5].x = width.to_f64() - 442.0
+    pos[0] = Point { x: width.to_f64() - 411.0, y: -166.0 }
+    pos[1] = Point { x: width.to_f64() - 372.0, y: -196.0 }
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert p[4 * (50 * v.w + width + 21) + 3] == 0
+    assert title_ink(p, v, 2, 34, width, 34) > 40
+}
+
+test "reference captions respect sources omitted from the title grid" {
+    let c = shared_hubs()
+    let v = View { w: 1100, h: 800, zoom: 1.0 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    pos[8] = Point { x: 150.0, y: -250.0 }
+    pos[0] = Point {}
+    pos[1] = Point { x: -200.0, y: -100.0 }
+    pos[2] = Point { x: 200.0, y: 100.0 }
+    pos[5] = Point { x: -280.0, y: -130.0 }
+    pos[6] = Point { x: -275.0, y: -100.0 }
+    pos[7] = Point { x: -247.0, y: -100.0 }
+    for i in 5..8 { c.g.books[i] = true }
+    let a = Active { selected: 8 }
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
+    for x in [275u64, 303] { assert p[4 * (v.w * 300 + x) + 3] == 0 }
+    assert title_ink(p, v, 270, 229, 160, 142) > 40
+}

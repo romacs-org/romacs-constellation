@@ -69,3 +69,55 @@ test "the two-line hover card follows the same theme switch as direction caption
         assert changed > 500
     }
 }
+
+test "dark themed status and key lift off the sky without a blue wash" {
+    let c = paths_chart(false)
+    let w = c.camera.view.w
+    for theme in [0x2d353bu64, 0x121212] {
+        c.background = theme
+        provide { LabelText } { draw_chart(mut c) }
+        for x in [46u64, w - 46] {
+            let at = (557 * w + x) * 4
+            let sky = (546 * w + x) * 4
+            for channel in 0..3 {
+                assert c.pixels[at + channel] >= c.pixels[sky + channel] + 10
+            }
+            assert c.pixels[at] <= c.pixels[at + 2] + 12
+            if theme == 0x121212 { assert c.pixels[at] <= c.pixels[at + 2] + 2 }
+        }
+    }
+}
+
+test "paper uses the same visible ochre for the Library diamond and its key" {
+    let c = paths_chart(false)
+    c.g.books[321] = true
+    c.background = 0xeff1f5
+    provide { LabelText } { draw_chart(mut c) }
+    let w = c.camera.view.w
+    let at = 4 * (300 * w + 220)
+    let p = c.pixels
+    assert p[at + 2] >= 150 && p[at + 2] < 180
+    assert p[at + 1] >= 90 && p[at + 1] < 115 && p[at] < 20
+    let same = 0u64
+    for x in 600..(w - 16) {
+        let i = 4 * (568 * w + x)
+        if p[i..i+3] == p[at..at+3] { same += 1 }
+    }
+    assert same >= 8
+}
+
+test "context: quiet links stay distinct from the Everforest canvas" {
+    let g = Catalog { names: ["Game", "Middle", "History", "Leaves", "Paper"], books: Vec.filled(5, false),
+        edges: [Edge { a: 0, b: 1 }, Edge { a: 1, b: 2 }, Edge { a: 3, b: 4 }] }
+    let pos: Vec<Point> = [Point { x: -450.0, y: -160.0 }, Point { y: -160.0 }, Point { x: 450.0, y: -160.0 },
+                          Point { x: -450.0, y: 200.0 }, Point { x: 450.0, y: 200.0 }]
+    let a = Active { selected: 2, start: 0, gap: true }
+    let v = STRAND_VIEW
+    v.palette = chart_palette(0x2d353b)
+    let p = strand_pixels(g, pos, v, a, project(g, a))
+    let bare = Vec.filled<u8>(p.len(), 0)
+    sky(mut bare, v)
+    let at = strand_pixel(180, 140) + 1
+    let gain = p[at].to_i32() - bare[at].to_i32()
+    assert gain >= 8 && gain < 24
+}

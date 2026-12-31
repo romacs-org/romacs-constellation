@@ -1,5 +1,31 @@
 namespace stars
 
+test "clarity: only the step RET will visit wears the selected ring" {
+    let g = ashina()
+    let pos: Vec<Point> = [Point { x: -600.0 }, Point {}, Point { x: 600.0 }, Point { y: 900.0 }, Point { y: 800.0 }]
+    let a = Active { selected: 2, start: 0, paused: true, step: 1 }
+    let p = strand_pixels(g, pos, STRAND_VIEW, a, project(g, a))
+    let current = strand_pixel(180, 94) + 1
+    let final = strand_pixel(300, 94) + 1
+    assert p[current].to_i32() > p[final].to_i32() + 55
+}
+
+test "clarity: resting links stand out even without hovering a small graph" {
+    let g = ashina()
+    let pos: Vec<Point> = [Point { x: -120.0 }, Point { x: 120.0 }, Point { x: 400.0 }, Point { x: 470.0 }, Point { x: 550.0 }]
+    for bg in [0u64, 0xeff1f5, 0x2d353b] {
+        let v = STRAND_VIEW
+        v.zoom = 1.0
+        v.palette = chart_palette(bg)
+        let pixels = strand_pixels(g, pos, v, Active {}, project(g, Active {}))
+        let empty = Vec.filled<u8>(pixels.len(), 0)
+        sky(mut empty, v)
+        let mid = strand_pixel(180, 100) + 1
+        assert (pixels[mid].to_i32() - empty[mid].to_i32()).abs() >= 40
+        assert pixels[mid + 4*v.w] == empty[mid + 4*v.w]
+    }
+}
+
 priv const STRAND_VIEW: View = View { w: 360, h: 200, zoom: 0.2 }
 
 priv fn strand_pixels(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> Vec<u8> {
@@ -124,4 +150,146 @@ test "strands never paint hidden trace steps or their links at the local origin"
         let hop = strand_pixel(270, 100)
         assert p[hop] > 210 && p[hop] > p[hop + 1]
     }
+}
+
+priv fn visibility_paint(c: Chart, pos: Vec<Point>, v: View, a: Active) -> Vec<u8> {
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut p, c.g, pos, v, a, project(c.g, a), 0.0)
+    p
+}
+
+// The painted peak in a column or row, clear of the background stars.
+priv fn visibility_peak(p: Vec<u8>, v: View, x: u64, y: u64, w: u64, h: u64) -> u8 {
+    let peak = 0u8
+    for row in y..(y + h) {
+        for col in x..(x + w) { peak = std.num.max(peak, p[4 * (row * v.w + col) + 1]) }
+    }
+    peak
+}
+
+test "a direct overview link outweighs the background and keeps its direction" {
+    let c = paths_chart(false)
+    let v = c.camera.view
+    let p = paths_paint(c, c.camera.active)
+    let q = paths_paint(paths_chart(true), c.camera.active)
+    for x in [370u64, 730] {
+        assert p[4 * (v.w * 299 + x) + 1] > 80 && p[4 * (v.w * 301 + x) + 1] > 80
+        assert p[4 * (v.w * 303 + x) + 1] < 60
+    }
+    // The incoming head opens three rows below the shaft on just one end.
+    assert visibility_peak(p, v, 525, 303, 16, 1) > 100
+    assert visibility_peak(q, v, 525, 303, 16, 1) < 60
+}
+
+test "direct endpoints glow while unrelated notes step back" {
+    let c = paths_chart(false)
+    let v = c.camera.view
+    let p = paths_paint(c, c.camera.active)
+    let rest = paths_paint(c, Active {})
+    // Three pixels under a single-link endpoint clears its body and its link.
+    let under = 4 * (v.w * 303 + 220) + 1
+    assert p[under] > rest[under] + 40
+    for y in [180u64, 420] {
+        let i = 4 * (v.w * y + 550) + 1
+        assert p[i].to_u64() * 5 < rest[i].to_u64() * 2
+    }
+}
+
+test "crowded links stay thin and sparse local links keep their bold shafts" {
+    let c = shared_hubs()
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let pos = Vec.filled(c.g.names.len(), Point { y: 9000.0 })
+    pos[0] = Point {}
+    pos[5] = Point { x: -1500.0 }
+    pos[240] = Point { x: 1500.0 }
+    for depth in [0u64, 1] {
+        let hub = visibility_paint(c, pos, v, Active { selected: 0, depth })
+        let center = green_at(hub, v, 250, 200)
+        for y in [199u64, 201] {
+            let side = green_at(hub, v, 250, y)
+            assert side < 60 && center.to_u64() > side.to_u64() + 20
+        }
+    }
+    let local = visibility_paint(c, pos, v, Active { selected: 241, depth: 1 })
+    pos[241] = Point { x: -1500.0 }
+    pos[0].x = 9000.0
+    pos[5].x = 9000.0
+    let near = visibility_paint(c, pos, v, Active { selected: 241, depth: 1 })
+    assert near[4 * (v.w * 200 + 250) + 1] > 140
+    for y in [199u64, 201] { assert near[4 * (v.w * y + 250) + 1] > 80 }
+    for y in [197u64, 203] { assert near[4 * (v.w * y + 250) + 1] < 60 }
+    assert local[4 * (v.w * 200 + 250) + 1] < 60
+}
+
+test "a violet trace outweighs the other links of its end note" {
+    let c = paths_chart(false)
+    let v = c.camera.view
+    let a = Active { start: 321, selected: 241, hover: 241, paused: true }
+    let p = paths_paint(c, a)
+    let side = 4 * (v.w * 301 + 370)
+    let thin = 4 * (v.w * 301 + 800)
+    assert p[side] > 80 && p[side] > p[side + 1]
+    assert p[thin + 1] < 60
+}
+
+test "the neighbors of a crowded hub keep their ordinary glow" {
+    let c = shared_hubs()
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let pos = Vec.filled(c.g.names.len(), Point { y: 9000.0 })
+    pos[0] = Point {}
+    pos[240] = Point { x: 1500.0 }
+    pos[250] = Point { x: 1500.0, y: 500.0 }
+    let rest = visibility_paint(c, pos, v, Active {})
+    let hub = visibility_paint(c, pos, v, Active { selected: 0 })
+    let near = 4 * (v.w * 208 + 700) + 1
+    assert hub[near] <= rest[near]
+    let sparse = visibility_paint(c, pos, v, Active { hover: 250 })
+    assert sparse[near] > rest[near] + 20
+}
+
+test "a trace stays bold into a crowded hub and its far notes do not pose as neighbors" {
+    let c = shared_hubs()
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let pos = Vec.filled(c.g.names.len(), Point { y: 9000.0 })
+    pos[0] = Point { x: -1500.0 }
+    pos[240] = Point {}
+    pos[250] = Point { x: 1500.0 }
+    let a = Active { selected: 0, start: 250, paused: true }
+    assert project(c.g, a).path == [250, 240, 0]
+    let p = visibility_paint(c, pos, v, a)
+    for x in [230u64, 530] {
+        let i = 4 * (v.w * 201 + x)
+        assert p[i] > 80 && p[i] > p[i + 1]
+    }
+    let f = project(c.g, Active { selected: 250, start: 0 })
+    let stars = constellation(pos, c.g, v, f, 250, 250)
+    spotlight(mut stars, 250)
+    assert !(stars[0].stage is .Endpoint) && !(stars[240].stage is .Endpoint)
+}
+
+priv fn threads_canvas(v: View) -> Vec<u8> { Vec.filled<u8>(v.w * v.h * 4, 0) }
+
+test "individual links: swapping equal-degree backlinks moves the resting overview strokes" {
+    let c = shared_hubs()
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let pos = Vec.filled(c.g.names.len(), Point { y: 9000.0 })
+    pos[241] = Point { x: -1200.0, y: -200.0 }
+    pos[242] = Point { x: -1200.0, y: 200.0 }
+    pos[321] = Point { x: 1200.0, y: -200.0 }
+    pos[322] = Point { x: 1200.0, y: 200.0 }
+    let quiet = visibility_paint(c, pos, v, Active {})
+    let n = c.g.edges.len()
+    c.g.edges.push(Edge { a: 321, b: 241 })
+    c.g.edges.push(Edge { a: 322, b: 242 })
+    let straight = visibility_paint(c, pos, v, Active {})
+    c.g.edges[n].b = 242
+    c.g.edges[n + 1].b = 241
+    let crossed = visibility_paint(c, pos, v, Active {})
+    for x in 310..490 {
+        for y in [160u64, 240] {
+            assert green_at(straight, v, x, y) > green_at(quiet, v, x, y)
+            assert green_at(crossed, v, x, y) == green_at(quiet, v, x, y)
+        }
+    }
+    assert green_at(crossed, v, 400, 200) > green_at(straight, v, 400, 200)
 }

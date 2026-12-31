@@ -1,0 +1,180 @@
+namespace stars
+
+test "degree scale stays progressive at overview and bounded at maximum zoom" {
+    assert (star_radius(0, 1.0) - 2.0).abs() < 0.2
+    assert (star_radius(8, 1.0) - 5.0).abs() < 0.4
+    assert (star_radius(36, 1.0) - 8.0).abs() < 0.3
+    assert pick_reach(marker_radius(star_radius(36, 16.0), true), true) > 17.0
+    assert (star_radius(283, 1.0) - 12.0).abs() < 0.3
+    for z in [0.000001f64, 1.0, 16.0] {
+        let scale = star_radius(0, z) / 2.0
+        for d in 1..284 {
+            let step = star_radius(d, z) - star_radius(d - 1, z)
+            assert step > 0.0 && step < scale
+        }
+        assert star_radius(50, z) - star_radius(36, z) > 0.3
+        assert star_radius(283, z) - star_radius(50, z) > 1.5
+        let limit = star_radius(std.u64.MAX, z)
+        assert limit >= star_radius(283, z) && limit <= 24.0
+    }
+}
+
+priv fn degree_pixels(d: u64, zoom: f64, book: bool, a: Active) -> Vec<u8> {
+    let v = View { w: 128, h: 128, zoom }
+    let g = Catalog { names: ["A"], books: [book], edges: [] }
+    let f = Filter { visible: [true], nearby: [true], degree: [d], path: [] }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut pixels, g, [Point {}], v, a, f, 0.0)
+    pixels
+}
+
+test "degree glow separates quiet stars and hubs at overview without a selection rim" {
+    let center = 4u64 * (64 * 128 + 64)
+    let last = 0u8
+    for d in [0u64, 1, 2, 3, 8, 11] {
+        let p = degree_pixels(d, 0.1, false, Active {})
+        assert p[center + 1] > 140
+        assert p[center + 4 * 2 + 1] > last
+        last = p[center + 4 * 2 + 1]
+    }
+    // Four pixels along each axis clears both bodies through degree 50.
+    for book in [false, true] {
+        let channel = if book { 2u64 } else { 1u64 }
+        let sample = center + 4 * (4 * 128 + 4) + channel
+        let eight = degree_pixels(8, 0.1, book, Active {})[sample]
+        let eleven = degree_pixels(11, 0.1, book, Active {})[sample]
+        let thirty_six = degree_pixels(36, 0.1, book, Active {})[sample]
+        let fifty = degree_pixels(50, 0.1, book, Active {})[sample]
+        assert eight < eleven && eleven < thirty_six
+        assert fifty > thirty_six + 15
+    }
+    let small = degree_pixels(36, 0.1, false, Active {})
+    let medium = degree_pixels(50, 0.1, false, Active {})
+    let large = degree_pixels(283, 0.1, false, Active {})
+    let i = center + 4 * 5 + 1
+    assert medium[i] > small[i] + 20
+    assert large[i] > medium[i] + 60
+    assert large[i + 8] > large[i + 16] && large[i + 16] > large[i + 28]
+    assert large[i + 16] < 130
+}
+
+test "degree rings and arrow wings clear large diamond tips" {
+    let v = View { w: 256, h: 128, zoom: 16.0 }
+    let g = Catalog { names: ["A", "B"], books: [false, true], edges: [Edge { a: 0, b: 1 }] }
+    let f = Filter { visible: [true, true], nearby: [true, true], degree: [1, 283], path: [] }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut pixels, g, [Point { x: -6.0 }, Point { x: 3.0 }], v, Active { selected: 1 }, f, 0.0)
+    let at = 4u64 * (64 * v.w + 176)
+    assert pixels[at + 4 * 24] < 110 && pixels[at + 4 * 24 + 2] > 230
+    assert pixels[at + 4 * 27] > 175
+    assert pixels[at - 4 * 36 + 2 * 4 * v.w + 1] > 140
+}
+
+priv fn body_pixels(degree: u64, zoom: f64, book: bool) -> u64 {
+    let p = degree_pixels(degree, zoom, book, Active {})
+    let channel = if book { 2u64 } else { 1u64 }
+    let area = 0u64
+    for i in 0..(128 * 128) {
+        if p[i * 4 + channel] > 180 { area += 1 }
+    }
+    area
+}
+
+test "a fifty-link body outweighs either thirty-six-link shape" {
+    for zoom in [0.1f64, 1.0, 16.0] {
+        let note36 = body_pixels(36, zoom, false)
+        let note50 = body_pixels(50, zoom, false)
+        let book36 = body_pixels(36, zoom, true)
+        let book50 = body_pixels(50, zoom, true)
+        assert std.num.max(note36, book36) < std.num.min(note50, book50)
+    }
+}
+
+priv fn body_area(degree: u64, zoom: f64, book: bool, at: Point) -> f64 {
+    let v = View { w: 64, h: 64, zoom }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    // Blue is 255 throughout a pearl body. Over black without a halo it measures
+    // coverage, including partial edges that a cutoff rounds away a row at a time.
+    let radius = marker_radius(star_radius(degree, zoom), book)
+    jewel(mut p, v, at, radius, book, PEARL, 1.0, 0.0, 0.0)
+    let sum = 0u64
+    for i in 0..(v.w * v.h) { sum += p[i * 4].to_u64() }
+    sum.to_f64() / 255.0
+}
+
+test "equal-degree shapes have comparable areas and fifty links outweigh thirty-six" {
+    for zoom in [0.1f64, 0.4, 0.65, 1.0, 2.0, 16.0] {
+        for at in [Point { x: 32.0, y: 32.0 }, Point { x: 32.5, y: 32.5 }, Point { x: 32.25, y: 32.7 }] {
+            let note36 = body_area(36, zoom, false, at)
+            let note50 = body_area(50, zoom, false, at)
+            let book36 = body_area(36, zoom, true, at)
+            let book50 = body_area(50, zoom, true, at)
+            assert (book36 / note36 - 1.0).abs() < 0.06
+            assert (book50 / note50 - 1.0).abs() < 0.06
+            assert note36.max(book36) < note50.min(book50)
+        }
+    }
+}
+
+priv fn overlap(book: bool, degree: u64, x: f64, path: Vec<u64>) -> Vec<u8> {
+    let v = View { w: 128, h: 128, zoom: 0.1 }
+    let g = Catalog { names: ["hub", "leaf"], books: [book, false], edges: [Edge { a: 1, b: 0 }] }
+    let f = Filter { visible: [true, true], nearby: [true, true], degree: [degree, 1], path: path.clone() }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut p, g, [Point {}, Point { x }], v, Active {}, f, 0.0)
+    p
+}
+
+test "an overview hub covers an overlapping leaf unless the leaf is on the path" {
+    let p = overlap(true, 50, 30.0, [])
+    let trace = overlap(true, 50, 30.0, [1])
+    let leaf = 4u64 * (64 * 128 + 67)
+    assert p[leaf + 2] > 240 && p[leaf] < 120
+    assert trace[leaf] > 220
+}
+
+test "a mint leaf stays distinct from a mint hub in overview" {
+    let p = overlap(false, 283, 80.0, [])
+    let edge = 4u64 * (64 * 128 + 71)
+    assert p[edge + 1] < 155 && p[edge + 5] > 225
+}
+
+test "single-link halos leave room for nearby stars at normal zoom" {
+    let v = View { w: 128, h: 128 }
+    let empty = Vec.filled<u8>(v.w * v.h * 4, 0)
+    sky(mut empty, v)
+    for book in [false, true] {
+        let c = if book { 2u64 } else { 1u64 }
+        let near = 4 * (64 * v.w + 67) + c
+        let far = 4 * (64 * v.w + 70) + c
+        let quiet = degree_pixels(1, 1.0, book, Active {})
+        assert quiet[near] > empty[near] + 30
+        assert quiet[far] == empty[far]
+        assert degree_pixels(8, 1.0, book, Active {})[far] > empty[far] + 10
+    }
+}
+
+test "the four points of a single citation survive overview zoom" {
+    let p = degree_pixels(1, 0.1, true, Active {})
+    for x in [61u64, 67] {
+        assert p[4 * (64 * 128 + x) + 2] > 160
+        assert p[4 * (x * 128 + 64) + 2] > 160
+        assert p[4 * (x * 128 + x) + 2] < 60
+    }
+    assert marker_radius(star_radius(2, 0.1), true) > marker_radius(star_radius(1, 0.1), true)
+}
+
+test "a Library hub covers a quiet overlapping note but leaves its trace visible" {
+    let c = paths_chart(false)
+    let v = c.camera.view
+    c.g.books[0] = true
+    c.positions[0] = Point { x: -15.0 }
+    let at = 4 * (v.w * 300 + 550)
+    let covered = paths_paint(c, Active {})
+    let trace = paths_paint(c, Active { start: 321, selected: 240 })
+    c.positions[241] = Point { y: 4500.0 }
+    let hub = paths_paint(c, Active {})
+    assert covered[at + 2].to_u64() > covered[at].to_u64() + 80
+    for k in 0..3 { assert covered[at + k] == hub[at + k] }
+    assert trace[at + 1] > trace[at + 2]
+}

@@ -100,3 +100,132 @@ test "a modest endpoint leader keeps ordinary spacing even when a tighter gap fi
     assert choice.rect.y >= 140 && choice.rect.y + choice.rect.h <= 189
     assert choice.stem.h <= 2 * choice.rect.h
 }
+
+test "directional captions leave breathing room between two namesakes" {
+    let c = paths_chart(false)
+    c.positions[240].y = -870.0
+    c.g.names[240] = "Ancient navigation"
+    c.positions[321] = Point { x: 1650.0, y: -1370.0 }
+    c.g.names[321] = "Ancient navigation"
+    provide { LabelText } { draw_chart(mut c) }
+    assert c.camera.links.len() == 2
+    let a = c.camera.links[0]
+    let b = c.camera.links[1]
+    assert a.index != b.index && label_clear(a.rect, [pin_clearance(b.rect)])
+}
+
+test "a directional leader can leave the endpoint without crossing the next spoke" {
+    let c = paths_chart(false)
+    c.positions[321] = Point { x: 2080.0, y: -75.0 }
+    let v = c.camera.view
+    let selection = label_scan(c.g, c.positions, v, c.camera.active, c.lens)
+    provide { LabelText } { draw_chart(mut c) }
+    assert c.camera.links.len() == 2
+    for hit in c.camera.links {
+        let item = if hit.index == 240 { selection.endpoints[0] } else { selection.endpoints[1] }
+        let stem = marker_stem(item, label_gap(item, c.g, v, c.lens), hit.rect)
+        assert label_clear(hit.rect, selection.routes)
+        assert label_clear(stem_bounds(stem), selection.routes)
+    }
+}
+
+test "a blocked radial retry preserves the caption and its leader" {
+    let v = View { w: 360, h: 240 }
+    let item = LabelCandidate { x: 180, y: 120, direction: .Outgoing }
+    let rect = LabelRect { x: 120, y: 140, w: 120, h: 22 }
+    let stem = marker_stem(item, 7, rect)
+    let title = LabelTitle { item, gap: 7, size: rect, ink: LabelRect {} }
+    let old = Endpoint { title, caption: Caption { rect, stem } }
+    let plan = EndpointPlan { items: [old], routes: [LabelRect { w: 360, h: 240 }] }
+    let next = space_endpoints(move plan, v, [])
+    assert next.len() == 1
+    let kept = next[0].caption
+    assert kept.rect.x == rect.x && kept.rect.y == rect.y && kept.rect.w == rect.w && kept.rect.h == rect.h
+    assert kept.stem.x == stem.x && kept.stem.y == stem.y && kept.stem.w == stem.w && kept.stem.h == stem.h
+}
+
+test "nearby link captions use a free slot before stacking with a one pixel gap" {
+    let v = View { w: 420, h: 280 }
+    let item = LabelCandidate { x: 225, y: 120, direction: .Outgoing }
+    let r = LabelRect { x: 165, y: 139, w: 120, h: 22 }
+    let lower = Endpoint { title: LabelTitle { item, gap: 7, size: r, ink: LabelRect {} },
+                           caption: Caption { rect: r, stem: marker_stem(item, 7, r) } }
+    let neighbor = LabelCandidate { x: 205, y: 127, direction: .Incoming }
+    let beside = LabelRect { x: 66, y: 116, w: 120, h: 22 }
+    let upper = Endpoint { title: LabelTitle { item: neighbor, gap: 7, size: beside, ink: LabelRect {} },
+                           caption: Caption { rect: beside, stem: marker_stem(neighbor, 7, beside) } }
+    let plan = EndpointPlan { items: [lower, upper],
+                              fixed: [label_marker(item, 7), label_marker(neighbor, 7)] }
+    let next = space_endpoints(move plan, v, [])
+    assert next.len() == 2
+    assert label_clear(next[0].caption.rect, [pin_clearance(next[1].caption.rect)])
+}
+
+priv fn stacked_side(y: i32) -> Endpoint {
+    let item = LabelCandidate { x: 160, y, direction: .Incoming }
+    let rect = LabelRect { x: 21, y: y - 11, w: 120, h: 22 }
+    let title = LabelTitle { item, gap: 7, size: rect, ink: LabelRect {} }
+    Endpoint { title, caption: Caption { rect, stem: marker_stem(item, 7, rect) } }
+}
+
+priv fn side_pair(move routes: Vec<LabelRect>) -> Vec<Endpoint> {
+    let plan = EndpointPlan { items: [stacked_side(20), stacked_side(44)], routes }
+    for endpoint in plan.items { plan.fixed.push(label_marker(endpoint.title.item, 7)) }
+    space_endpoints(move plan, View { w: 176, h: 64 }, [])
+}
+
+test "stacked side plates separate and retain short leaders" {
+    let pair = side_pair([])
+    assert pair.len() == 2
+    let a = pair[0].caption.rect
+    let b = pair[1].caption.rect
+    assert b.y - a.y - a.h >= 6
+    for endpoint in pair {
+        assert endpoint.caption.rect.x == 21
+        let stem = endpoint.caption.stem
+        assert stem.w < 0 && stem.w >= -12 && stem.h.abs() <= 4
+    }
+}
+
+test "stacked side plates keep their pose between tight routes" {
+    let pair = side_pair([LabelRect { w: 176, h: 9 }, LabelRect { y: 55, w: 176, h: 9 }])
+    assert pair.len() == 2
+    assert pair[0].caption.rect.y == 9 && pair[1].caption.rect.y == 33
+    assert pair[0].caption.stem.h == 0 && pair[1].caption.stem.h == 0
+}
+
+test "stacked side plates never borrow a narrow gap from the next row" {
+    let plan = EndpointPlan { items: [stacked_side(20), stacked_side(47), stacked_side(71)] }
+    for endpoint in plan.items { plan.fixed.push(label_marker(endpoint.title.item, 7)) }
+    let next = space_endpoints(move plan, View { w: 176, h: 84 }, [])
+    assert next.len() == 3
+    let a = next[0].caption.rect
+    let b = next[1].caption.rect
+    let c = next[2].caption.rect
+    assert b.y - a.y - a.h >= 5
+    assert c.y - b.y - b.h >= 2
+}
+
+priv fn fixed_side_pair(move fixed: Vec<LabelRect>) -> Vec<Endpoint> {
+    let plan = EndpointPlan { items: [stacked_side(30), stacked_side(54)], fixed }
+    for endpoint in plan.items { plan.fixed.push(label_marker(endpoint.title.item, 7)) }
+    space_endpoints(move plan, View { w: 176, h: 80 }, [])
+}
+
+test "stacked side plates separate away from a fixed title" {
+    let title = LabelRect { x: 21, y: 2, w: 120, h: 12 }
+    let pair = fixed_side_pair([title])
+    assert pair.len() == 2
+    let a = pair[0].caption.rect
+    assert a.y - title.y - title.h >= 5
+    assert pair[1].caption.rect.y - a.y - a.h >= 6
+}
+
+test "stacked side plates keep both fixed margins when trapped" {
+    let above = LabelRect { x: 21, y: 2, w: 120, h: 12 }
+    let below = LabelRect { x: 21, y: 74, w: 120, h: 4 }
+    let pair = fixed_side_pair([above, below])
+    assert pair.len() == 2
+    assert pair[0].caption.rect.y == 19
+    assert pair[1].caption.rect.y == 43
+}

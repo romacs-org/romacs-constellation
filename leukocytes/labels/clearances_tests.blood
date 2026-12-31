@@ -1,5 +1,153 @@
 namespace stars
 
+test "high zoom active book leaves room around its outermost tip" {
+    let v = View { w: 320, h: 180, zoom: GESTURE_MAX_ZOOM }
+    let g = Catalog { names: ["Atlas"], books: [true], edges: [] }
+    let f = Filter { visible: [true], nearby: [false], degree: [283], path: [] }
+    let tip = pick_reach(marker_radius(star_radius(283, v.zoom), true), true)
+    for a in [Active { selected: 0 }, Active { hover: 0 }] {
+        let p = provide { LabelText } { title_pixels(g, [Point {}], v, a, f) }
+        for y in 90..(90 + tip.ceil().to_u64() + 8) {
+            let alpha = p[4 * (y * v.w + 160) + 3]
+            if y <= 90 + tip.ceil().to_u64() + 5 { assert alpha == 0 }
+            else { assert alpha <= 115 }
+        }
+        assert title_ink(p, v, 100, 90, 120, 88) > 30
+    }
+}
+
+test "nearby hub backings avoid each other's markers" {
+    let v = View { w: 300, h: 140, zoom: 0.4 }
+    let g = Catalog { names: ["Atlas", "Orion"], books: [false, true], edges: [] }
+    let f = Filter { visible: [true, true], nearby: [false, false], degree: [100, 99], path: [] }
+    let pos: Vec<Point> = [Point {}, Point { x: 30.0, y: 40.0 }]
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+    assert p[4 * (86 * v.w + 162) + 3] == 0
+    assert title_ink(p, v, 110, 30, 80, 40) > 30
+    assert title_ink(p, v, 122, 86, 80, 48) > 30
+}
+
+test "ordinary title moves above its note to leave a neighboring hub clear" {
+    let v = View { w: 300, h: 140 }
+    let g = Catalog { names: ["Atlas", "Orion"], books: [false, false], edges: [] }
+    let f = Filter { visible: [true, true], nearby: [false, true], degree: [50, 49], path: [] }
+    let pos: Vec<Point> = [Point {}, Point { y: -28.0 }]
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+    assert title_ink(p, v, 110, 0, 80, 42) > 30
+    assert title_ink(p, v, 110, 42, 80, 36) == 0
+    assert title_ink(p, v, 110, 78, 80, 50) > 30
+}
+
+test "active titles prefer open space above a neighboring Library hub" {
+    let v = View { w: 300, h: 140 }
+    let g = Catalog { names: ["Atlas", "Orion"], books: [false, true], edges: [] }
+    let f = Filter { visible: [true, true], nearby: [true, true], degree: [1, 50], path: [] }
+    let pos: Vec<Point> = [Point {}, Point { y: 26.0 }]
+    for a in [Active { selected: 0 }, Active { hover: 0 }, Active { selected: 0, start: 0 }] {
+        if a.start == 0 {
+            g.names[0] = "Atlas, the winter constellation of the northern sky"
+            f.path = [0]
+        }
+        let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+        paint(mut sky, g, pos, v, a, f, 0.0)
+        let p = sky.clone()
+        provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+        let i = 4 * (96 * v.w + 150)
+        for k in 0..3 { assert p[i + k] == sky[i + k] }
+        assert title_ink(p, v, 110, 10, 80, 46) > 30
+    }
+}
+
+test "active title keeps its only available spot when it overlaps a hub" {
+    let v = View { w: 120, h: 72 }
+    let item = LabelCandidate { x: 60, y: 12, pinned: true }
+    let size = LabelRect { w: 106, h: 28 }
+    let hub = LabelRect { x: 54, y: 28, w: 12, h: 12 }
+    let title = LabelTitle { item, size, gap: 14, ink: LabelRect {} }
+    let r = label_positions([title], v, [label_marker(item, 14)], [hub], 2)[0] ?? LabelRect {}
+    assert r.w == 106 && r.y == 26
+}
+
+test "moving Atlas around a Library hub preserves the full width Orion hover" {
+    let v = View { w: 300, h: 96 }
+    let g = Catalog {
+        names: ["Atlas", "Orion, the winter constellation of the northern sky", "Library"],
+        books: [false, false, true], edges: [],
+    }
+    let pos: Vec<Point> = [Point { y: 2.0 }, Point { x: 70.0, y: 30.0 }, Point { y: 34.0 }]
+    let a = Active { selected: 0, hover: 1 }
+    let f = Filter { path: [], degree: [1, 1, 50], visible: [true, true, true], nearby: [true, true, true] }
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, a, f, 0.0)
+    let p = sky.clone()
+    provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+    assert title_ink(p, v, 16, 6, 100, 30) > 90
+    assert title_ink(p, v, 180, 6, 100, 30) > 90
+    g.names[0] = "Aries"
+    let changed = sky.clone()
+    provide { LabelText } { labels(mut changed, g, pos, v, a, f) }
+    assert p != changed
+    for y in 72..93 {
+        let i = 4 * (y * v.w + 150)
+        for k in 0..3 { assert p[i + k] == sky[i + k] }
+    }
+}
+
+test "active title avoids a Library hub below the title budget cutoff" {
+    let v = View { w: 800, h: 400 }
+    let a = Active { selected: 0 }
+    let n: u64 = 242
+    let pos = Vec.filled(n, Point { x: -300.0 })
+    pos[0] = Point {}
+    pos[1] = Point { y: 26.0 }
+    let g = Catalog { names: Vec.filled(n, "Orion"), books: Vec.filled(n, false), edges: [] }
+    g.names[0] = "Atlas"
+    g.books[1] = true
+    let f = Filter { path: [], degree: Vec.filled(n, 51), visible: Vec.filled(n, true), nearby: Vec.filled(n, true) }
+    f.degree[0] = 1
+    f.degree[1] = 50
+    let items = label_candidates(g, pos, v, a, f)
+    assert items.len() == 241 && items[0].index == 0 && items[240].index == 241
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, a, f, 0.0)
+    for name in ["Orion", ""] {
+        g.names[1] = name.clone()
+        let p = sky.clone()
+        provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+        let i = 4 * (226 * v.w + 400)
+        for k in 0..3 { assert p[i + k] == sky[i + k] }
+        assert title_ink(p, v, 360, 152, 80, 36) > 40
+    }
+}
+
+test "long active Library titles fit beside the full ring in a shallow viewport" {
+    let g = Catalog { names: ["Orion, the winter constellation of the northern sky"], books: [true], edges: [] }
+    let pos: Vec<Point> = [Point {}]
+    let f = Filter { path: [], degree: [50], visible: [true], nearby: [true] }
+    for zoom in [1.0f64, 3.0] {
+        let v = View { w: 300, h: 96, zoom }
+        let radius = marker_radius(star_radius(50, zoom), true)
+        for a in [Active { selected: 0 }, Active { hover: 0 }] {
+            let edge = label_active_reach(radius, true, a.selected == 0) + RING_EDGE
+            let reach = edge.floor().to_u64()
+            let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+            paint(mut sky, g, pos, v, a, f, 0.0)
+            let p = sky.clone()
+            provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+            assert title_ink(p, v, 190, 32, 108, 32) > 100
+            for y in (48 - reach)..(49 + reach) {
+                for x in (150 - reach)..(151 + reach) {
+                    let dx = x.to_f64() - 150.0
+                    let dy = y.to_f64() - 48.0
+                    if dx * dx + dy * dy >= edge * edge { continue }
+                    let i = 4 * (y * v.w + x)
+                    for k in 0..3 { assert p[i + k] == sky[i + k] }
+                }
+            }
+        }
+    }
+}
+
 priv fn clearance_chart() -> Chart {
     let c = paths_chart(false)
     c.positions = Vec.filled(c.g.names.len(), Point { y: 4500.0 })
@@ -44,5 +192,76 @@ test "both clickable captions track their markers through a cell of horizontal p
             assert hits[i].rect.x == rest[i].rect.x + step.to_i32()
             assert hits[i].rect.y == rest[i].rect.y
         }
+    }
+}
+
+// Keep the focus screen coordinates, including the two dots below the book.
+priv fn margin_titles(book: bool) -> (View, Vec<u8>) needs { LabelText } {
+    let c = navigation_chart(0)
+    let v = c.camera.view
+    let points: Vec<(u64, f64, f64)> = if book {
+        [(1u64, 876.4f64, 8.4f64), (2, 800.7, 37.5), (3, 1004.1, 28.7)]
+    } else { [(1, 282.1, 449.8), (2, 198.3, 476.8)] }
+    for (i, x, y) in points {
+        c.positions[i] = Point { x: (x - 686.0) / v.zoom, y: (y - 422.5) / v.zoom }
+    }
+    c.g.edges.push(Edge { a: 1, b: 250 })
+    if !book { c.g.edges.push(Edge { a: 1, b: 251 }) }
+    c.g.books[1] = book
+    c.g.names[1] = if book { "Ancient navigation handbook" } else { "Ancient navigation · 162" }
+    (v, navigation_titles(c))
+}
+
+test "focus margins: the handbook fits below its diamond away from the top edge" {
+    provide { LabelText } {
+        let (v, p) = margin_titles(true)
+        assert title_ink(p, v, 650, 0, 460, 14) == 0
+        assert title_ink(p, v, 650, 14, 460, 40) > 100
+    }
+}
+
+test "focus margins: a note gives the next dot space without losing its title" {
+    provide { LabelText } {
+        let (v, p) = margin_titles(false)
+        assert title_ink(p, v, 100, 400, 360, 100) > 100
+        for y in 470..484 {
+            for x in 198..214 { assert p[(y * v.w + x) * 4 + 3] == 0 }
+        }
+    }
+}
+
+test "focus margins: an ordinary title keeps its only slot by the frame" {
+    let v = View { w: 200, h: 80, zoom: 1.5 }
+    let item = LabelCandidate { x: 100, y: 42, backed: true, clearance: 8 }
+    let size = LabelRect { w: 162, h: 20 }
+    let avoid = LabelObstacles { markers: [], keepouts: [], occupied: [], inset: 2 }
+    let r = anchor_target(item, size, 14, v, [LabelRect { y: 55, w: 200, h: 25 }], avoid) ?? LabelRect {}
+    assert r.w == size.w && r.y == 8
+}
+
+test "focus margins: a lone note keeps its title below throughout a cell of panning" {
+    let v = View { w: 200, h: 160, zoom: 1.5 }
+    let size = LabelRect { w: 100, h: 20 }
+    let occupied = Vec.filled(25 * 20, false)
+    occupied[10 * 25 + 12] = true
+    let avoid = LabelObstacles { markers: [], keepouts: [], occupied, inset: 2 }
+    for y in 80..88 {
+        let item = LabelCandidate { x: 100, y: y.to_i32(), backed: true, clearance: 8 }
+        let r = anchor_target(item, size, 14, v, [], avoid) ?? LabelRect {}
+        assert r.y == item.y + 14
+    }
+}
+
+test "focus margins: a side title also ignores the marker's own cell" {
+    let v = View { w: 200, h: 160, zoom: 1.5 }
+    let size = LabelRect { w: 50, h: 20 }
+    let occupied = Vec.filled(25 * 20, false)
+    occupied[10 * 25 + 10] = true
+    let avoid = LabelObstacles { markers: [], keepouts: [], occupied, inset: 2 }
+    let taken: Vec<LabelRect> = [LabelRect { w: 200, h: 70 }, LabelRect { y: 90, w: 200, h: 70 }]
+    for x in 80..88 {
+        let item = LabelCandidate { x: x.to_i32(), y: 80, backed: true, clearance: 8 }
+        let r = anchor_target(item, size, 14, v, taken, avoid) ?? LabelRect {}
+        assert r.x == item.x + 14
     }
 }

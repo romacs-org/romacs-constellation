@@ -122,3 +122,148 @@ test "the endpoint return covers all its text and is absent on failure" {
         assert title_ink(pixels, v, 0, 0, v.w, v.h) == ink
     }
 }
+
+priv fn target_map(c: Chart, a: Active) -> Vec<LinkTitle> needs { LabelText } {
+    let v = c.camera.view
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    labels(mut pixels, c.g, c.positions, v, a, project(c.g, a)).links
+}
+
+priv fn check_targets(rest: Vec<LinkTitle>, actual: Vec<LinkTitle>) {
+    assert rest.len() == actual.len()
+    for i in 0..rest.len() {
+        let r = rest[i].rect
+        let hit = actual[i]
+        assert hit.index == rest[i].index
+        assert hit.rect.x == r.x && hit.rect.y == r.y && hit.rect.w == r.w && hit.rect.h == r.h
+    }
+}
+
+test "a cramped hover preserves the full name among nearby hubs" {
+    let c = paths_chart(false)
+    c.camera.view = View { w: 420, h: 240, zoom: 0.2 }
+    c.positions = Vec.filled(c.g.names.len(), Point { y: 4500.0 })
+    c.positions[241] = Point {}
+    c.g.names[241] = "How the rising of the Pleiades marks a season"
+    for i in [0u64, 320, 400, 480] {
+        let x = if i == 0 || i == 400 { -485.0 } else { 485.0 }
+        let y = if i == 0 || i == 320 { -10.0 } else { 360.0 }
+        c.positions[i] = Point { x, y }
+    }
+    let v = c.camera.view
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let hover = provide { LabelText } { labels(mut pixels, c.g, c.positions, v, c.camera.active, c.lens).links }
+    assert hover.is_empty()
+    assert title_ink(pixels, v, 16, 16, 388, 208) > 80
+    c.g.names[241] = "How the rising of the Pleiades marks a voyage"
+    let changed = provide { LabelText } { title_pixels(c.g, c.positions, v, c.camera.active, c.lens) }
+    assert pixels != changed
+}
+
+test "leaving the selected marker keeps both directional endpoint titles including in local view" {
+    let c = paths_chart(false)
+    let v = c.camera.view
+    let p = map_input(c, 241)
+    let _ = interact(mut c, "down", p, 6.0)
+    let _ = interact(mut c, "up", p, 6.1)
+    let _ = interact(mut c, "leave", Input {}, 6.2)
+    advance(mut c, 6.2)
+    let a = c.camera.active
+    assert a.selected == 241 && a.hover == NONE
+    let items = label_scan(c.g, c.positions, v, a, c.lens).endpoints
+    assert items.len() == 2
+    assert items[0].index == 240 && items[0].direction is .Outgoing
+    assert items[1].index == 321 && items[1].direction is .Incoming
+    let pixels = provide { LabelText } { title_pixels(c.g, c.positions, v, a, c.lens) }
+    for x in [220u64, 880] { assert title_ink(pixels, v, x-140, 230, 280, 140) > 60 }
+    let local = Active { selected: 241, depth: 1 }
+    let links = provide { LabelText } { target_map(c, local) }
+    assert links.len() == 2 && links[0].index == 240 && links[1].index == 321
+    for depth in [0u64, 1] {
+        let trace = Active { selected: 241, start: 321, depth }
+        assert label_scan(c.g, c.positions, v, trace, project(c.g, trace)).endpoints.is_empty()
+        let hits = provide { LabelText } { target_map(c, trace) }
+        assert hits.is_empty()
+    }
+}
+
+test "only immediate neighbors of the hovered or selected note get clickable titles" {
+    let c = paths_chart(false)
+    c.positions[320] = Point { x: -1450.0, y: -875.0 }
+    for a in [Active { hover: 241 }, Active { selected: 241 }] {
+        let hits = provide { LabelText } { target_map(c, a) }
+        assert hits.len() == 2
+        assert hits[0].index == 240 && hits[1].index == 321
+        for hit in hits { assert hit.source == 241 }
+    }
+}
+
+test "a hub name leaves the diagonal to another direct endpoint clear" {
+    let c = shared_hubs()
+    c.g.edges.push(Edge { a: 5, b: 6 })
+    let a = Active { hover: 5 }
+    let v = View { w: 1372, h: 845, zoom: 1.0 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 2000.0 })
+    for (i, x, y) in [(0u64, 695.0f64, 411.0f64), (1, 822.0, 394.0), (2, 664.0, 481.0),
+                      (3, 708.0, 330.0), (4, 751.0, 469.0), (5, 666.0, 370.0), (6, 507.0, 281.0)] {
+        pos[i] = Point { x: x - 686.0, y: y - 422.5 }
+    }
+    c.g.names[3] = "Helium flashes"
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
+    assert p[4 * (330 * v.w + 595) + 3] == 0
+    c.g.names[3] = "Helium flares"
+    let q = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
+    assert p != q
+}
+
+test "a reciprocal Library caption distinguishes the direction within its hit box" {
+    let c = paths_chart(false)
+    c.g.books[321] = true
+    c.g.edges.push(Edge { a: 241, b: 321 })
+    let v = c.camera.view
+    let a = c.camera.active
+    let f = project(c.g, a)
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let hits = provide { LabelText } { labels(mut p, c.g, c.positions, v, a, f) }
+    assert hits.links.len() == 2 && hits.links[1].index == 321
+    let r = hits.links[1].rect
+    let mint = 0u64
+    let amber = 0u64
+    for y in r.y..(r.y + r.h) {
+        for x in r.x..(r.x + r.w) {
+            let at = 4 * (y.to_u64() * v.w + x.to_u64())
+            if p[at+1] > 170 && p[at+2] < 130 { mint += 1 }
+            if p[at+2] > 170 && p[at] < 160 { amber += 1 }
+        }
+    }
+    assert mint > 20 && amber > 20
+}
+
+test "a backlink adds degree without duplicating any of five reference titles" {
+    let c = shared_hubs()
+    c.g.edges.push(Edge { a: 0, b: 5 })
+    c.g.names[0] = "Stellar winds"
+    c.g.names[4] = "Hydrogen fusion"
+    let v = View { w: 1100, h: 800, zoom: 1.0 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    for (i, x, y) in [(0u64, 0.0f64, 0.0f64), (1, -25.0, -93.0), (2, -77.0, -20.0),
+                      (3, -54.0, 58.0), (4, 27.0, 74.0), (5, 173.0, 146.0)] {
+        pos[i] = Point { x, y }
+    }
+    let a = Active { hover: 5 }
+    let f = project(c.g, a)
+    assert f.degree[5] == 6 && f.directions[0] is .Both
+    c.camera.view = v
+    c.positions = move pos
+    let hits = provide { LabelText } { target_map(c, a) }
+    assert hits.len() == 5
+    let seen = Vec.filled(5, false)
+    for hit in hits {
+        assert hit.source == 5 && hit.index < 5
+        assert !seen[hit.index]
+        seen[hit.index] = true
+        for other in hits {
+            if hit.index != other.index { assert label_clear(hit.rect, [other.rect]) }
+        }
+    }
+}

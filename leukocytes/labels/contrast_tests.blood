@@ -68,3 +68,97 @@ test "the trace keeps a hub on the path readable on paper" {
         assert context * 100 >= 65 * active
     }
 }
+
+priv fn surfaces_at(p: Vec<u8>, v: View, x: i32, y: i32) -> Ink {
+    let i = (y.to_u64() * v.w + x.to_u64()) * 4
+    Ink { r: p[i + 2].to_f64(), g: p[i + 1].to_f64(), b: p[i].to_f64() }
+}
+
+// Read the flat row above the lettering, beside any leader behind the plate.
+priv fn surfaces_fill(p: Vec<u8>, v: View, r: LabelRect) -> Ink { surfaces_at(p, v, r.x + r.h, r.y + 3) }
+
+priv fn surfaces_channel(c: f64) -> f64 {
+    let x = c / 255.0
+    if x <= 0.04045 { x / 12.92 } else { (2.4 * ((x + 0.055) / 1.055).ln()).exp() }
+}
+
+priv fn surfaces_light(c: Ink) -> f64 {
+    0.2126 * surfaces_channel(c.r) + 0.7152 * surfaces_channel(c.g) + 0.0722 * surfaces_channel(c.b)
+}
+
+priv fn surfaces_contrast(a: Ink, b: Ink) -> f64 {
+    let x = surfaces_light(a) + 0.05
+    let y = surfaces_light(b) + 0.05
+    x.max(y) / x.min(y)
+}
+
+// How far a color leans toward blue, whatever its brightness.
+priv fn surfaces_cast(c: Ink) -> f64 { (c.b - c.r) / c.r.max(c.g).max(c.b) }
+
+priv fn surfaces_ink(p: Vec<u8>, v: View, r: LabelRect) -> f64 {
+    let fill = surfaces_fill(p, v, r)
+    let best = 1.0
+    for y in (r.y + 5)..(r.y + r.h - 5) {
+        for x in (r.x + 8)..(r.x + r.w - 20) { best = best.max(surfaces_contrast(surfaces_at(p, v, x, y), fill)) }
+    }
+    best
+}
+
+test "a dark theme lifts its direction captions off the sky in its own hue" {
+    let c = paths_chart(false)
+    for theme in [0x2d353bu64, 0x121212, 0x1e1e2e, 0x282828, 0x3a2a1e] {
+        c.background = theme
+        provide { LabelText } { draw_chart(mut c) }
+        let v = c.camera.view
+        let own = raised(chart_palette(theme), CARD_LIFT)
+        assert c.camera.links.len() == 2
+        for hit in c.camera.links {
+            let r = hit.rect
+            let fill = surfaces_fill(c.pixels, v, r)
+            let sky = surfaces_at(c.pixels, v, r.x + 14, r.y - 4)
+            assert (surfaces_cast(fill) - surfaces_cast(own)).abs() <= 0.04
+            assert surfaces_light(fill) > surfaces_light(sky)
+            assert surfaces_contrast(fill, sky) >= 1.08
+            assert surfaces_ink(c.pixels, v, r) >= 7.0
+        }
+    }
+}
+
+test "bright links behind direction captions barely reach their plates on any palette" {
+    let c = paths_chart(false)
+    let v = c.camera.view
+    provide { LabelText } {
+        let rest = target_map(c, c.camera.active)
+        assert rest.len() == 2
+        for theme in [0u64, 0x2d353b, 0x121212, 0xeff1f5] {
+            v.palette = chart_palette(theme)
+            let frames = Vec.from_fn(2) { i =>
+                let p = Vec.filled<u8>(v.w * v.h * 4, if i == 0 { 0 } else { 255 })
+                check_targets(rest, labels(mut p, c.g, c.positions, v, c.camera.active, c.lens).links)
+                p
+            }
+            for hit in rest {
+                let dark = surfaces_fill(frames[0], v, hit.rect)
+                let light = surfaces_fill(frames[1], v, hit.rect)
+                assert light.g - dark.g <= 32.0
+            }
+        }
+    }
+}
+
+test "on black both direction plates stand clear of the sky and the footer keeps its color" {
+    let c = paths_chart(false)
+    provide { LabelText } { draw_chart(mut c) }
+    let v = c.camera.view
+    assert c.camera.links.len() == 2
+    // The brightest patches of the two nebulas, wherever a caption may land.
+    let cool = nebula(0.28, 0.3724)
+    let dusk = nebula(0.8, 0.62)
+    for hit in c.camera.links {
+        let fill = surfaces_fill(c.pixels, v, hit.rect)
+        for sky in [cool, dusk] { assert surfaces_contrast(fill, sky) >= 1.15 }
+        assert surfaces_ink(c.pixels, v, hit.rect) >= 9.0
+    }
+    let footer = surfaces_at(c.pixels, v, 46, 557)
+    assert footer.r <= 18.0 && footer.g <= 31.0 && footer.b <= 47.0
+}

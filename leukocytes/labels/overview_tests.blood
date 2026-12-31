@@ -1,0 +1,288 @@
+namespace stars
+
+test "overview names prominent notes in open cells after the large hubs" {
+    let v = View { w: 1440, h: 180, zoom: 0.3 }
+    let degrees = [8u64, 11, 17, 36, 49, 50, 283, 1]
+    let pos = Vec.from_fn(degrees.len()) { i => Point { x: i.to_f64() * 600.0 - 2100.0 } }
+    let edges: Vec<Edge> = []
+    for i in 0..degrees.len() {
+        for _ in 0..degrees[i] {
+            edges.push(Edge { a: i, b: pos.len() })
+            pos.push(pos[i])
+        }
+    }
+    let g = Catalog { names: Vec.filled(pos.len(), "Atlas"), books: Vec.filled(pos.len(), false), edges }
+    let f = project(g, Active {})
+    let items = label_candidates(g, pos, v, Active {}, f)
+    assert items.len() == 7
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+    for i in 0..7 {
+        assert items[i].index == 6 - i
+        assert title_ink(p, v, 180 * i, 90, 180, 90) > 30
+    }
+    for i in degrees.len()..pos.len() { pos[i] = pos[4] }
+    let crowded = label_candidates(g, pos, v, Active {}, f)
+    assert crowded.len() == 6 && crowded[0].index == 6 && crowded[1].index == 5
+    assert crowded[2].index == 3
+}
+
+priv fn overview_notes(n: u64, rest: Point) -> (Catalog, Vec<Point>, Filter) {
+    let g = Catalog { names: Vec.filled(n, "Atlas"), books: Vec.filled(n, false), edges: [] }
+    let f = Filter { visible: Vec.filled(n, true), nearby: Vec.filled(n, false), degree: Vec.filled(n, 1), path: [] }
+    (g, Vec.filled(n, rest), f)
+}
+
+priv fn check_note_markers(upper: u64) needs { LabelText } {
+    let v = View { w: 800, h: 400, zoom: 0.25 }
+    let (g, pos, f) = overview_notes(351, Point { x: -1200.0 })
+    pos[0] = Point { x: 200.0, y: 72.0 }
+    pos[1] = Point { x: 200.0, y: 164.0 }
+    f.degree[0] = upper
+    f.degree[1] = 49
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, Active {}, f, 0.0)
+    let p = sky.clone()
+    labels(mut p, g, pos, v, Active {}, f)
+    for y in [218u64, 241] {
+        let center = 4 * (y * v.w + 450)
+        assert sky[center + 1] > 180
+        for row in (y - 3)..(y + 4) {
+            for x in 447..454 {
+                let i = 4 * (row * v.w + x)
+                for k in 0..3 { assert p[i + k] == sky[i + k] }
+            }
+        }
+    }
+    let names = label_candidates(g, pos, v, Active {}, f)
+    assert names.len() == 1 && names[0].index == (if upper > 49 { 0u64 } else { 1u64 })
+    assert title_ink(p, v, 410, 170, 80, 124) > title_ink(sky, v, 410, 170, 80, 124) + 30
+    pos[1].y += 120.0
+    assert label_candidates(g, pos, v, Active {}, f).len() == 2
+    let open = title_pixels(g, pos, v, Active {}, f)
+    assert title_ink(open, v, 410, 170, 80, 75) > 30
+    assert title_ink(open, v, 410, 246, 80, 75) > 30
+}
+
+test "overview backings leave shortlisted note markers clear in the composed graph" {
+    provide { LabelText } {
+        check_note_markers(10)
+        check_note_markers(50)
+    }
+}
+
+test "overview keeps its sole local hub across a remote density change" {
+    let v = View { w: 540, h: 270, zoom: 0.25 }
+    let (g, pos, f) = overview_notes(378, Point { x: 920.0 })
+    f.degree[0] = 10
+    for i in 0..11 { pos[i] = Point { x: 40.0, y: 40.0 } }
+    for last in [false, true] {
+        f.visible[377] = last
+        let items = label_candidates(g, pos, v, Active {}, f)
+        assert items.len() == 1
+        assert items[0].index == 0
+        let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+        assert title_ink(p, v, 240, 152, 80, 32) > 30
+    }
+}
+
+test "busy overview favors higher degree notes over an isolated smaller hub" {
+    let n: u64 = 500
+    let v = View { w: 540, h: 270, zoom: 0.25 }
+    let (g, pos, f) = overview_notes(n, Point { x: 1040.0 })
+    let degrees = [9u64, 32, 41, 60]
+    let offsets = [-720.0f64, 40.0, 440.0, 840.0]
+    for i in 0..degrees.len() {
+        pos[i].x = offsets[i]
+        f.degree[i] = degrees[i]
+    }
+    for i in degrees.len()..n { pos[i] = pos[0] }
+    let busy = label_candidates(g, pos, v, Active {}, f)
+    assert busy.len() == 3
+    assert busy[0].index == 3 && busy[1].index == 2 && busy[2].index == 1
+    for i in degrees.len()..n { f.visible[i] = false }
+    let open = label_candidates(g, pos, v, Active {}, f)
+    assert open.len() == 4 && open[3].index == 0
+}
+
+test "sparse overview spaces nearby titles and restores them as their notes separate" {
+    let n: u64 = 351
+    let v = View { w: 540, h: 270, zoom: 0.25 }
+    let (g, pos, f) = overview_notes(n, Point { x: 2000.0 })
+    let degrees = [8u64, 10, 11, 17]
+    for i in 0..degrees.len() {
+        pos[i].x = i.to_f64() * 200.0 - 300.0
+        f.degree[i] = degrees[i]
+    }
+    let near = label_candidates(g, pos, v, Active {}, f)
+    assert near.len() == 2 && near[0].index == 3 && near[1].index == 1
+    for i in 0..degrees.len() { pos[i].x *= 2.0 }
+    let items = label_candidates(g, pos, v, Active {}, f)
+    assert items.len() == degrees.len()
+    for i in 0..degrees.len() { assert items[i].index == 3 - i }
+}
+
+test "overview tries a side anchor for a small hub in a shallow view" {
+    let n: u64 = 351
+    let v = View { w: 300, h: 40, zoom: 0.25 }
+    let (g, pos, f) = overview_notes(n, Point { x: 2000.0 })
+    pos[0] = Point {}
+    f.degree[0] = 8
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+    assert title_ink(p, v, 156, 0, 140, 40) > 30
+}
+
+test "small overview titles keep the same backing and padding across degrees" {
+    let n: u64 = 351
+    let v = View { w: 300, h: 120, zoom: 0.25 }
+    let (g, pos, f) = overview_notes(n, Point { x: 2000.0 })
+    let hub: Vec<u8> = []
+    for degree in [8u64, 24, 49] {
+        f.degree[0] = degree
+        let gap = label_gap(LabelCandidate { index: 0 }, g, v, f)
+        pos[0] = Point { y: -gap.to_f64() / v.zoom }
+        let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+        assert title_ink(p, v, 100, 60, 100, 60) > 30
+        if degree == 8 { hub = p.clone() } else { assert p == hub }
+    }
+}
+
+test "overview protects a direct endpoint and keeps the prominent title in a dense cell" {
+    let n: u64 = 351
+    let v = View { w: 360, h: 140, zoom: 0.3 }
+    let edges: Vec<Edge> = []
+    for i in 2..10 { edges.push(Edge { a: 0, b: i }) }
+    for i in 10..59 { edges.push(Edge { a: 1, b: i }) }
+    let g = Catalog { names: Vec.filled(n, "Atlas"), books: Vec.filled(n, false), edges }
+    let a = Active { hover: 2 }
+    let f = project(g, a)
+    let pos = Vec.filled(n, Point { x: 300.0 })
+    for i in 0..18 {
+        if i != a.hover { pos[i].x = -300.0 }
+    }
+    for x in [-300.0f64, 300.0] {
+        pos[17].x = x
+        let scan = label_scan(g, pos, v, a, f)
+        assert scan.titles.len() == 2
+        assert scan.titles[0].index == 2 && scan.titles[1].index == 1 && scan.titles[1].dim
+        assert scan.endpoints.len() == 1 && scan.endpoints[0].index == 0
+        assert !scan.endpoints[0].dim && scan.endpoints[0].direction is .Incoming
+    }
+}
+
+test "overview paints 50 link titles but suppresses 49 and unnamed hubs" {
+    let n: u64 = 351
+    let g = Catalog { names: Vec.filled(n, "Atlas"), books: Vec.filled(n, false), edges: [] }
+    let pos = Vec.filled(n, Point {})
+    let f = Filter { visible: Vec.filled(n, true), nearby: Vec.filled(n, false), degree: Vec.filled(n, 49), path: [] }
+    f.nearby[0] = true
+    f.degree[1] = 50
+    f.degree[2] = 283
+    g.names[2] = ""
+    for zoom in [GESTURE_MIN_ZOOM, 0.3, 1.0, GESTURE_MAX_ZOOM] {
+        let v = View { w: 300, h: 140, zoom }
+        let items = label_candidates(g, pos, v, Active {}, f)
+        assert items[0].index == 1 && !items[0].pinned
+        if overview_scale(n, v) { assert items.len() == 1 }
+        else { assert items.len() == 2 && items[1].index == 0 }
+        let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+        assert title_ink(p, v, 110, 70, 80, 60) > 30
+    }
+    f.degree[1] = 49
+    let v = View { w: 300, h: 140, zoom: 0.3 }
+    assert label_candidates(g, pos, v, Active {}, f).is_empty()
+}
+
+test "two separated hubs in one cell both paint ahead of a nearby note" {
+    let v = View { w: 300, h: 140, zoom: 0.4 }
+    let g = Catalog { names: ["Near", "Atlas", "Orion"], books: [false, false, true], edges: [] }
+    let f = Filter { visible: [true, true, true], nearby: [true, false, false], degree: [49, 50, 283], path: [] }
+    let pos: Vec<Point> = [Point {}, Point { x: -180.0 }, Point { x: 180.0 }]
+    let items = label_candidates(g, pos, v, Active {}, f)
+    assert items.len() == 3 && items[0].index == 2 && items[1].index == 1 && items[2].index == 0
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
+    assert title_ink(p, v, 40, 70, 76, 52) > 30
+    assert title_ink(p, v, 184, 70, 76, 52) > 30
+}
+
+test "coincident hubs respect the label budget and stable ties" {
+    let n: u64 = 1000
+    let v = View { w: 192, h: 100, zoom: 0.2 }
+    let a = Active { selected: 999, hover: 998 }
+    let g = Catalog { names: Vec.filled(n, "Atlas"), books: Vec.filled(n, false), edges: [] }
+    let pos = Vec.filled(n, Point {})
+    let f = Filter { visible: Vec.filled(n, true), nearby: Vec.filled(n, false), degree: Vec.filled(n, 50), path: [] }
+    f.degree[997] = 283
+    let distant = label_candidates(g, pos, v, a, f)
+    assert distant.len() == 3 && distant[0].index == 999 && distant[1].index == 998 && distant[2].index == 997
+    assert label_candidates(g, pos, v, Active {}, f).len() == 1
+    let close = View { w: 192, h: 100, zoom: 1.0 }
+    f.nearby = Vec.filled(n, true)
+    let items = label_candidates(g, pos, close, a, f)
+    assert items.len() == 242 && items[241].index == 238
+    assert label_candidates(g, pos, close, Active {}, f).len() == 240
+    assert items[0].index == 999 && items[1].index == 998
+    assert items[2].index == 997 && items[3].index == 0
+    let p = provide { LabelText } { title_pixels(g, pos, v, a, f) }
+    assert title_ink(p, v, 0, 0, 192, 100) > 60
+    assert p[4 * (50 * v.w + 96) + 3] == 0
+}
+
+test "context: the title shortlist cannot cover another hub just because its name did not fit" {
+    let v = View { w: 600, h: 400, zoom: 0.2 }
+    let g = Catalog { names: Vec.filled(351, ""), edges: [], books: Vec.filled(351, false) }
+    g.names[0] = "Ancient navigation"
+    let pos = Vec.filled(351, Point { y: -3000.0 })
+    pos[0] = Point {}
+    pos[1] = Point { y: 210.0 }
+    pos[2] = Point { y: -210.0 }
+    pos[3] = Point { x: 350.0 }
+    pos[4] = Point { x: -350.0 }
+    // A close leaf makes the first pass try for a longer leader.
+    pos[5] = Point { x: -100.0 }
+    for i in 5..305 {
+        g.edges.push(Edge { a: if i < 105 { 0 } else { 1 + (i - 105) / 50 }, b: i })
+    }
+    g.names[305] = "Unrelated"
+    pos[305] = Point { x: -1100.0, y: 440.0 }
+    for a in [Active {}, Active { hover: 305 }, Active { selected: 305 }] {
+        let p = provide { LabelText } { title_pixels(g, pos, v, a, project(g, a)) }
+        let painted = 0u64
+        for y in 150..250 {
+            for x in 110..490 { if p[4*(y*v.w+x)+3] > 120 { painted += 1 } }
+        }
+        assert painted > 400
+        for i in 1..5 {
+            let at = screen_point(pos[i], v)
+            let x = at.x.to_u64()
+            let y = at.y.to_u64()
+            for row in (y-3)..(y+4) {
+                for col in (x-3)..(x+4) { assert p[4*(row*v.w+col)+3] == 0 }
+            }
+        }
+    }
+}
+
+test "context: small map names screen thin links behind the letters" {
+    let v = View { w: 600, h: 400, zoom: 1.0 }
+    let g = Catalog { names: ["Castle records"], edges: [], books: [false] }
+    let p = provide { LabelText } { title_pixels(g, [Point {}], v, Active {}, project(g, Active {})) }
+    let covered = 0u64
+    for y in 205..231 {
+        for x in 267..333 { if p[4*(y*v.w+x)+3] >= 100 { covered += 1 } }
+    }
+    assert covered >= 700
+}
+
+test "context: screening a title preserves ordinary dots between its words" {
+    let v = View { w: 600, h: 400, zoom: 1.0 }
+    let g = Catalog { names: Vec.filled(300, ""), books: Vec.filled(300, false), edges: [] }
+    g.names[0] = "Castle       records"
+    let pos = Vec.filled(300, Point { y: -900.0 })
+    pos[0] = Point {}
+    pos[1] = Point { y: 15.0 }
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, project(g, Active {})) }
+    assert title_ink(p, v, 240, 176, 120, 53) > 30
+    for y in 213..218 {
+        for x in 298..303 { assert p[4*(y*v.w+x)+3] == 0 }
+    }
+}

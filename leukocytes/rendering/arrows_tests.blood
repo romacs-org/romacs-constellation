@@ -1,0 +1,260 @@
+namespace stars
+
+@derive(Copy)
+priv struct Fan {
+    visible: u64 = 50, incoming: u64 = 50, reciprocal: bool = false, start: u64 = NONE,
+    radius: f64 = 6.0, angle: f64 = 0.0, center: Point = Point {},
+}
+
+priv fn spokes(fan: Fan, time: f64) -> Vec<u8> {
+    let v = View { w: 256, h: 256, zoom: 16.0, center: fan.center }
+    let g = Catalog {
+        names: Vec.filled(51, "Star"), books: Vec.filled(51, false),
+        edges: Vec.from_fn(50) { i =>
+            if i < fan.incoming { Edge { a: i + 1, b: 0 } } else { Edge { a: 0, b: i + 1 } }
+        },
+    }
+    if fan.reciprocal { g.edges.push(Edge { a: 0, b: 1 }) }
+    g.books[0] = true
+    let pos: Vec<Point> = [Point {}]
+    for i in 0..50 {
+        let angle = fan.angle + i.to_f64() * 6.283185 / 50.0
+        pos.push(Point { x: fan.radius * std.f64.cos(angle), y: fan.radius * std.f64.sin(angle) })
+    }
+    let a = Active { selected: 0, paused: fan.reciprocal, start: fan.start }
+    let f = project(g, a)
+    for i in (fan.visible + 1)..51 { f.visible[i] = false }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut p, g, pos, v, a, f, time)
+    p
+}
+
+priv fn bright_spokes(p: Vec<u8>) -> u64 {
+    let count = 0u64
+    for y in 92..165 {
+        for x in 92..165 {
+            let dx = x.to_f64() - 128.0
+            let dy = y.to_f64() - 128.0
+            let r = (dx * dx + dy * dy).sqrt()
+            if r >= 26.0 && r <= 35.0 && p[4 * (y * 256 + x) + 1] > 160 { count += 1 }
+        }
+    }
+    count
+}
+
+test "crowded spokes leave the rings clear and keep moving beads" {
+    let p = spokes(Fan {}, 0.0)
+    let at = 4u64 * (128 * 256 + 128)
+    assert bright_spokes(p) < 120
+    assert p[at + 4 * 22 + 1] < 130
+    let incoming = spokes(Fan {}, 0.25)
+    let later = spokes(Fan {}, 0.5)
+    assert incoming[at + 4 * 76 + 2] > 155 && later[at + 4 * 76 + 2] < 100
+    assert later[at + 4 * 65 + 2] > 155 && incoming[at + 4 * 65 + 2] < 100
+    assert p[at + 4 * 66 + 1] > 120
+}
+
+test "a visible lone incoming link still has wings at a high-degree destination" {
+    let wing = 4u64 * (130 * 256 + 157) + 1
+    assert spokes(Fan { visible: 1 }, 0.0)[wing] > 140
+    assert spokes(Fan { incoming: 1 }, 0.0)[wing] > 140
+}
+
+test "paused reciprocal spoke shows opposing wings away from the crowded ring" {
+    let p = spokes(Fan { reciprocal: true }, 0.45)
+    let wing = 4u64 * (130 * 256 + 128) + 1
+    assert bright_spokes(p) < 120
+    assert p[wing + 4 * 85] > 140
+    assert p[wing + 4 * 52] > 100 && p[wing + 4 * 48] < 80
+}
+
+test "a thirteen pixel trace reaches a crowded note even inside its arrow clearance" {
+    let v = View { w: 128, h: 128, zoom: 0.1 }
+    let g = Catalog {
+        names: Vec.filled(51, "Note"), books: Vec.filled(51, false),
+        edges: Vec.from_fn(50) { i => Edge { a: i + 1, b: 0 } },
+    }
+    let pos = Vec.filled(51, Point { x: -600.0 })
+    pos[0] = Point {}
+    pos[1] = Point { x: 130.0 }
+    let a = Active { selected: 0, start: 1, paused: true }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut p, g, pos, v, a, project(g, a), 0.0)
+    let gap = 4u64 * (64 * 128 + 74)
+    assert p[gap] > 190 && p[gap] > p[gap + 1]
+}
+
+test "a violet trace keeps its wing at the crowded destination ring" {
+    let p = spokes(Fan { start: 1 }, 0.0)
+    let wing = 4u64 * (130 * 256 + 157)
+    assert p[wing] > 170 && p[wing] > p[wing + 1]
+}
+
+test "paused long spoke keeps inward wings away from the hub and outbound tip" {
+    let p = spokes(Fan { reciprocal: true, radius: 30.0 }, 0.45)
+    let row = 4u64 * 130 * 256 + 1
+    assert p[row + 4 * 194] > 100 && p[row + 4 * 190] < 80
+    assert bright_spokes(p) < 120
+}
+
+test "paused long spoke keeps outward wings just inside the clipped end" {
+    let p = spokes(Fan { reciprocal: true, radius: 30.0 }, 0.45)
+    let row = 4u64 * 130 * 256 + 1
+    assert p[row + 4 * 248] > 140 && p[row + 4 * 252] < 80
+}
+
+test "panning a long spoke shortens the gap between reciprocal wings" {
+    let p = spokes(Fan { reciprocal: true, radius: 60.0, center: Point { x: -4.5 } }, 0.45)
+    let row = 4u64 * 130 * 256 + 1
+    assert p[row + 4 * 237] > 100 && p[row + 4 * 248] > 140
+    assert p[row + 4 * 243] < 80
+}
+
+test "diagonal long spoke clips against the bottom edge" {
+    let p = spokes(Fan { reciprocal: true, radius: 30.0, angle: 0.785398, center: Point { y: -4.0 } }, 0.45)
+    assert p[4 * (226 * 256 + 165) + 1] > 90
+    assert p[4 * (251 * 256 + 183) + 1] > 100
+}
+
+test "a long shaft just inside the top edge keeps its inward-facing cue" {
+    let p = spokes(Fan { reciprocal: true, radius: 30.0, center: Point { y: 7.9375 } }, 0.45)
+    let row = 4u64 * 3 * 256 + 1
+    assert p[row + 4 * 194] > 100 && p[row + 4 * 248] > 140
+}
+
+test "a visible sparse tip stays put when its leaf is just offscreen" {
+    let p = spokes(Fan { reciprocal: true, radius: 8.33 }, 0.45)
+    let row = 4u64 * 130 * 256 + 1
+    assert p[row + 4 * 250] > 140
+}
+
+test "paused long trace keeps both violet heads when one endpoint is offscreen" {
+    let p = spokes(Fan { reciprocal: true, radius: 30.0, start: 1 }, 0.45)
+    let row = 4u64 * 130 * 256
+    for x in [157u64, 248] {
+        let wing = row + 4 * x
+        assert p[wing] > 170 && p[wing] > p[wing + 1]
+    }
+}
+
+test "a shallow top-edge spoke leaves room between reciprocal wings" {
+    let fan = Fan { reciprocal: true, radius: 30.0, angle: 0.01681, center: Point { y: 7.9375 } }
+    let p = spokes(fan, 0.45)
+    assert p[4 * (4 * 256 + 195) + 1] > 100
+    assert p[4 * (5 * 256 + 251) + 1] > 140
+    assert p[4 * (5 * 256 + 248) + 1] < 80
+}
+
+test "the last antialiased row retains a clipped outward trace wing" {
+    for center in [-7.953125f64, 8.015625] {
+        let p = spokes(Fan { reciprocal: true, radius: 30.0, start: 1, center: Point { y: center } }, 0.45)
+        let y = if center < 0.0 { 253u64 } else { 2u64 }
+        let edge = if center < 0.0 { 255u64 } else { 0u64 }
+        assert p[4 * (edge * 256 + 201)] > 130
+        let peak = 0u8
+        for x in 246..254 {
+            let at = 4 * (y * 256 + x)
+            if p[at] > peak { peak = p[at] }
+        }
+        assert peak > 110
+    }
+}
+
+test "a quiet Library diamond leaves a visible wing on a short paused trace" {
+    let v = View { w: 128, h: 128, zoom: 0.1 }
+    let g = Catalog { names: ["note", "book"], books: [false, true], edges: [Edge { a: 0, b: 1 }] }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let a = Active { selected: 1, start: 0 }
+    for x in [267.0f64, 270.0] {
+        paint(mut p, g, [Point {}, Point { x }], v, a, project(g, a), 0.0)
+        let wing = 4u64 * (66 * v.w + 77)
+        assert p[wing] > 120
+    }
+}
+
+test "paused 26 pixel trace shows a wing towards either endpoint" {
+    let v = View { w: 128, h: 128, zoom: 0.1 }
+    let g = Catalog { names: ["note", "book"], books: [false, true], edges: [Edge { a: 0, b: 1 }] }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    for to in [1u64, 0] {
+        g.edges[0] = Edge { a: 1 - to, b: to }
+        let a = Active { selected: to, start: 1 - to }
+        paint(mut p, g, [Point {}, Point { x: 260.0 }], v, a, project(g, a), 0.0)
+        let wing = if to == 1 { 75u64 } else { 79u64 }
+        assert p[4 * (66 * v.w + wing)] > 130
+        assert p[4 * (66 * v.w + 154 - wing)] < 110
+    }
+}
+
+// Pleiades at dawn and Heliacal rising at overview zoom, with a horizontal pan.
+priv fn short_link(v: View, selected: bool, reverse: bool, phase: f64, pan: f64) -> Vec<u8> {
+    let a = Star { at: Point { x: 15.16547 + pan, y: 15.59050 }, radius: star_radius(2, v.zoom), degree: 2,
+                   stage: .Quiet, active: true, selected, book: false, dim: false, path: NONE }
+    let b = Star { at: Point { x: 44.57558 + pan, y: 18.85564 }, radius: star_radius(3, v.zoom), degree: 3,
+                   stage: .Endpoint, active: false, selected: false, book: false, dim: false, path: NONE }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    sky(mut p, v)
+    if reverse { arrow(mut p, v, b, a, SKY, phase, false) }
+    else { arrow(mut p, v, a, b, MINT, phase, false) }
+    draw_star(mut p, v, b, false)
+    draw_star(mut p, v, a, false)
+    p
+}
+
+test "short arrows stay still when the bead would cross either head" {
+    for background in [0u64, 0xeff1f5] {
+        let v = View { w: 60, h: 36, zoom: 0.13636, palette: chart_palette(background) }
+        for selected in [false, true] {
+            for reverse in [false, true] {
+                let p = short_link(v, selected, reverse, 0.0, 0.0)
+                assert p == short_link(v, selected, reverse, 0.762, 0.0)
+            }
+        }
+    }
+}
+
+test "short arrows show both wings and leave space before the destination marker" {
+    for background in [0u64, 0xeff1f5] {
+        let v = View { w: 60, h: 36, zoom: 0.13636, palette: chart_palette(background) }
+        let p = short_link(v, true, false, 0.0, 0.0)
+        let gap = p[4 * (v.w * 18 + 40) + 1].to_i32()
+        for (x, y) in [(34u64, 15u64), (33, 20), (38, 18), (44, 19)] {
+            let ink = p[4 * (v.w * y + x) + 1].to_i32()
+            assert if v.palette.paper { ink + 55 < gap } else { ink > gap + 55 }
+        }
+        let back = short_link(v, true, true, 0.0, 0.0)
+        let wing = 4 * (v.w * 15 + 31) + 1
+        let change = back[wing].to_i32() - p[wing].to_i32()
+        assert if v.palette.paper { change < -55 } else { change > 55 }
+    }
+}
+
+test "short arrows keep the pulse only if clipping leaves no room for a head" {
+    let a = Star { at: Point { x: 5.0, y: 20.0 }, radius: 2.0, degree: 1,
+                   active: true, selected: false, book: false, dim: false, path: NONE }
+    let b = a
+    b.active = false
+    b.at.x = 64.0
+    for width in [20u64, 45] {
+        let v = View { w: width, h: 40 }
+        let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+        let q = p.clone()
+        arrow(mut p, v, a, b, MINT, 0.0, false)
+        arrow(mut q, v, a, b, MINT, 0.15, false)
+        if width == 45 {
+            assert p[4 * (22 * v.w + 37) + 1] > 120
+            assert p == q
+        } else {
+            assert q[4 * (20 * v.w + 16) + 2] > p[4 * (20 * v.w + 16) + 2]
+        }
+    }
+}
+
+test "short arrows keep ink between the edge and a visible endpoint when extra clearance clips the tip" {
+    for background in [0u64, 0xeff1f5] {
+        let v = View { w: 60, h: 36, zoom: 0.13636, palette: chart_palette(background) }
+        let p = short_link(v, true, false, 0.0, -39.57558)
+        let ink = p[4 * (v.w * 18 + 1) + 1]
+        assert if v.palette.paper { ink < 140 } else { ink > 150 }
+    }
+}

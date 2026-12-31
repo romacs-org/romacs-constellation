@@ -1,0 +1,187 @@
+namespace stars
+
+test "the main notes stay named when smaller notes qualify for titles" {
+    let c = shared_hubs()
+    let v = View { w: 864, h: 432, zoom: 1.5 }
+    let a = Active {}
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    pos[0].x = -250.0
+    pos[1] = Point { x: 10.0, y: 12.0 }
+    pos[5] = Point { x: 54.0, y: 12.0 }
+    pos[6] = Point { x: -34.0, y: 12.0 }
+    pos[7] = Point { x: 10.0, y: 32.0 }
+    pos[8] = Point { x: 10.0, y: -8.0 }
+    for i in 5..9 { c.g.names[i] = "" }
+    let clear = provide { LabelText } { title_pixels(c.g, pos, v, a, c.lens) }
+    assert title_ink(clear, v, 315, 180, 268, 116) > 80
+    for i in 5..9 { c.g.names[i] = "leaf" }
+    let titles = label_scan(c.g, pos, v, a, c.lens).titles
+    assert titles[0].index == 0 && titles[1].index == 1
+    let crowded = provide { LabelText } { title_pixels(c.g, pos, v, a, c.lens) }
+    // The hub may use another side but its own lettering must still be there.
+    c.g.names[1] = ""
+    let unnamed = provide { LabelText } { title_pixels(c.g, pos, v, a, c.lens) }
+    let ink = 0u64
+    for y in 160..308 {
+        for x in 300..594 {
+            let at = 4 * (y * v.w + x) + 3
+            if crowded[at] > 128 && unnamed[at] != crowded[at] { ink += 1 }
+        }
+    }
+    assert ink > 80
+}
+
+test "zoomed titles leave the source under a hub visible" {
+    let c = shared_hubs()
+    let v = View { w: 864, h: 432, zoom: 1.5 }
+    let a = Active {}
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    pos[0].x = -150.0
+    pos[1] = Point { x: 10.0, y: 1.0 }
+    pos[5] = Point { x: 10.0, y: 20.0 }
+    c.g.books[5] = true
+    let pixels = provide { LabelText } { title_pixels(c.g, pos, v, a, c.lens) }
+    assert pixels[4 * (v.w * 246 + 447) + 3] == 0
+    assert title_ink(pixels, v, 336, 184, 222, 90) > 80
+}
+
+test "the first return frame keeps small note titles hidden until the camera settles" {
+    let c = shared_hubs()
+    c.camera.view = View { w: 1100, h: 800, center: c.positions[240], zoom: 2.0 }
+    c.camera.active.selected = 240
+    let _ = interact(mut c, "global", Input {}, 6.0)
+    advance(mut c, 6.01)
+    assert c.dirty && c.camera.view.zoom > 1.1 && c.camera.active.selected == NONE
+    provide { LabelText } { draw_chart(mut c) }
+    let returning = move c.pixels
+    c.pixels = []
+    for i in 0..c.positions.len() {
+        if c.lens.degree[i] == 1 { c.g.names[i] = "" }
+    }
+    provide { LabelText } { draw_chart(mut c) }
+    assert returning == c.pixels
+}
+
+test "disconnected pairs cannot hide the only substantial hub's title" {
+    let n: u64 = 3000
+    let edges: Vec<Edge> = []
+    for i in 1..10 { edges.push(Edge { a: i, b: 0 }) }
+    for i in 10..n { if i % 2 == 0 { edges.push(Edge { a: i, b: i + 1 }) } }
+    let g = Catalog { names: Vec.filled(n, "Topic"), books: Vec.filled(n, false), edges }
+    let c = Chart {}
+    chart_init(mut c, move g, 1100, 800)
+    let v = View { w: 1100, h: 800, center: c.positions[0], zoom: 0.2 }
+    let items = label_scan(c.g, c.positions, v, Active {}, c.lens).titles
+    assert !items.is_empty() && items[0].index == 0
+}
+
+test "the hover readout describes the note under the pointer and never a group" {
+    let c = shared_hubs()
+    for (i, count) in [(251u64, "0 in · 1 out"), (5, "0 in · 5 out"), (240, "80 in · 1 out")] {
+        let a = Active { hover: i }
+        let status = scope_text(c.g, a, project(c.g, a))
+        assert status.contains("System $i") && status.contains(count)
+        assert !status.contains("Group") && !status.contains("items")
+    }
+}
+
+test "counts and the legend keep both left corners beside pinned markers" {
+    let c = shared_hubs()
+    let v = View { w: 600, h: 354, zoom: 1.0 }
+    let a = Active { selected: 252, hover: 251, paused: true }
+    c.g.names[251] = "A"
+    c.g.names[252] = "B"
+    let pos = Vec.filled(c.g.names.len(), Point { x: 900.0 })
+    pos[251] = Point { x: 150.0, y: 145.0 }
+    pos[252] = Point { x: 150.0, y: -145.0 }
+    let f = project(c.g, a)
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    for y in [16u64, 306u64] {
+        assert title_ink(p, v, 16, y, 250, 32) > 60
+    }
+}
+
+test "the hovered title can slide away from a source beside another title" {
+    let v = View { w: 360, h: 220 }
+    let item = LabelCandidate { pinned: true, x: 180, y: 100 }
+    let title = LabelTitle { item, gap: 14, size: LabelRect { w: 144, h: 28 }, ink: LabelRect {} }
+    let mark = LabelRect { x: 56, y: 90, w: 110, h: 34 }
+    let source = LabelRect { x: 218, y: 64, w: 18, h: 46 }
+    let pins: Vec<LabelTitle> = [title]
+    let avoid: Vec<LabelRect> = [mark, source]
+    for pass in 0..2 {
+        if pass == 1 { avoid.push(LabelRect { x: 176, y: 80, w: 12, h: 12 }) }
+        let places = label_positions(pins, v, [label_marker(item, 14)], avoid, 2)
+        let .Some(box_rect) = places[0] else { assert false; return }
+        assert label_clear(box_rect, avoid)
+    }
+}
+
+test "other titles wait for the flight to a hub to settle" {
+    let c = shared_hubs()
+    let a = Active { selected: 0 }
+    let v = View { w: 1100, h: 800, center: c.positions[0], zoom: 0.8, traveling: true }
+    let f = project(c.g, a)
+    let items = label_scan(c.g, c.positions, v, a, f).titles
+    assert items.len() == 1 && items[0].index == 0
+    v.traveling = false
+    assert label_scan(c.g, c.positions, v, a, f).titles.len() >= 5
+}
+
+test "zooming to a note preserves the marker of a nearby hub before secondary titles arrive" {
+    let c = shared_hubs()
+    let a = Active { selected: 241 }
+    let v = View { w: 800, h: 400, zoom: 1.0, traveling: true }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1500.0 })
+    pos[241] = Point {}
+    pos[240] = Point { y: 26.0 }
+    let f = project(c.g, a)
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert p[4 * (226 * v.w + 400) + 3] == 0
+    assert title_ink(p, v, 320, 140, 160, 50) > 40
+}
+
+test "a hover retains a lightly linked direct neighbor alongside its reference hubs" {
+    let c = shared_hubs()
+    c.g.edges.push(Edge { a: 5, b: 241 })
+    let a = Active { hover: 5 }
+    let v = View { w: 864, h: 432, zoom: 0.9 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    pos[0].x = -250.0
+    pos[5] = Point { x: 100.0 }
+    pos[241] = Point { x: 10.0, y: -120.0 }
+    pos[6] = Point { x: 10.0, y: -151.0 }
+    pos[7] = Point { x: 10.0, y: -89.0 }
+    pos[8] = Point { x: -24.0, y: -120.0 }
+    pos[9] = Point { x: 44.0, y: -120.0 }
+    let f = project(c.g, a)
+    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
+    assert title_ink(p, v, 360, 56, 160, 112) > 40
+}
+
+test "counts and the legend stay visible beside a selected hub with a long title" {
+    let c = shared_hubs()
+    let v = View { w: 600, h: 354, zoom: 1.0 }
+    let a = Active { selected: 240, hover: 251 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    pos[240].x = -140.0
+    pos[251].x = 140.0
+    let f = project(c.g, a)
+    c.g.names[240] = "A reference group with a long title about celestial maps and the positions of stars"
+    let rest = Active { selected: 240 }
+    for (at, lens) in [(a, f), (rest, project(c.g, rest))] {
+        let p = provide { LabelText } { title_pixels(c.g, pos, v, at, lens) }
+        assert title_ink(p, v, 16, 306, 250, 32) > 60
+        // The key takes the top corner when the counts need the bottom row.
+        let top = title_ink(p, v, 300, 16, 284, 32)
+        assert top > 60 || title_ink(p, v, 440, 306, 144, 32) > 60
+    }
+}
+
+test "a selected hub reports its own links and never a group size" {
+    let c = shared_hubs()
+    let a = Active { selected: 240 }
+    let status = scope_text(c.g, a, project(c.g, a))
+    assert status.contains("System 240") && status.contains("80 in · 1 out")
+    assert !status.contains("80 items")
+}

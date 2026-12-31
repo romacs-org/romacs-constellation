@@ -122,3 +122,35 @@ test "catalog accepts both pointer boundaries and signed wheel deltas" {
     assert catalog_input(r#"{"kind":"wheel","delta":1}"#) is .InputEvent { data, .. } && data.delta == 1.0
     assert catalog_input(r#"{"kind":"focus","index":49999}"#) is .InputEvent { data: f, .. } && f.index == 49999
 }
+
+test "split control messages preserve UTF-8 titles and process following commands in order" {
+    provide { std.os.Libc, FramePeer } {
+        let pair: [i32; 2] = [-1; 2]
+        let created = FramePeer.socketpair(1, 1, 0, mut pair)
+        assert created == 0
+        defer close_fd(pair[1])
+        let pending = std.bytes.Bytes.new()
+        let c = Chart {}
+        let head = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"show\",\"params\":{\"names\":[\"Ἀ")
+        let tail = std.bytes.of_str("θήνα\"],\"books\":[0],\"edges\":[],\"w\":600,\"h\":400}}\n")
+        let cmds = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"method\":\"input\",\"params\":{\"kind\":\"focus\",\"index\":0}}\n{\"jsonrpc\":\"2.0\",\"method\":\"input\",\"params\":{\"kind\":\"open\"}}\n")
+        let split = head.len() - 1
+        assert feed(mut c, pair[0], mut pending, head[..split])
+        assert c.g.names.is_empty()
+        assert feed(mut c, pair[0], mut pending, head[split..])
+        assert feed(mut c, pair[0], mut pending, tail)
+        assert c.g.names == ["Ἀθήνα"]
+        assert feed(mut c, pair[0], mut pending, cmds)
+        assert c.camera.active.selected == 0 && pending.len() == 0
+        close_fd(pair[0])
+        let buf = Vec.filled<u8>(512, 0)
+        let text = std.bytes.Bytes.new()
+        while true {
+            let n = receive(pair[1], mut buf)
+            if n <= 0 { break }
+            text.push_bytes(buf[..n.to_u64()])
+        }
+        let messages = text.to_str() ?? ""
+        assert messages.contains("\"count\":1") && messages.contains("\"select\"") && messages.contains("\"open\"")
+    }
+}

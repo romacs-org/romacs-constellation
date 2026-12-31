@@ -1,5 +1,134 @@
 namespace stars
 
+test "clarity: a suggested destination is distinct from a recorded trace and bystanders fade" {
+    let a = Active { selected: 2, start: 0, gap: true, paused: true }
+    let pos: Vec<Point> = [Point { x: -210.0 }, Point { y: -120.0 }, Point { x: 210.0 }, Point { x: 240.0, y: 120.0 }, Point { y: 160.0 }]
+    let c = names_chart(ashina(), pos, View { w: 920, h: 580 }, a)
+    let (question, hits) = provide { LabelText } { names_draw(c) }
+    c.camera.active.gap = false
+    let (trace, _) = provide { LabelText } { names_draw(c) }
+    assert hits.is_empty()
+    assert question[4*920*240..4*920*340] != trace[4*920*240..4*920*340]
+    let scan = names_scan(c)
+    let quiet = false
+    for t in scan.titles { if t.index == 3 { quiet = t.dim } }
+    assert quiet
+}
+
+test "the trace prompt still avoids an incoming shaft across a lower corner" {
+    let v = View { w: 1200, h: 680, zoom: 1.0 }
+    let g = Catalog { names: ["Origin", "Left"], books: [false, false],
+                      edges: [Edge { a: 1, b: 0 }] }
+    let pos: Vec<Point> = [Point { x: 120.0, y: 306.0 }, Point { x: -660.0, y: 306.0 }]
+    for start in [NONE, 0] {
+        let a = Active { selected: 0, start }
+        let f = project(g, a)
+        let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+        provide { LabelText } { labels(mut pixels, g, pos, v, a, f) }
+        assert pixels[4 * (646 * v.w + 75) + 3] == 0
+        assert pixels[4 * (36 * v.w + 75) + 3] > 0
+        assert label_trace(g, pos, v, f).is_empty()
+    }
+}
+
+priv fn check_overview_trace(degree: u64, hover: u64) needs { LabelText } {
+    let v = View { w: 800, h: 400, zoom: 0.25 }
+    let g = Catalog {
+        names: Vec.filled(351, "Note"), books: Vec.filled(351, false),
+        edges: Vec.from_fn(degree - 1) { i => Edge { a: i + 3, b: 2 } },
+    }
+    g.names[2] = "Atlas"
+    g.edges.push(Edge { a: 0, b: 1 })
+    g.edges.push(Edge { a: 0, b: 2 })
+    let pos = Vec.filled(351, Point {})
+    pos[1] = Point { y: 80.0 }
+    for start in [1u64, 2] {
+        let a = Active { selected: 0, start, depth: 1, hover }
+        if start == 2 { pos[1] = Point { x: -640.0 } }
+        let f = project(g, a)
+        pos[0] = if start == 1 { Point { x: -640.0 } } else { Point { y: 480.0 } }
+        let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+        paint(mut sky, g, pos, v, a, f, 0.0)
+        let wing = if degree == 8 { 216u64 } else { 218u64 }
+        if start == 2 { assert sky[4 * (v.w * wing + 402)] > 80 }
+        let p = sky.clone()
+        labels(mut p, g, pos, v, a, f)
+        let pixel = if start == 1 { v.w * 220 + 400 } else { v.w * wing + 402 }
+        for k in 0..3 { assert p[4 * pixel + k] == sky[4 * pixel + k] }
+        let top = 140u64
+        assert title_ink(p, v, 315, top, 170, 125) > title_ink(sky, v, 315, top, 170, 125) + 30
+        let x = if start == 1 { 200u64 } else { 360u64 }
+        let y = if start == 1 { 212u64 } else { 332u64 }
+        assert title_ink(p, v, x, y, 80, 46) > title_ink(sky, v, x, y, 80, 46) + 30
+    }
+}
+
+test "overview titles leave traced markers and incoming arrow wings visible" {
+    provide { LabelText } {
+        for hover in [NONE, 2] {
+            check_overview_trace(8, hover)
+            check_overview_trace(50, hover)
+        }
+    }
+}
+
+test "overview titles preserve trace arrows clipped to the edge of the sky" {
+    let v = View { w: 800, h: 400, zoom: 0.25 }
+    let g = Catalog {
+        names: Vec.filled(351, "Atlas"), books: Vec.filled(351, false),
+        edges: Vec.from_fn(49) { i => Edge { a: i + 3, b: 2 } },
+    }
+    g.edges.push(Edge { a: 0, b: 1 })
+    g.edges.push(Edge { a: 0, b: 2 })
+    let pos = Vec.filled(351, Point {})
+    pos[1] = Point { x: 2000.0 }
+    pos[2] = Point { x: 1520.0, y: -84.0 }
+    for hover in [NONE, 2] {
+        let a = Active { selected: 0, start: 1, depth: 1, hover }
+        let f = project(g, a)
+        let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+        paint(mut sky, g, pos, v, a, f, 0.0)
+        let wing = 4u64 * (v.w * 202 + 792)
+        assert sky[wing] > 100
+        let p = sky.clone()
+        provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+        assert sky[wing] == p[wing]
+        // The off-path hub is still named, but only bright on hover.
+        let letters = 0u64
+        for y in 110..255 {
+            for x in 675..790 {
+                let red = 4 * (v.w * y + x) + 2
+                if p[red].to_i32() - sky[red].to_i32() > 35 { letters += 1 }
+            }
+        }
+        assert letters > 30
+        let bright = title_ink(p, v, 675, 110, 115, 145)
+        let before = title_ink(sky, v, 675, 110, 115, 145)
+        if hover == NONE { assert bright <= before } else { assert bright > before + 30 }
+        assert title_ink(p, v, 360, 212, 80, 48) > title_ink(sky, v, 360, 212, 80, 48) + 30
+    }
+}
+
+test "moving the hover title frees the selected title to clear a traced marker" {
+    let v = View { w: 120, h: 300 }
+    let g = Catalog {
+        names: Vec.filled(4, "Atlas"), books: Vec.filled(4, false),
+        edges: [Edge { a: 2, b: 1 }, Edge { a: 1, b: 0 }, Edge { a: 0, b: 3 }],
+    }
+    let pos: Vec<Point> = [Point { y: 30.0 }, Point { y: 60.0 }, Point { y: -42.0 }, Point { y: -54.0 }]
+    let a = Active { selected: 0, start: 2, hover: 3 }
+    let f = project(g, a)
+    let sky = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut sky, g, pos, v, a, f, 0.0)
+    let p = sky.clone()
+    provide { LabelText } { labels(mut p, g, pos, v, a, f) }
+    let i = 4 * (210 * v.w + 60)
+    for k in 0..3 { assert p[i + k] == sky[i + k] }
+    for y in [46u64, 126] {
+        assert title_ink(p, v, 18, y, 84, 38) > title_ink(sky, v, 18, y, 84, 38) + 30
+    }
+}
+
 test "trail titles: a bent trail near the left edge leaves room for the arrow to its first turn" {
     let v = View { w: 600, h: 400 }
     let item = LabelCandidate { x: 175, y: 180, index: 1, backed: true, on_path: true, rank: TRAIL_RANK }
