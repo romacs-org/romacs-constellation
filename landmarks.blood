@@ -254,9 +254,9 @@ priv fn rim_stem(center: Point, rim: f64, rect: LabelRect) -> LabelRect {
     let end = distance - cap.to_f64() + 1.0
     if end <= rim { return LabelRect {} }
     // Just past a rounded end the shortest line can look like a dot.
-    // Aim one cap farther in, at the flat edge of the same plate.
+    // Ease the attachment inward by at most one cap as the center moves past it.
     if dx != 0.0 && dx.abs() < dy.abs() && end - rim < LEADER.to_f64() && rect.w >= 4 * cap {
-        dx += if dx < 0.0 { -cap.to_f64() } else { cap.to_f64() }
+        dx += dx.clamp(-cap.to_f64(), cap.to_f64())
         dy += if dy < 0.0 { (cap - 1).to_f64() } else { (1 - cap).to_f64() }
         distance = (dx*dx + dy*dy).sqrt()
         end = distance
