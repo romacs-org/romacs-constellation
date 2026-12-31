@@ -114,7 +114,7 @@ test "spoke titles: a route cannot cost a hub its only available title" {
     let v = View { w: 200, h: 80 }
     let size = LabelRect { w: 140, h: 22 }
     let preferred: Vec<LabelRect> = [LabelRect { x: 97, y: 40, w: 14, h: 14 }]
-    let avoid = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2, preferred }
+    let avoid = LabelObstacles { markers: [], keepouts: [], occupied: [], inset: 2, preferred }
     let placement = anchor_target(item, size, 20, v, [], avoid) ?? LabelRect {}
     assert placement.w == 140 && placement.y == 48
 }

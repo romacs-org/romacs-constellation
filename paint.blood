@@ -20,8 +20,6 @@ priv const PEARL: Ink = Ink { r: 247.0, g: 254.0, b: 255.0 }
 priv const SKY: Ink = Ink { r: 98.0, g: 185.0, b: 255.0 }
 priv const VIOLET: Ink = Ink { r: 185.0, g: 141.0, b: 255.0 }
 
-priv fn note_ink(_hue: u8) -> Ink { MINT }
-
 pub fn star_radius(degree: u64, zoom: f64) -> f64 {
     let nominal = 2.0 + 2.0 * (1.0 + 0.5 * degree.to_f64()).ln().min(6.0)
     nominal * zoom.sqrt().clamp(0.5, 1.65)
@@ -460,7 +458,7 @@ priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u6
     stars
 }
 
-priv fn star_halo(s: Star, _v: View) -> f64 {
+priv fn star_halo(s: Star) -> f64 {
     let bright = (s.degree.to_f64() / 11.0).min(1.0)
     let hub = ((s.degree.to_f64() - 34.0) / 24.0).clamp(0.0, 1.0)
     0.09 + 0.20 * bright + 0.32 * hub
@@ -496,11 +494,11 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
     let bright = (degree / 11.0).min(1.0)
     let hub = ((degree - 34.0) / 24.0).clamp(0.0, 1.0)
     let core = if s.book { tint(AMBER, PEARL, 0.04 * bright + 0.14 * hub) }
-               else { tint(note_ink(0), PEARL, 0.04 * bright + 0.56 * hub) }
+               else { tint(MINT, PEARL, 0.04 * bright + 0.56 * hub) }
     let outline = marker_outline(s.degree, v.zoom)
     // Most direct endpoints are tiny. Light them without changing their size.
     if s.stage is .Endpoint { jewel(mut p, v, s.at, s.radius + 1.5, s.book, core, 0.42, 0.55, 0.0) }
-    let halo = star_halo(s, v) * if quiet { 0.24 } else { 1.0 }
+    let halo = star_halo(s) * if quiet { 0.24 } else { 1.0 }
     let opacity = if quiet && !s.book { 0.66 + 0.34 * bright } else { 1.0 }
     jewel(mut p, v, s.at, s.radius, s.book, core, opacity, halo, outline)
     if s.active || s.path != NONE {

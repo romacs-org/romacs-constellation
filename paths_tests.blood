@@ -151,12 +151,12 @@ test "the compact paused footer leaves counts in the overview card" {
 
 test "the overview card fits in a vertical corridor beside a larger marker" {
     let v = View { w: 600, h: 400, zoom: 0.2 }
-    let item = LabelCandidate { pinned: true, x: 301, y: 198, cluster: 14 }
-    let avoid = LabelObstacles { markers: [], groups: [LabelRect { x: 182, y: 40, w: 116, h: 116 }],
+    let item = LabelCandidate { pinned: true, x: 301, y: 198, clearance: 14 }
+    let avoid = LabelObstacles { markers: [], keepouts: [LabelRect { x: 182, y: 40, w: 116, h: 116 }],
                                  occupied: [], inset: 2 }
     let taken: Vec<LabelRect> = [LabelRect { x: 0, y: 0, w: 296, h: 400 },
         LabelRect { x: 308, y: 158, w: 280, h: 200 }, LabelRect { x: 476, y: 0, w: 124, h: 200 }]
-    let choice = fit_caption(item, LabelRect { w: 150, h: 50 }, v, taken, avoid, item.cluster)
+    let choice = fit_caption(item, LabelRect { w: 150, h: 50 }, v, taken, avoid, item.clearance)
     assert choice.is_some()
     if choice is .Some(c) {
         assert c.rect.x >= 296 && c.rect.y + c.rect.h <= 158

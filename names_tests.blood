@@ -252,7 +252,7 @@ test "note names: trail notes outside a local view reserve no space and get no t
     for t in names_scan(c).titles { assert t.index != 9 }
     let v = c.camera.view
     assert label_trace(c.g, c.positions, v, c.lens).len() == 2
-    let whole = trail_routes(c.positions, v, c.lens)
+    let whole = names_scan(c).routes
     c.lens.path = [2, 0]
-    assert !whole.is_empty() && whole.len() == trail_routes(c.positions, v, c.lens).len()
+    assert !whole.is_empty() && whole.len() == names_scan(c).routes.len()
 }

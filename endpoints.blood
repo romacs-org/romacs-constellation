@@ -6,15 +6,11 @@ priv struct Endpoint {
     title: LabelTitle, caption: Caption,
 }
 
-priv struct EndpointField {
-    occupied: Vec<bool> = [],
-}
-
 priv struct EndpointPlan {
     items: Vec<Endpoint> = [],
     fixed: Vec<LabelRect> = [],
     routes: Vec<LabelRect> = [],
-    field: EndpointField = EndpointField {},
+    occupied: Vec<bool> = [],
 }
 
 priv fn endpoint_margins(items: Vec<LabelCandidate>, g: Catalog, v: View, f: Filter,
@@ -32,8 +28,8 @@ priv fn endpoint_caption(g: Catalog, v: View, t: LabelTitle, taken: Vec<LabelRec
     let choice = marker_caption(g, v, t, taken, avoid)
     if choice.is_some() { return choice }
     let anchor = t.item
-    anchor.cluster = std.num.max(8i32, t.gap)
-    if anchor_target(anchor, t.size, anchor.cluster + LEADER, v, taken, avoid) is .Some(rect) {
+    anchor.clearance = std.num.max(8i32, t.gap)
+    if anchor_target(anchor, t.size, anchor.clearance + LEADER, v, taken, avoid) is .Some(rect) {
         let stem = marker_stem(t.item, t.gap, rect)
         if !label_clear(stem_bounds(stem), taken) { stem = LabelRect {} }
         return .Some(Caption { rect, stem })
@@ -56,7 +52,7 @@ priv fn plan_endpoints(b: LabelBrush, g: Catalog, v: View, f: Filter, items: Vec
                        mut taken: Vec<LabelRect>) -> EndpointPlan needs { LabelText } {
     if items.is_empty() { return EndpointPlan {} }
     let plan = EndpointPlan { fixed: taken.clone(), routes: avoid.preferred.clone() }
-    plan.field.occupied = avoid.occupied.clone()
+    plan.occupied = avoid.occupied.clone()
     for item in items {
         let .Some(title) = label_measure(b, g, v, item, label_gap(item, g, v, f)) else { continue }
         let .Some(caption) = endpoint_caption(g, v, title, taken, avoid) else { continue }
@@ -66,8 +62,8 @@ priv fn plan_endpoints(b: LabelBrush, g: Catalog, v: View, f: Filter, items: Vec
     plan
 }
 
-priv fn endpoint_penalty(rect: LabelRect, v: View, field: EndpointField) -> i32 {
-    2 * occupied_cells(rect, v, field.occupied, 2).to_i32()
+priv fn endpoint_penalty(rect: LabelRect, v: View, occupied: Vec<bool>) -> i32 {
+    2 * occupied_cells(rect, v, occupied, 2).to_i32()
 }
 
 priv fn clear_endpoint_caption(t: LabelTitle, rect: LabelRect, v: View,
@@ -81,7 +77,7 @@ priv fn clear_endpoint_caption(t: LabelTitle, rect: LabelRect, v: View,
 }
 
 priv fn radial_endpoint(t: LabelTitle, v: View, fixed: Vec<LabelRect>, routes: Vec<LabelRect>,
-                        limit: i32, field: EndpointField = EndpointField {},
+                        limit: i32, occupied: Vec<bool> = [],
                         initial: i32 = std.i32.MAX) -> Option<Caption> {
     let best: Option<Caption> = .None
     let low = initial
@@ -91,13 +87,13 @@ priv fn radial_endpoint(t: LabelTitle, v: View, fixed: Vec<LabelRect>, routes: V
         // The tightest stagger can tuck an end under a title. Keep normal
         // spacing for straight leaders and for plates already clear of ink.
         let tight = extra == LEADER
-        if tight && (field.occupied.is_empty() || initial != std.i32.MAX) { continue }
+        if tight && (occupied.is_empty() || initial != std.i32.MAX) { continue }
         if extra > limit || extra >= low { break }
         let d = t.gap + 3 + extra
         let side = d * 7 / 10
         let offsets = [(0i32, -d), (0, d), (-d, 0), (d, 0),
                        (-side, -side), (side, -side), (-side, side), (side, side)]
-        let attempts = if field.occupied.is_empty() { 12u64 } else { 16u64 }
+        let attempts = if occupied.is_empty() { 12u64 } else { 16u64 }
         let first = if tight { 8u64 } else { 0u64 }
         for i in first..attempts {
             let (dx, dy) = offsets[if i < 8 { i } else { i % 2 }]
@@ -106,7 +102,7 @@ priv fn radial_endpoint(t: LabelTitle, v: View, fixed: Vec<LabelRect>, routes: V
             let y = item.y + dy - if dy == 0 { size.h/2 } else if dy < 0 { size.h } else { 0 }
             let rect = LabelRect { x, y, w: size.w, h: size.h }
             let .Some(choice) = clear_endpoint_caption(t, rect, v, fixed, routes) else { continue }
-            let score = extra + endpoint_penalty(rect, v, field)
+            let score = extra + endpoint_penalty(rect, v, occupied)
             if score < low {
                 if score == extra { return .Some(choice) }
                 low = score
@@ -151,7 +147,7 @@ priv fn shorter_stagger(plan: EndpointPlan, i: u64, v: View,
         let x = std.num.clamp(t.item.x - t.size.w / 2, left, right)
         let rect = LabelRect { x, y, w: t.size.w, h: t.size.h }
         let .Some(choice) = clear_endpoint_caption(t, rect, v, fixed, plan.routes) else { continue }
-        let score = LEADER + endpoint_penalty(rect, v, plan.field)
+        let score = LEADER + endpoint_penalty(rect, v, plan.occupied)
         if score < budget {
             best = choice
             budget = score
@@ -181,7 +177,7 @@ priv fn space_side(plan: EndpointPlan, i: u64, v: View, fixed: Vec<LabelRect>, c
     if !label_clear(LabelRect { x: r.x, y: edge, w: r.w, h: LEADER }, plan.fixed) { return choice }
     let e = plan.items[i]
     let .Some(next) = clear_endpoint_caption(e.title, moved, v, fixed, plan.routes) else { return choice }
-    if endpoint_penalty(moved, v, plan.field) > endpoint_penalty(r, v, plan.field) {
+    if endpoint_penalty(moved, v, plan.occupied) > endpoint_penalty(r, v, plan.occupied) {
         return choice
     }
     next
@@ -201,13 +197,13 @@ priv fn clearer_endpoint(plan: EndpointPlan, i: u64, v: View) -> Caption {
     let spaced = clear && label_clear(old.rect, fixed)
     let budget = std.i32.MAX
     if spaced {
-        let penalty = endpoint_penalty(old.rect, v, plan.field)
+        let penalty = endpoint_penalty(old.rect, v, plan.occupied)
         if short && penalty == 0 { return old }
         // Keep a settled pose unless the gain pays for a leader's worth of motion.
         budget = length + penalty - LEADER
     }
     let limit = if short && !spaced { old.rect.h } else { ENDPOINT_REACH }
-    let ordinary = radial_endpoint(t, v, fixed, plan.routes, limit, plan.field, budget) ?? old
+    let ordinary = radial_endpoint(t, v, fixed, plan.routes, limit, plan.occupied, budget) ?? old
     let choice = shorter_stagger(plan, i, v, ordinary)
     space_side(plan, i, v, fixed, choice)
 }
@@ -229,7 +225,7 @@ priv fn draw_endpoints(b: LabelBrush, g: Catalog, v: View, items: Vec<Endpoint>,
         let t = endpoint.title
         let item = t.item
         let .Some(measured) = label_measure(b, g, v, item, t.gap) else { continue }
-        marker_line(b, item, choice.stem)
+        marker_line(b, choice.stem)
         label_draw(b, b.l, item, choice.rect, measured.ink, g.books[item.index])
         record_link(mut hits, item, choice.rect)
     }

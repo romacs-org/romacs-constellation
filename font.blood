@@ -21,7 +21,7 @@ priv fn label_bounds(item: LabelCandidate, size: LabelRect, v: View, inset: i32)
     .Some((LabelRect { x, y, w: size.w, h: size.h }, right, bottom))
 }
 
-// A short grid lookup per anchor keeps dense groups out of the lettering
+// A short grid lookup per anchor keeps dense markers out of the lettering
 // without testing every title against every star.
 priv fn label_crowding(r: LabelRect, v: View, occupied: Vec<bool>) -> u64 {
     occupied_cells(r, v, occupied, 6)
@@ -52,7 +52,7 @@ priv fn nearby_dot(item: LabelCandidate, r: LabelRect, v: View, occupied: Vec<bo
     else if rect.y + rect.h <= item.y { rect.h -= trim }
     else if rect.x > item.x { rect.x += trim; rect.w -= trim }
     else { rect.w -= trim }
-    occupied_cells(rect, v, occupied, item.cluster) > 0
+    occupied_cells(rect, v, occupied, item.clearance) > 0
 }
 
 priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
@@ -62,7 +62,7 @@ priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
     let y = center.y
     let below = item.y + gap
     let above = item.y - gap - size.h
-    let leader = item.cluster > 0 && gap == item.cluster + LEADER
+    let leader = item.clearance > 0 && gap == item.clearance + LEADER
     let secondary = item.rank < HUB_RANK && leader
     let ordinary = leader && !item.diagonal && ordinary_caption(item, v)
     let reach = if ordinary { std.num.max(14i32, size.w / 2 - 28) } else { 14 }
@@ -183,8 +183,8 @@ priv fn label_shape(l: LabelLayout, name: str, width: i32) -> LabelRect needs { 
     }
 }
 
-priv fn label_color(b: LabelBrush, hue: u8, alpha: f64) needs { LabelText } {
-    let ink = tint(note_ink(hue), PEARL, 0.34)
+priv fn label_color(b: LabelBrush, alpha: f64) needs { LabelText } {
+    let ink = tint(MINT, PEARL, 0.34)
     text_tint(b, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
 }
 
@@ -215,13 +215,12 @@ priv fn label_background(b: LabelBrush, r: LabelRect, fill: LabelFill, alpha: f6
     LabelText.stroke(c)
 }
 
-priv fn label_plate(b: LabelBrush, r: LabelRect, book: bool, hue: u8) needs { LabelText } {
+priv fn label_plate(b: LabelBrush, r: LabelRect, book: bool) needs { LabelText } {
     let c = b.c
     label_background(b, r, .Status, 0.93)
     let x = r.x.to_f64()
     let y = (r.y + r.h / 2).to_f64()
-    if book || hue == 0 { label_accent(b, book, 1.0) }
-    else { label_color(b, hue, 1.0) }
+    label_accent(b, book, 1.0)
     LabelText.weight(c, 3.0)
     LabelText.at(c, x + 10.0, y - 2.0)
     LabelText.line(c, x + 10.0, y + 2.0)
@@ -234,7 +233,7 @@ priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect
     let x = (box_rect.x + inset - ink.x).to_f64()
     let y = (box_rect.y + (box_rect.h - ink.h) / 2 - ink.y).to_f64()
     if item.pinned {
-        label_plate(b, box_rect, book, item.tone)
+        label_plate(b, box_rect, book)
         text_tint(b, 0.96, 0.99, 1.0, 1.0)
     } else {
         if !(item.direction is .None) {
@@ -305,7 +304,7 @@ priv struct LabelObstacles {
     preferred: Vec<LabelRect> = [],
     direct: bool = false,
     markers: Vec<LabelRect>,
-    groups: Vec<LabelRect>,
+    keepouts: Vec<LabelRect>,
     occupied: Vec<bool>,
     inset: i32,
 }
@@ -313,23 +312,23 @@ priv struct LabelObstacles {
 priv fn label_obstacles(items: Vec<LabelCandidate>, gaps: Vec<i32>, trace: Vec<LabelRect>,
                         inset: i32, move occupied: Vec<bool>) -> LabelObstacles {
     let markers = trace.clone()
-    let groups: Vec<LabelRect> = []
+    let keepouts: Vec<LabelRect> = []
     for i in 0..items.len() {
         let item = items[i]
         if !item.backed || item.pinned { continue }
-        groups.push(label_marker(item, std.num.max(item.cluster, gaps[i])))
+        keepouts.push(label_marker(item, std.num.max(item.clearance, gaps[i])))
     }
-    if !groups.is_empty() {
-        for rect in trace { groups.push(rect) }
+    if !keepouts.is_empty() {
+        for rect in trace { keepouts.push(rect) }
     }
-    LabelObstacles { markers, groups, inset, occupied }
+    LabelObstacles { markers, keepouts, inset, occupied }
 }
 
 // Keep each short leader inside the space reserved for this title.
 priv const LEADER: i32 = 6
 
 priv fn label_leader(item: LabelCandidate, r: LabelRect) -> LabelRect {
-    let gap = item.cluster + LEADER
+    let gap = item.clearance + LEADER
     if r.y == item.y + gap || r.y + r.h == item.y - gap {
         let pad = std.num.min(10i32, r.w / 2)
         let x = std.num.clamp(item.x, r.x + pad, r.x + r.w - pad) - 1
@@ -347,7 +346,7 @@ priv fn ordinary_caption(item: LabelCandidate, v: View) -> bool {
 priv fn label_stroke(item: LabelCandidate, r: LabelRect, v: View) -> LabelRect {
     let tick = label_leader(item, r)
     let aligned = if tick.w == 2 { tick.x + 1 == item.x } else { tick.y + 1 == item.y }
-    if !aligned && ordinary_caption(item, v) { return marker_stem(item, item.cluster, r) }
+    if !aligned && ordinary_caption(item, v) { return marker_stem(item, item.clearance, r) }
     LabelRect { x: tick.x + 1, y: tick.y + 1, w: tick.w - 2, h: tick.h - 2 }
 }
 
@@ -362,7 +361,7 @@ priv fn leader_clear(stem: LabelRect, item: LabelCandidate, v: View, hubs: [Labe
     // The marker and the last route tile can share the same center.
     // A diagonal may leave both squares, but must clear the next tile.
     for r in hubs {
-        if r.w == r.h && r.w <= item.cluster * 2 &&
+        if r.w == r.h && r.w <= item.clearance * 2 &&
            r.x * 2 + r.w == item.x * 2 && r.y * 2 + r.h == item.y * 2 { continue }
         if !label_clear(stem, [r]) { return false }
     }
@@ -373,7 +372,7 @@ priv fn label_connect(b: LabelBrush, r: LabelRect, book: bool, item: LabelCandid
     let stem = label_stroke(item, r, v)
     let c = b.c
     let alpha = if item.dim { 0.26 } else { 0.86 }
-    if !book && item.cluster > 0 && item.rank < HUB_RANK { label_color(b, item.tone, 0.8) }
+    if !book && item.clearance > 0 && item.rank < HUB_RANK { label_color(b, 0.8) }
     else { label_accent(b, book, alpha) }
     LabelText.cap(c, 1)
     LabelText.weight(c, 2.0)
@@ -389,17 +388,17 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
     let book = g.books[item.index]
     if !(item.direction is .None) {
         let .Some(choice) = endpoint_caption(g, v, t, taken, avoid) else { return .None }
-        marker_line(b, item, choice.stem)
+        marker_line(b, choice.stem)
         label_draw(b, b.l, item, choice.rect, t.ink, book)
         reserve_caption(mut taken, choice)
         return .Some(choice.rect)
     }
-    if item.cluster > gap {
-        for offset in [item.cluster + LEADER, item.cluster] {
-            let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset, avoid.occupied) else { continue }
+    if item.clearance > gap {
+        for offset in [item.clearance + LEADER, item.clearance] {
+            let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.keepouts, avoid.inset, avoid.occupied) else { continue }
             let covered = label_crowding(r, v, avoid.occupied)
             if item.rank < HUB_RANK && !item.on_path && covered >= 4 { return .None }
-            if offset > item.cluster { taken.push(label_connect(b, r, book, item, v)) }
+            if offset > item.clearance { taken.push(label_connect(b, r, book, item, v)) }
             label_draw(b, b.l, item, r, t.ink, book)
             taken.push(r)
             return .Some(r)
@@ -433,8 +432,8 @@ priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
     let linked = item.backed && !item.on_path && !overview_scale(g.names.len(), v)
     let minor = linked && item.rank < HUB_RANK
     let anchor = item
-    if linked { anchor.cluster = std.num.max(8i32, gap) }
-    let clearance = if linked { anchor.cluster + LEADER } else { gap }
+    if linked { anchor.clearance = std.num.max(8i32, gap) }
+    let clearance = if linked { anchor.clearance + LEADER } else { gap }
     let target = anchor_target(anchor, t.size, clearance, v, taken, avoid)
     if target is .Some(r) {
         if minor && label_crowding(r, v, avoid.occupied) > 0 { return .None }

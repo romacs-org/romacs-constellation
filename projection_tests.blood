@@ -65,11 +65,11 @@ test "an endpoint caption clears the visible arrow when the selected note is abo
 
 test "the direction leader uses the open side when the other side grazes a neighbor" {
     let v = View { w: 1100, h: 600, zoom: 0.41 }
-    let item = LabelCandidate { x: 505, y: 310, direction: .Outgoing, pinned: true, cluster: 14 }
+    let item = LabelCandidate { x: 505, y: 310, direction: .Outgoing, pinned: true, clearance: 14 }
     let taken: Vec<LabelRect> = [label_marker(LabelCandidate { x: 489, y: 303 }, 7),
                  LabelRect { x: 440, y: 258, w: 130, h: 28 },
                  LabelRect { x: 440, y: 334, w: 130, h: 28 }]
-    let obstacles = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2 }
+    let obstacles = LabelObstacles { markers: [], keepouts: [], occupied: [], inset: 2 }
     let size = LabelRect { w: 112, h: 20 }
     for strict in [false, true] {
         if strict { obstacles.occupied = Vec.filled(138 * 75, false) }

@@ -55,7 +55,7 @@ test "a backlink fits between two captions instead of covering the active spokes
     let taken: Vec<LabelRect> = [LabelRect { x: 501, y: 645, w: 60, h: 1 },
         LabelRect { x: 561, y: 634, w: 194, h: 22 }, LabelRect { x: 531, y: 689, w: 104, h: 22 },
         LabelRect { x: 225, y: 692, w: 174, h: 22 }, LabelRect { x: 396, y: 716, w: 192, h: 22 }]
-    let obstacles = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2 }
+    let obstacles = LabelObstacles { markers: [], keepouts: [], occupied: [], inset: 2 }
     for (x, y) in [(553i32, 655i32), (509, 700), (470, 703), (492, 696), (491, 645), (506, 609), (438, 679)] {
         taken.push(label_marker(LabelCandidate { x, y }, 7))
         let end = Point { x: (x - 686).to_f64() / v.zoom, y: (y - 422).to_f64() / v.zoom }
@@ -104,7 +104,7 @@ test "the endpoint return covers all its text and is absent on failure" {
         let font = LabelText.font(c"Noto Sans Semi-Bold 13px")
         defer LabelText.free(font)
         let brush = LabelBrush { c: ctx, l, normal: font, strong: font, compact: font }
-        let avoid = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2, preferred: selection.routes }
+        let avoid = LabelObstacles { markers: [], keepouts: [], occupied: [], inset: 2, preferred: selection.routes }
         let taken: Vec<LabelRect> = []
         let ink = 0u64
         assert selection.endpoints.len() == 2

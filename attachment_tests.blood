@@ -11,7 +11,7 @@ priv fn corner_title(blockers: Vec<LabelRect>, routes: Vec<LabelRect> = []) -> (
         lanes.push(LabelRect { y: 99, w: 320, h: 2 })
     }
     lanes.push(own)
-    let avoid = LabelObstacles { markers: [own], groups: [], preferred: lanes,
+    let avoid = LabelObstacles { markers: [own], keepouts: [], preferred: lanes,
                                  occupied: Vec.filled(40 * 25, false), inset: 2 }
     let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
     let surface = LabelText.image(mut pixels, 0, 320, 200, 1280)

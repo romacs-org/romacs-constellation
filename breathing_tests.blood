@@ -12,9 +12,9 @@ priv fn short_endpoint() -> EndpointPlan {
 test "an endpoint leader extends past occupied cells into empty space" {
     let v = View { w: 240, h: 240 }
     let dense = short_endpoint()
-    dense.field.occupied = Vec.filled(30 * 30, false)
+    dense.occupied = Vec.filled(30 * 30, false)
     for row in 17..20 {
-        for col in 8..22 { dense.field.occupied[row * 30 + col] = true }
+        for col in 8..22 { dense.occupied[row * 30 + col] = true }
     }
     let moved = space_endpoints(move dense, v, [])
     assert moved.len() == 1
@@ -26,8 +26,8 @@ test "an endpoint leader extends past occupied cells into empty space" {
 test "a short endpoint clear of occupied cells keeps its original position" {
     let v = View { w: 240, h: 240 }
     let sparse = short_endpoint()
-    sparse.field.occupied = Vec.filled(30 * 30, false)
-    sparse.field.occupied[26 * 30 + 15] = true
+    sparse.occupied = Vec.filled(30 * 30, false)
+    sparse.occupied[26 * 30 + 15] = true
     let next = space_endpoints(move sparse, v, [])
     assert next.len() == 1
     assert next[0].caption.rect.x == 60 && next[0].caption.rect.y == 139
@@ -36,7 +36,7 @@ test "a short endpoint clear of occupied cells keeps its original position" {
 test "occupied cells cannot evict the only available endpoint caption" {
     let v = View { w: 240, h: 165 }
     let dense = short_endpoint()
-    dense.field.occupied = Vec.filled(30 * 21, true)
+    dense.occupied = Vec.filled(30 * 21, true)
     let next = space_endpoints(move dense, v, [])
     assert next.len() == 1
     assert next[0].caption.rect.x == 60 && next[0].caption.rect.y == 139

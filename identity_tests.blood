@@ -27,7 +27,7 @@ test "identity card shades only the generated kind before a UTF-8 title" {
     let v = c.camera.view
     let item = LabelCandidate { index: 241, x: 550, y: 300, pinned: true }
     let title = LabelTitle { item, gap: 16, size: LabelRect {}, ink: LabelRect {} }
-    let obstacles = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2 }
+    let obstacles = LabelObstacles { markers: [], keepouts: [], occupied: [], inset: 2 }
     c.g.names[241] = "Σείριος / Note   Library · 1 incoming"
     provide { LabelText } {
         for (book, paper) in [(false, false), (true, false), (false, true), (true, true)] {

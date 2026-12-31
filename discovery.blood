@@ -1,14 +1,5 @@
 namespace stars
 
-priv fn discovery_links(g: Catalog) -> LensLinks {
-    let degree = Vec.filled(g.names.len(), 0u64)
-    for edge in g.edges {
-        degree[edge.a] += 1
-        degree[edge.b] += 1
-    }
-    lens_links(g.edges, degree)
-}
-
 // Repeated citations, reciprocal links and self-links do not add neighbors.
 priv fn distinct_neighbors(links: LensLinks) -> Vec<u64> {
     let n = links.offsets.len() - 1
@@ -36,7 +27,7 @@ priv fn gap_weight(i: u64, root: u64, parent: Vec<u64>, links: LensLinks, degree
     }
     // Exclude the root from fanout. The catalog limit keeps even the
     // widest intermediary worth at least one ticket per destination.
-    50000 / (rarest - 1)
+    MAX_NODES / (rarest - 1)
 }
 
 priv fn wander_weight(i: u64, root: u64, parent: Vec<u64>, degree: u64) -> u64 {
@@ -87,10 +78,10 @@ priv fn starting_note(books: Vec<bool>, links: LensLinks, roll: u64) -> u64 {
 }
 
 priv fn discover(g: Catalog, root: u64, gap: bool, roll: u64) -> u64 {
-    if root == NONE && !gap { return starting_note(g.books, discovery_links(g), roll) }
+    if root == NONE && !gap { return starting_note(g.books, catalog_links(g), roll) }
     let n = g.names.len()
     if root >= n || (gap && g.books[root]) { return NONE }
-    let links = discovery_links(g)
+    let links = catalog_links(g)
     let degree = distinct_neighbors(links)
     let depth = if gap { 2u64 } else { 0 }
     let parent = lens_tree(links, root, depth)

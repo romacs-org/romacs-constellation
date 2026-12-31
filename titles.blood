@@ -15,10 +15,9 @@ priv struct LabelCandidate {
     rank: u64 = 0,
     pinned: bool = false,
     backed: bool = false,
-    cluster: i32 = 0,
+    clearance: i32 = 0,
     dim: bool = false,
     on_path: bool = false,
-    tone: u8 = 0,
     diagonal: bool = false,
     side: i32 = 0,
     fade: f64 = 1.0,
@@ -102,15 +101,14 @@ priv fn label_in_view(x: f64, y: f64, v: View, i: u64, a: Active, book: bool, de
 }
 
 priv fn label_grid(v: View, overview: bool) -> (u64, u64) {
-    // At overview, separate cluster centers before testing the actual title bounds.
+    // At overview, separate markers before testing the actual title bounds.
     if overview { return (std.num.max(v.w / 32, 1), std.num.max(v.h / 32, 1)) }
     let pitch: u64 = if v.zoom < 0.45 { 180 } else if v.zoom < 1.1 { 116 } else { 72 }
     (std.num.clamp(v.w / pitch, 1, 20), std.num.clamp(v.h * 2 / pitch, 1, 12))
 }
 
-// A leaf belongs to a single cluster. Long links and dragged outliers must
-// not pull the label away from the marker it names.
-priv fn label_clusters(mut titles: Vec<LabelCandidate>, edges: Vec<Edge>, pos: Vec<Point>, v: View, f: Filter) {
+// Leave room for a hub's nearby leaves. Ignore long links and dragged outliers.
+priv fn measure_leaf_spread(mut titles: Vec<LabelCandidate>, edges: Vec<Edge>, pos: Vec<Point>, v: View, f: Filter) {
     if titles.is_empty() { return }
     let spread = Vec.filled<f64>(pos.len(), 0.0)
     for edge in edges {
@@ -123,7 +121,7 @@ priv fn label_clusters(mut titles: Vec<LabelCandidate>, edges: Vec<Edge>, pos: V
     }
     for i in 0..titles.len() {
         let distance = spread[titles[i].index]
-        if distance > 0.0 { titles[i].cluster = distance.ceil().to_i32() + 6 }
+        if distance > 0.0 { titles[i].clearance = distance.ceil().to_i32() + 6 }
     }
 }
 
@@ -293,7 +291,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
     }
     selection.titles = label_shortlist(selection.titles, grid.cells, f, scope,
                                        grid.pins + title_budget(v, f, scope.overview))
-    if scope.overview { label_clusters(mut selection.titles, g.edges, pos, v, f) }
+    if scope.overview { measure_leaf_spread(mut selection.titles, g.edges, pos, v, f) }
     selection
 }
 

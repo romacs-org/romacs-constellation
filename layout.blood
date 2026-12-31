@@ -18,15 +18,6 @@ priv fn descending(values: Vec<f64>) -> Vec<u64> {
     order
 }
 
-priv fn link_rows(edges: Vec<Edge>, n: u64) -> LensLinks {
-    let degree = Vec.filled<u64>(n, 0)
-    for e in edges {
-        degree[e.a] += 1
-        degree[e.b] += 1
-    }
-    lens_links(edges, degree)
-}
-
 // Parents precede children in the order, and each tree is contiguous.
 priv struct Tree {
     order: Vec<u64>,
@@ -316,7 +307,7 @@ priv fn unfold(links: LensLinks, order: Vec<u64>, leads: Vec<u64>, mass: Vec<f64
 pub fn seed(g: Catalog) -> Vec<Point> {
     if g.names.is_empty() { return [] }
     let mass = layout_degree(g.edges, g.names.len())
-    let links = link_rows(g.edges, mass.len())
+    let links = catalog_links(g)
     let tree = grow_trees(links, mass)
     let pos = draw_trees(tree)
     let leads = travel_leads(links, tree)
