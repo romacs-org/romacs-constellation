@@ -55,6 +55,41 @@ test "a pair of links on the shortlist stays well behind the strongest connectio
     assert pair > 10 && pair * 2 < strong
 }
 
+// Twenty-five separate links, one more than the shortlist holds. A column
+// through a flat stroke adds up to its opacity wherever its pixels fall.
+priv fn threads_ladder(last: u64) -> Vec<u64> {
+    let v = View { w: 800, h: 1040, zoom: 0.2 }
+    let regions = Vec.from_fn(50) { i => Region { radius: 80.0,
+        center: Point { x: if i % 2 == 0 { -1000.0 } else { 1000.0 }, y: (i / 2).to_f64() * 200.0 - 2500.0 } } }
+    let bridges = Vec.from_fn(25) { i => Bridge { a: 2 * i, b: 2 * i + 1, weight: if i == 24 { last } else { 65 } } }
+    let p = threads_canvas(v)
+    paint_bridges(mut p, v, Grouping { regions, bridges }, .Rest)
+    Vec.from_fn(25) { i =>
+        let sum = 0u64
+        for y in (20 + 40 * i)..(60 + 40 * i) { sum += green_at(p, v, 400, y).to_u64() }
+        sum
+    }
+}
+
+test "the end of the shortlist never makes a weaker or equal link look stronger" {
+    let weaker = threads_ladder(64)
+    let tied = threads_ladder(65)
+    assert weaker[0] > 80 && weaker[23] + 3 > weaker[24] && weaker[24] > 80
+    assert tied[23] <= tied[24] + 3 && tied[24] <= tied[23] + 3
+}
+
+test "resting opacity rises with weight and stays under a preview" {
+    for strongest in [2u64, 3, 5, 29, 200] {
+        let last = 0.0
+        for weight in 1..(strongest + 1) {
+            let opacity = bridge_opacity(weight, strongest, .Rest, false)
+            assert opacity > last && opacity < bridge_opacity(weight, strongest, .Landmark(0), true)
+            last = opacity
+        }
+        assert last > 0.5
+    }
+}
+
 // Three notes of group 240 and one of group 320, far from everything else.
 priv fn threads_chart(edges: Vec<Edge>) -> Chart {
     let c = shared_hubs()

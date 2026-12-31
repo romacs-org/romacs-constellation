@@ -555,28 +555,19 @@ priv fn highlight_region(mut p: Vec<u8>, v: View, area: Region) {
     if r >= 5.0 { ring(mut p, v, at, r, tint(color, PEARL, 0.35), 0.95) }
 }
 
-priv fn strongest_bridge(bridges: Vec<Bridge>) -> u64 {
-    let most = 0u64
-    for link in bridges { most = std.num.max(most, link.weight) }
-    most
-}
+// Clear against the sky, yet under the 0.60 that a previewed link starts from.
+priv const RESTING_OPACITY: f64 = 0.58
 
 // At rest only the strongest links step forward. The rest stay a faint hint.
+// The strongest reach full strength even on a map with only a few shared links.
 priv fn bridge_opacity(weight: u64, strongest: u64, emphasis: BridgeEmphasis, lit: bool) -> f64 {
     let base = (0.105 + 0.10 * weight.to_f64().ln()).min(0.52)
     if lit { return (base * 1.65).max(0.60) }
     if !(emphasis is .Rest) { return base * 0.15 }
     if weight == 1 { return base * 0.25 }
     let share = weight.to_f64().ln() / strongest.to_f64().ln()
-    base * (0.30 + share * share * share)
-}
-
-// Clear against the sky, yet under the 0.60 that a previewed link starts from.
-priv const PROMINENT_OPACITY: f64 = 0.58
-
-// The shortlist fades more gently than other links, but still by strength.
-priv fn prominent_opacity(weight: u64, strongest: u64) -> f64 {
-    PROMINENT_OPACITY * (weight.to_f64().ln() / strongest.to_f64().ln()).sqrt()
+    let ramp = (weight - 1).to_f64() / std.num.min(strongest - 1, 4).to_f64()
+    (base * 0.25).max(RESTING_OPACITY * share.sqrt() * ramp.min(1.0))
 }
 
 priv const PREVIEW_SPAN: f64 = 9.0
@@ -620,15 +611,13 @@ priv fn resting_link(mut p: Vec<u8>, v: View, g: Grouping, link: Bridge, ink: In
     let begin = (0.46 * a.radius * v.zoom / length).min(0.4)
     let end = 1.0 - (0.46 * b.radius * v.zoom / length).min(0.4)
     let steps = if link.weight > 1 { 12u64 } else { 1u64 }
-    let prev = Point {}
-    for j in 0..(steps + 1) {
+    let path = Vec.from_fn(steps + 1) { j =>
         let t = begin.lerp(end, j.to_f64() / steps.to_f64())
         let arc = if steps == 1 { 0.0 } else { 0.18 * t * (1.0 - t) }
-        let at = Point { x: from.x + t * (to.x - from.x) - arc * (to.y - from.y),
-                         y: from.y + t * (to.y - from.y) + arc * (to.x - from.x) }
-        if j > 0 { stroke(mut p, v, prev, at, ink, opacity) }
-        prev = at
+        Point { x: from.x + t * (to.x - from.x) - arc * (to.y - from.y),
+                y: from.y + t * (to.y - from.y) + arc * (to.x - from.x) }
     }
+    path_stroke(mut p, v, path, ink, opacity, false)
 }
 
 priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmphasis) {
@@ -636,7 +625,7 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmph
     if emphasis is .Landmark(source) { highlight_region(mut p, v, g.regions[source]) }
     let shortlist = prominent_bridges(g.bridges)
     let discs = if emphasis is .Landmark(_) || !shortlist.is_empty() { group_discs(g.regions, v) } else { [] }
-    let strongest = strongest_bridge(g.bridges)
+    let strongest = if shortlist.is_empty() { 1u64 } else { shortlist[0].weight }
     for link in g.bridges {
         let a = g.regions[link.a]
         let b = g.regions[link.b]
@@ -649,9 +638,8 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmph
             preview_link(mut p, v, bridge_path(v, g.regions, discs, link), ink,
                          bridge_opacity(link.weight, strongest, emphasis, true))
         } else if is_prominent(link, shortlist) {
-            let opacity = if emphasis is .Rest { prominent_opacity(link.weight, strongest) }
-                          else { bridge_opacity(link.weight, strongest, emphasis, false) }
-            path_stroke(mut p, v, bridge_path(v, g.regions, discs, link), ink, opacity, false)
+            path_stroke(mut p, v, bridge_path(v, g.regions, discs, link), ink,
+                        bridge_opacity(link.weight, strongest, emphasis, false), false)
         } else {
             resting_link(mut p, v, g, link, ink, bridge_opacity(link.weight, strongest, emphasis, false))
         }
