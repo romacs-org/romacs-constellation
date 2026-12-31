@@ -621,7 +621,6 @@ priv fn label_render(c: LabelContext, g: Catalog, v: View, f: Filter, active: Ac
     defer LabelText.free(compact)
     let brush = LabelBrush { c, l, normal, strong, compact, palette: v.palette }
     let selection = label_scan(g, pos, v, active, f)
-    if !f.path.is_empty() { selection.routes = trail_routes(pos, v, f) }
     label_layers(brush, g, v, f, active, selection, label_trace(g, pos, v, f), mut map)
 }
 

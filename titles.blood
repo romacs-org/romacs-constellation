@@ -273,7 +273,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
     let selection = LabelSelection {
         occupied: if scope.large { Vec.filled(cells.pitch * cells.rows, false) } else { [] },
         direct: scope.direct,
-        routes: label_routes(g, pos, v, a, f),
+        routes: if f.path.is_empty() { label_routes(g, pos, v, a, f) } else { trail_routes(pos, v, f) },
     }
     let grid = title_grid(v, a, scope)
     for i in 0..pos.len() {
