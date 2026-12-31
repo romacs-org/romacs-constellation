@@ -43,3 +43,30 @@ test "focus margins: an ordinary title keeps its only slot by the frame" {
     let r = anchor_target(item, size, 14, v, [LabelRect { y: 55, w: 200, h: 25 }], avoid) ?? LabelRect {}
     assert r.w == size.w && r.y == 8
 }
+
+test "focus margins: a lone note keeps its title below throughout a cell of panning" {
+    let v = View { w: 200, h: 160, zoom: 1.5 }
+    let size = LabelRect { w: 100, h: 20 }
+    let occupied = Vec.filled(25 * 20, false)
+    occupied[10 * 25 + 12] = true
+    let avoid = LabelObstacles { markers: [], groups: [], occupied, inset: 2 }
+    for y in 80..88 {
+        let item = LabelCandidate { x: 100, y: y.to_i32(), backed: true, cluster: 8 }
+        let r = anchor_target(item, size, 14, v, [], avoid) ?? LabelRect {}
+        assert r.y == item.y + 14
+    }
+}
+
+test "focus margins: a side title also ignores the marker's own cell" {
+    let v = View { w: 200, h: 160, zoom: 1.5 }
+    let size = LabelRect { w: 50, h: 20 }
+    let occupied = Vec.filled(25 * 20, false)
+    occupied[10 * 25 + 10] = true
+    let avoid = LabelObstacles { markers: [], groups: [], occupied, inset: 2 }
+    let taken: Vec<LabelRect> = [LabelRect { w: 200, h: 70 }, LabelRect { y: 90, w: 200, h: 70 }]
+    for x in 80..88 {
+        let item = LabelCandidate { x: x.to_i32(), y: 80, backed: true, cluster: 8 }
+        let r = anchor_target(item, size, 14, v, taken, avoid) ?? LabelRect {}
+        assert r.x == item.x + 14
+    }
+}

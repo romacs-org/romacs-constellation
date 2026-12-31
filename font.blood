@@ -43,6 +43,18 @@ priv fn occupied_cells(r: LabelRect, v: View, occupied: Vec<bool>, pad: i32) -> 
     score
 }
 
+// The leader is shorter than one grid cell. Keep the near probe a full
+// cell from its own marker, even when the marker rounds across a cell edge.
+priv fn nearby_dot(item: LabelCandidate, r: LabelRect, v: View, occupied: Vec<bool>) -> bool {
+    let rect = r
+    let trim = 8 - LEADER
+    if rect.y > item.y { rect.y += trim; rect.h -= trim }
+    else if rect.y + rect.h <= item.y { rect.h -= trim }
+    else if rect.x > item.x { rect.x += trim; rect.w -= trim }
+    else { rect.w -= trim }
+    occupied_cells(rect, v, occupied, item.cluster) > 0
+}
+
 priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
                       taken: Vec<LabelRect>, hubs: Vec<LabelRect>, inset: i32, occupied: Vec<bool>) -> Option<LabelRect> {
     let .Some((center, right, bottom)) = label_bounds(item, size, v, inset) else { return .None }
@@ -82,7 +94,7 @@ priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
             // A tight fit still beats covering a dot.
             if score > 0 { score += 2 }
             else if !label_inside(rect, v, 16) { score = 2 }
-            else if occupied_cells(rect, v, occupied, item.cluster) > 0 { score = 1 }
+            else if nearby_dot(item, rect, v, occupied) { score = 1 }
         }
         // A single occupied cell may contain the outer leaf itself.
         if score == 0 || (score == 1 && !secondary) { return .Some(rect) }
