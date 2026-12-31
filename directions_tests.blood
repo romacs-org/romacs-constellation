@@ -106,3 +106,47 @@ test "mixed hub with 121 grouped links keeps blue inward wings and mint outward 
     assert p[incoming] > 110 && p[incoming].to_u64() > p[incoming+1].to_u64() + 35
     assert p[outgoing+1] > 120 && p[outgoing+1] > p[outgoing]
 }
+
+priv fn expected_footer(v: View, a: Active, text: str) -> Vec<u8> needs { LabelText } {
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let w = v.w.to_i32()
+    let surface = LabelText.image(mut pixels, 0, w, v.h.to_i32(), w * 4)
+    defer LabelText.drop_surface(surface)
+    let ctx = LabelText.create(surface)
+    defer LabelText.destroy(ctx)
+    let l = label_layout(ctx)
+    defer LabelText.unref(l)
+    let font = LabelText.font(c"Noto Sans Semi-Bold 13px")
+    defer LabelText.free(font)
+    let brush = LabelBrush { c: ctx, l, normal: font, strong: font }
+    assert place_readout(brush, v, a, [], [], true, text, .Full).is_some()
+    LabelText.flush(surface)
+    pixels
+}
+
+test "paused detail paints the outgoing digit and drops group size only on overflow" {
+    let g = Catalog {
+        names: Vec.filled(360, "Note"), books: Vec.filled(360, false),
+        groups: Grouping { id: Vec.filled(360, 0), regions: [Region { size: 257, leader: 347 }] },
+        edges: Vec.from_fn(120) { i => Edge { a: i, b: 347 } },
+    }
+    g.names[347] = "Ancient navigation"
+    let pos = Vec.filled(360, Point { y: -900.0 })
+    pos[347] = Point {}
+    let a = Active { selected: 347, paused: true }
+    provide { LabelText } {
+        for out in [0u64, 1] {
+            if out == 1 { g.edges.push(Edge { a: 347, b: 348 }) }
+            let f = project(g, a)
+            for w in [360u64, 440] {
+                let v = View { w, h: 240, zoom: 1.5 }
+                let actual = title_pixels(g, pos, v, a, f)
+                let size = if w == 360 { "" } else { " | 257 items" }
+                let expected = expected_footer(v, a, "0 Overview | 120 in | $out out$size | Paused")
+                let start = 4 * w * 192
+                let end = 4 * w * 224
+                assert actual[start..end] == expected[start..end]
+            }
+        }
+    }
+}

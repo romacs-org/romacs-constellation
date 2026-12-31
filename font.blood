@@ -620,16 +620,23 @@ priv fn detail_summary(g: Catalog, a: Active, f: Filter, target: u64, show_group
     "Group ${g.names[area.leader]} | $size / $subject | $counts$hint"
 }
 
+priv fn detail_target(g: Catalog, a: Active) -> u64 {
+    if g.groups.id.is_empty() || a.start != NONE || a.depth != 0 { return NONE }
+    if a.hover == NONE && a.browsing < g.names.len() { return NONE }
+    let target = if a.hover != NONE { a.hover } else { a.selected }
+    if target < g.names.len() { target } else { NONE }
+}
+
 priv fn scope_summary(g: Catalog, a: Active, f: Filter, show_group: bool) -> str {
     let count = g.names.len()
     let items = item_count(count)
     let edges = g.edges.len()
     let grouped = !g.groups.id.is_empty()
-    let target = if a.hover != NONE { a.hover } else { a.selected }
+    let target = detail_target(g, a)
     let status = if grouped && a.browsing < count && a.hover == NONE && a.start == NONE {
         let size = item_count(g.groups.regions[g.groups.id[a.browsing]].size)
         if show_group { "Group ${g.names[a.browsing]} | $size" } else { size }
-    } else if grouped && target < count && a.start == NONE && a.depth == 0 {
+    } else if target != NONE {
         detail_summary(g, a, f, target, show_group)
     } else if a.depth != 0 && a.selected != NONE {
         let visible = 0u64
@@ -656,8 +663,7 @@ priv fn readout_fits(v: View) -> bool {
     v.w >= 360 && v.h >= 240
 }
 
-@derive(Copy)
-priv enum ReadoutFit { Context, Full, Compact }
+priv enum ReadoutFit { Context, Full, Compact, Detail(str) }
 
 priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
                       taken: Vec<LabelRect>, trace: Vec<LabelRect>, hint: PinReadout) -> Option<LabelRect> needs { LabelText } {
@@ -692,7 +698,19 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
         let plate = place_readout(b, v, a, taken, trace, true, compact, .Compact)
         if plate.is_some() { return plate }
     }
-    place_readout(b, v, a, taken, trace, grouped, counts, .Compact)
+    let target = detail_target(g, a)
+    let fit = if !marker && target != NONE { ReadoutFit.Detail(marker_directions(f, target)) }
+              else { ReadoutFit.Compact }
+    place_readout(b, v, a, taken, trace, grouped, counts, fit)
+}
+
+priv fn detail_ink(l: LabelLayout, counts: str, limit: i32, key: bool, paused: bool) -> LabelRect needs { LabelText } {
+    let essential = if paused { "$counts | Paused" } else { counts }
+    if key {
+        let ink = label_shape(l, "Overview | $essential", limit)
+        if LabelText.clipped(l) == 0 { return ink }
+    }
+    label_shape(l, essential, limit)
 }
 
 priv fn place_readout(b: LabelBrush, v: View, a: Active, taken: Vec<LabelRect>, trace: Vec<LabelRect>,
@@ -703,12 +721,15 @@ priv fn place_readout(b: LabelBrush, v: View, a: Active, taken: Vec<LabelRect>, 
     let key = (a.browsing != NONE || a.selected != NONE || a.depth != 0) && text.starts_with("0 Overview")
     let pad = if key { 24i32 } else { 0i32 }
     let cut: u64 = if key { 2 } else { 0 }
-    let expanded = !(fit is .Compact)
+    let expanded = fit is .Context || fit is .Full
     let limit = if fit is .Context { v.w.to_i32() / 2 - 36 } else { v.w.to_i32() - 80 - pad }
     // Do not truncate the counts after a long title.
     if expanded && text.len() - cut > 1024 { return .None }
     let ink = label_shape(l, text[cut..], if expanded { limit + 16 } else { limit })
     if expanded && ink.w > limit { return .None }
+    if fit is .Detail(counts) && LabelText.clipped(l) != 0 {
+        ink = detail_ink(l, counts, limit, key, a.paused)
+    }
     ink.w += pad
     for x in [16i32, v.w.to_i32() - ink.w - 52] {
         for y in [v.h.to_i32() - 48, 16i32] {
