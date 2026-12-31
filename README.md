@@ -132,4 +132,8 @@ uses a spatial grid to bound repulsion in crowded areas.
 
 ## Development
 
+[Erythrocytes](erythrocytes/) carry the implementation.
+[Leukocytes](leukocytes/) protect it through tests.
+Both trees follow the same [source layout](CONTRIBUTING.md#source-layout).
+
 [Build and test instructions](CONTRIBUTING.md) · [Reporting a security issue](SECURITY.md) · [GPLv3](LICENSE)

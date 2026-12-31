@@ -36,6 +36,11 @@ share the `stars` namespace and the root [package.blood](package.blood).
 | [labels/](erythrocytes/labels/) | Text measurement, caption placement, legend and status |
 | [service/](erythrocytes/service/) | Requests, sockets and shared frames |
 
-[leukocytes/](leukocytes/) mirrors those directories for `*_tests.blood`.
+[leukocytes/](leukocytes/) mirrors those directories. For a new Blood module,
+keep its relative path and add `_tests` before the extension. For example,
+[graph/discovery.blood](erythrocytes/graph/discovery.blood) pairs with
+[graph/discovery_tests.blood](leukocytes/graph/discovery_tests.blood).
+Run `blood test --list` from the package root to check discovery.
+
 The Romacs adapter stays at the repository root so one load path suffices.
 Its ERT tests live in [leukocytes/elisp/](leukocytes/elisp/).
