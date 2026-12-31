@@ -130,7 +130,7 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
             if nearby_caption(t, v, avoid, obstacles) is .Some(choice) { r = choice.rect }
             else if preview && !label_clear(r, avoid) { return ([], .Deferred(r)) }
         }
-        if f.path.is_empty() {
+        if !has_trail(f) {
             let stem = marker_stem(t.item, t.gap, r)
             let clear = !zoom || label_clear(stem_bounds(stem), obstacles.preferred)
             if clear && pin_stem_clear(stem, i, positions, stack.pins, avoid) {

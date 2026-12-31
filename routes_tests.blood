@@ -130,9 +130,11 @@ test "full and local captions protect direct links until a trace reserves only i
             assert !label_clear(last, trace.routes) && label_clear(side, trace.routes)
             assert trace.endpoints.is_empty()
         }
-        for a in [Active { selected: 241, start: 241 }, Active { selected: 0 }] {
-            assert label_scan(c.g, c.positions, v, a, project(c.g, a)).routes.is_empty()
-        }
+        let waiting = Active { selected: 241, start: 241 }
+        let pick = label_scan(c.g, c.positions, v, waiting, project(c.g, waiting))
+        assert pick.routes.len() == pinned.routes.len() && !label_clear(side, pick.routes)
+        let alone = Active { selected: 0 }
+        assert label_scan(c.g, c.positions, v, alone, project(c.g, alone)).routes.is_empty()
     }
 }
 

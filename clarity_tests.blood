@@ -107,3 +107,44 @@ test "framing: ending a suggestion at the middle note does not fit the destinati
     assert c.camera.active.start == NONE
     assert c.camera.view.zoom == zoom
 }
+
+test "choosing a destination keeps the searched note's arrows and clickable names until a path exists" {
+    let c = Chart {}
+    let g = Catalog { names: Vec.filled(351, "Other"), books: Vec.filled(351, false),
+                      edges: [Edge { a: 0, b: 1 }, Edge { a: 2, b: 1 }] }
+    g.names[0] = "History"
+    g.names[1] = "Ashina"
+    g.names[2] = "Game"
+    chart_init(mut c, move g, 1000, 680)
+    c.camera.active.paused = true
+    c.positions = Vec.filled(351, Point { y: 1200.0 })
+    c.positions[0] = Point { x: -180.0 }
+    c.positions[1] = Point {}
+    c.positions[2] = Point { x: 180.0 }
+    let _ = interact(mut c, "focus", Input { index: 1 }, 0.0)
+    for i in 1..81 { advance(mut c, i.to_f64() / 60.0) }
+    provide { LabelText } { draw_chart(mut c) }
+    assert c.camera.links.len() == 2
+    let before = strand_pixels(c.g, c.positions, c.camera.view, c.camera.active, c.lens)
+    let _ = interact(mut c, "trace", Input {}, 1.4)
+    advance(mut c, 1.5)
+    provide { LabelText } { draw_chart(mut c) }
+    assert trace_summary(c.g, c.camera.active, c.lens, true).text.contains("Pick a destination")
+    let waiting = strand_pixels(c.g, c.positions, c.camera.view, c.camera.active, c.lens)
+    for x in [370u64, 630] {
+        let i = 4 * (340 * 1000 + x)
+        assert before[i] > 170
+        assert waiting[i] == before[i]
+    }
+    assert c.camera.links.len() == 2
+    let _ = link_input(c, 2)
+    let at = link_input(c, 0)
+    let _ = interact(mut c, "down", at, 1.6)
+    let _ = interact(mut c, "up", at, 1.62)
+    provide { LabelText } { draw_chart(mut c) }
+    assert c.lens.path == [1u64, 0] && c.camera.links.is_empty()
+    let after = strand_pixels(c.g, c.positions, c.camera.view, c.camera.active, c.lens)
+    let left = 4u64 * (340 * 1000 + 370)
+    assert after[left] > 200 && after[left + 2] > after[left + 1]
+    assert after[4 * (340 * 1000 + 630)] < 100
+}

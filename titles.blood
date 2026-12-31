@@ -207,10 +207,10 @@ priv fn title_item(i: u64, at: Point, g: Catalog, a: Active, f: Filter, scope: T
     LabelCandidate {
         index: i, x: at.x.round().to_i32(), y: at.y.round().to_i32(), rank, pinned,
         backed: scope.large || rank >= HUB_RANK,
-        on_path: order != NONE && !f.path.is_empty(),
+        on_path: order != NONE && has_trail(f),
         suggestion: if !a.gap || f.path.len() != 3 { .None } else if i == f.path[0] { .Origin }
                     else if i == f.path[2] { .Target } else { .None },
-        dim: scope.focus != NONE && !pinned && order == NONE && (!f.path.is_empty() || !f.nearby[i]),
+        dim: scope.focus != NONE && !pinned && order == NONE && (has_trail(f) || !f.nearby[i]),
         direction: if endpoint { f.directions[i] } else { .None },
     }
 }
@@ -278,7 +278,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
     let selection = LabelSelection {
         occupied: if scope.large { Vec.filled(cells.pitch * cells.rows, false) } else { [] },
         direct: scope.direct,
-        routes: if f.path.is_empty() { label_routes(g, pos, v, a, f) } else { trail_routes(pos, v, f) },
+        routes: if !has_trail(f) { label_routes(g, pos, v, a, f) } else { trail_routes(pos, v, f) },
     }
     let grid = title_grid(v, a, scope)
     for i in 0..pos.len() {
@@ -358,7 +358,7 @@ priv fn rare_ends(edges: Vec<Edge>, focus: u64, f: Filter) -> Vec<u64> {
 priv fn label_routes(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> Vec<LabelRect> {
     let routes: Vec<LabelRect> = []
     let focus = lit_item(a, f)
-    if focus == NONE || !f.path.is_empty() { return routes }
+    if focus == NONE || has_trail(f) { return routes }
     let start = screen_point(pos[focus], v)
     if f.degree[focus] > CROWDED_SPOKES && (a.depth != 0 || !overview_scale(pos.len(), v)) {
         for i in rare_ends(g.edges, focus, f) {

@@ -79,6 +79,9 @@ priv fn combine_direction(old: Direction, next: Direction) -> Direction {
     }
 }
 
+// A one-note path is the origin awaiting a destination.
+priv fn has_trail(f: Filter) -> bool { f.path.len() >= 2 }
+
 pub fn project(g: Catalog, active: Active) -> Filter {
     let n = g.names.len()
     let focus = if active.hover < n { active.hover } else { active.selected }
@@ -87,7 +90,7 @@ pub fn project(g: Catalog, active: Active) -> Filter {
     let degree: Vec<u64> = Vec.filled(n, 0)
     let incoming = 0u64
     let selected_neighbors: Vec<u64> = []
-    let directions = if focus < n && active.start == NONE {
+    let directions = if focus < n && (active.start == NONE || active.start == active.selected) {
         Vec.filled<Direction>(n, .None)
     } else { [] }
     for edge in g.edges {
