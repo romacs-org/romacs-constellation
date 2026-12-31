@@ -412,7 +412,10 @@ priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, discs: Vec<Disc>, e: 
     let lit = !(direction is .None)
     let c = if direction is .Incoming { SKY } else if lit { MINT }
             else if a.stage is .Open { STRAND } else { FAINT }
-    let alpha: f64 = if a.stage is .Open { 0.42 } else { 0.24 }
+    // Let individual links read clearly in a sparse view. The distant sky
+    // keeps its capped coverage so a busy note never becomes a bright fan.
+    let alpha = if !(a.stage is .Open) { 0.24 } else if stars.len() <= 100 { 0.74 }
+                else { 0.42 + 0.32 * ((v.zoom - 0.2) / 0.8).clamp(0.0, 1.0) }
     if e.a == e.b {
         let r = a.radius + 3.0
         ring(mut p, v, Point { x: a.at.x + r, y: a.at.y - r * 0.65 }, r, c, if lit { 0.96 } else { alpha * 1.35 })
@@ -571,7 +574,7 @@ priv fn star_layer(s: Star) -> u64 {
     else if s.degree >= OVERVIEW_DEGREE { 1 } else { 0 }
 }
 
-priv fn paint_stars(mut p: Vec<u8>, v: View, stars: Vec<Star>, focus: u64, selected: u64, step: u64) {
+priv fn paint_stars(mut p: Vec<u8>, v: View, stars: Vec<Star>, focus: u64, selected: u64) {
     let visible = 0u64
     for s in stars { if s.radius > 0.0 && !s.dim { visible += 1 } }
     let dense = visible * 600 > v.w * v.h
@@ -581,20 +584,16 @@ priv fn paint_stars(mut p: Vec<u8>, v: View, stars: Vec<Star>, focus: u64, selec
         }
     }
     if selected != NONE { rare_ring(mut p, v, stars[selected]) }
-    if focus != NONE && focus != selected && focus != step { draw_star(mut p, v, stars[focus], false) }
-    if selected != NONE && selected != step { draw_star(mut p, v, stars[selected], false) }
-    if step != NONE { draw_star(mut p, v, stars[step], false) }
+    if focus != NONE && focus != selected { draw_star(mut p, v, stars[focus], false) }
+    if selected != NONE { draw_star(mut p, v, stars[selected], false) }
 }
 
 pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, active: Active, filter: Filter, time: f64) {
     sky(mut pixels, view)
-    let selected = if active.selected < pos.len() && filter.visible[active.selected] { active.selected } else { NONE }
-    let focus = lit_item(active, filter)
+    let pin = display_pin(active, filter)
+    let selected = if pin.selected < pos.len() && filter.visible[pin.selected] { pin.selected } else { NONE }
+    let focus = lit_item(pin, filter)
     let stars = constellation(pos, g, view, filter, focus, selected)
-    let step = if active.step < filter.path.len() && filter.visible[filter.path[active.step]] {
-        filter.path[active.step]
-    } else { NONE }
-    if step != NONE { stars[step].active = true }
     if focus != NONE && filter.path.is_empty() {
         spotlight(mut stars, focus)
         if view.zoom < 0.45 { mark_rare_ends(mut stars, focus) }
@@ -604,7 +603,7 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     }
     let discs = direct_discs(g, pos, view, filter, active, focus)
     paint_links(mut pixels, view, g.edges, stars, discs, filter, focus, time)
-    paint_stars(mut pixels, view, stars, focus, selected, step)
+    paint_stars(mut pixels, view, stars, focus, selected)
 }
 
 priv fn sky_coverage(mut p: Vec<u8>, v: View, x: u64, y: u64, coverage: f64) {

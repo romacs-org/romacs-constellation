@@ -249,17 +249,21 @@ test "zoom direct titles clear all six spokes including the pinned hub" {
     }
 }
 
-test "zoom search without a painted target leaves hover free to switch" {
+test "zooming past the search targets leaves hover free to switch" {
     let c = zoom_chart(false, Active { paused: true })
     c.positions[240].x = 1200.0
     c.positions[321].x = -1200.0
     let _ = interact(mut c, "focus", Input { index: 241 }, 5.0)
     for step in 1..65 { advance(mut c, 5.0 + step.to_f64()/60.0) }
     provide { LabelText } { draw_chart(mut c) }
+    assert c.camera.links.len() == 2
+    let _ = interact(mut c, "wheel", Input { x: 0.5, y: 0.5, delta: 6.0 }, 6.1)
+    for step in 1..65 { advance(mut c, 6.1 + step.to_f64()/60.0) }
+    provide { LabelText } { draw_chart(mut c) }
     assert c.camera.active.selected == 241 && c.camera.links.is_empty()
     let p = map_input(c, 242)
-    let _ = interact(mut c, "move", p, 6.2)
-    advance(mut c, 6.2)
+    let _ = interact(mut c, "move", p, 7.3)
+    advance(mut c, 7.3)
     assert c.camera.active.hover == 242
 }
 

@@ -195,7 +195,10 @@ priv fn marker_name(g: Catalog, i: u64) -> Readout {
     Readout { text: "$kind${g.names[i]}", attributes: "0 ${kind.len()} foreground $READOUT_ACTION" }
 }
 
+priv const GAP_PREFIX: str = "Link?"
+
 priv fn title_shape(l: LabelLayout, g: Catalog, item: LabelCandidate, width: i32) -> LabelRect needs { LabelText } {
+    if item.suggested { return label_shape(l, "$GAP_PREFIX   ${g.names[item.index]}", width) }
     if item.direction is .None { return label_shape(l, g.names[item.index], width) }
     label_shape(l, endpoint_name(g, item.index, item.direction), width)
 }

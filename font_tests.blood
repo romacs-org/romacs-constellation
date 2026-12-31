@@ -191,7 +191,7 @@ test "titles follow focus while pins and the traced path stay bright" {
     let cases: Vec<(Active, Vec<u64>)> = [
         (Active { selected: 0 }, [0, 1, 6]),
         (Active { hover: 4 }, [3, 4]),
-        (Active { selected: 0, hover: 4, start: 2 }, [0, 1, 2, 3, 4]),
+        (Active { selected: 0, hover: 4, start: 2 }, [0, 1, 2, 4]),
     ]
     for pair in cases {
         let (a, bright) = pair
@@ -731,7 +731,18 @@ test "overview titles preserve trace arrows clipped to the edge of the sky" {
         let p = sky.clone()
         provide { LabelText } { labels(mut p, g, pos, v, a, f) }
         assert sky[wing] == p[wing]
-        assert title_ink(p, v, 675, 110, 115, 145) > title_ink(sky, v, 675, 110, 115, 145) + 30
+        // The off-path hub is still named, but only bright on hover.
+        let letters = 0u64
+        for y in 110..255 {
+            for x in 675..790 {
+                let red = 4 * (v.w * y + x) + 2
+                if p[red].to_i32() - sky[red].to_i32() > 35 { letters += 1 }
+            }
+        }
+        assert letters > 30
+        let bright = title_ink(p, v, 675, 110, 115, 145)
+        let before = title_ink(sky, v, 675, 110, 115, 145)
+        if hover == NONE { assert bright <= before } else { assert bright > before + 30 }
         assert title_ink(p, v, 360, 212, 80, 48) > title_ink(sky, v, 360, 212, 80, 48) + 30
     }
 }

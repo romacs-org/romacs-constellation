@@ -249,10 +249,15 @@ priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect
         else if item.rank >= 4 { text_tint(b, 0.78, 0.91, 0.93, 0.96 * alpha) }
         else { text_tint(b, 0.64, 0.76, 0.82, 0.87 * alpha) }
     }
-    if !(item.direction is .None) { readout_attributes(l, direction_attributes(item.direction, book), b.palette.paper) }
+    if item.suggested {
+        let color = if b.palette.paper { "#6442a1" } else { "#d5baff" }
+        readout_attributes(l, "0 ${GAP_PREFIX.len()} foreground $color", b.palette.paper)
+    } else if !(item.direction is .None) {
+        readout_attributes(l, direction_attributes(item.direction, book), b.palette.paper)
+    }
     LabelText.at(c, x, y)
     LabelText.show(c, l)
-    if !(item.direction is .None) { LabelText.apply(l, 0) }
+    if item.suggested || !(item.direction is .None) { LabelText.apply(l, 0) }
 }
 
 priv fn label_gap(item: LabelCandidate, g: Catalog, v: View, f: Filter) -> i32 {
@@ -619,7 +624,7 @@ priv fn label_render(c: LabelContext, g: Catalog, v: View, f: Filter, active: Ac
     let compact = LabelText.font(c"Noto Sans Semi-Bold 12px")
     defer LabelText.free(compact)
     let brush = LabelBrush { c, l, normal, strong, compact, palette: v.palette }
-    let selection = label_scan(g, pos, v, active, f)
+    let selection = label_scan(g, pos, v, display_pin(active, f), f)
     label_layers(brush, g, v, f, active, selection, label_trace(g, pos, v, f), mut map)
 }
 

@@ -48,3 +48,11 @@ priv fn inspect_step(mut c: Controls, path: Vec<u64>, next: bool, now: f64) {
     c.camera = .Focus(path[step])
     c.frame = .Some(now)
 }
+
+// Paint the pin on the item RET will open. The readout and navigation still
+// use the original endpoints of the path.
+priv fn display_pin(a: Active, f: Filter) -> Active {
+    let shown = a
+    if a.step < f.path.len() && f.visible[f.path[a.step]] { shown.selected = f.path[a.step] }
+    shown
+}

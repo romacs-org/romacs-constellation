@@ -339,13 +339,28 @@ priv fn gesture_fit(v: View, pos: Vec<Point>, filter: Filter, route: bool = fals
     View { w: v.w, h: v.h, center, zoom: (0.82 * zx.min(zy)).clamp(GESTURE_MIN_ZOOM, 5.0) }
 }
 
+// Keep the searched note centered. Leave space for the names of its direct
+// neighbors above and below, even when a long link spans most of the view.
+priv fn focus_zoom(v: View, pos: Vec<Point>, f: Filter, i: u64) -> f64 {
+    let zoom = v.zoom.max(1.5)
+    if f.directions.is_empty() || f.degree[i] > ROUTE_LINKS { return zoom }
+    for j in 0..f.directions.len() {
+        if f.directions[j] is .None || !f.visible[j] { continue }
+        let dx = (pos[j].x - pos[i].x).abs()
+        let dy = (pos[j].y - pos[i].y).abs()
+        zoom = zoom.min(0.39 * v.w.to_f64() / dx.max(1.0))
+        zoom = zoom.min(0.37 * v.h.to_f64() / dy.max(1.0))
+    }
+    zoom.max(GESTURE_MIN_ZOOM)
+}
+
 priv fn gesture_goal(c: Controls, pos: Vec<Point>, filter: Filter) -> View {
     let v = c.view
     match c.camera {
         .Fit | .Refit => return gesture_fit(v, pos, filter),
         .Focus(i) if i < pos.len() && pos[i].x.is_finite() && pos[i].y.is_finite() => {
             v.center = pos[i]
-            v.zoom = v.zoom.max(1.5)
+            v.zoom = focus_zoom(v, pos, filter, i)
         },
         .Route if filter.path.len() >= 2 => return gesture_fit(v, pos, filter, true),
         .Route if c.active.selected < pos.len() => {

@@ -1,0 +1,58 @@
+namespace stars
+
+test "clarity: search centers the note and keeps both ends of a sparse chain reachable" {
+    let c = Chart {}
+    chart_init(mut c, ashina(), 1080, 720)
+    c.camera.active.paused = true
+    c.positions = [Point { x: 120.0, y: -210.0 }, Point {}, Point { x: -250.0, y: 306.0 },
+                   Point { x: 1800.0 }, Point { y: 1300.0 }]
+    let _ = interact(mut c, "focus", Input { index: 1 }, 0.0)
+    for i in 1..81 { advance(mut c, i.to_f64() / 60.0) }
+    provide { LabelText } { draw_chart(mut c) }
+    let v = c.camera.view
+    assert v.center.x == 0.0 && v.center.y == 0.0 && v.zoom > 0.8
+    for i in [0u64, 2] {
+        let p = screen_point(c.positions[i], v)
+        assert p.y >= 48.0 && p.y <= 672.0
+        let _ = link_input(c, i)
+    }
+}
+
+test "clarity: only the step RET will visit wears the selected ring" {
+    let g = ashina()
+    let pos: Vec<Point> = [Point { x: -600.0 }, Point {}, Point { x: 600.0 }, Point { y: 900.0 }, Point { y: 800.0 }]
+    let a = Active { selected: 2, start: 0, paused: true, step: 1 }
+    let p = strand_pixels(g, pos, STRAND_VIEW, a, project(g, a))
+    let current = strand_pixel(180, 94) + 1
+    let final = strand_pixel(300, 94) + 1
+    assert p[current].to_i32() > p[final].to_i32() + 55
+}
+
+test "clarity: resting links stand out even without hovering a small graph" {
+    let g = ashina()
+    let pos: Vec<Point> = [Point { x: -120.0 }, Point { x: 120.0 }, Point { x: 400.0 }, Point { x: 470.0 }, Point { x: 550.0 }]
+    for bg in [0u64, 0xeff1f5, 0x2d353b] {
+        let v = STRAND_VIEW
+        v.zoom = 1.0
+        v.palette = chart_palette(bg)
+        let pixels = strand_pixels(g, pos, v, Active {}, project(g, Active {}))
+        let empty = Vec.filled<u8>(pixels.len(), 0)
+        sky(mut empty, v)
+        let mid = strand_pixel(180, 100) + 1
+        assert (pixels[mid].to_i32() - empty[mid].to_i32()).abs() >= 40
+        assert pixels[mid + 4*v.w] == empty[mid + 4*v.w]
+    }
+}
+
+test "clarity: a suggested destination is distinct from a recorded trace and bystanders fade" {
+    let a = Active { selected: 2, start: 0, gap: true, paused: true }
+    let pos: Vec<Point> = [Point { x: -210.0 }, Point { y: -120.0 }, Point { x: 210.0 }, Point { x: 240.0, y: 120.0 }, Point { y: 160.0 }]
+    let c = names_chart(ashina(), pos, View { w: 920, h: 580 }, a)
+    let (question, hits) = provide { LabelText } { names_draw(c) }
+    c.camera.active.gap = false
+    let (trace, _) = provide { LabelText } { names_draw(c) }
+    assert hits.is_empty()
+    assert question[4*920*240..4*920*340] != trace[4*920*240..4*920*340]
+    let scan = names_scan(c)
+    for t in scan.titles { if t.index == 3 { assert t.dim } }
+}
