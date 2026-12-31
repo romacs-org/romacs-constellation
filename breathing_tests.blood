@@ -1,0 +1,88 @@
+namespace stars
+
+priv fn short_endpoint() -> EndpointPlan {
+    let item = LabelCandidate { x: 120, y: 120, direction: .Outgoing }
+    let rect = LabelRect { x: 60, y: 139, w: 120, h: 22 }
+    let title = LabelTitle { item, gap: 7, size: rect, ink: LabelRect {} }
+    let caption = Caption { rect, stem: marker_stem(item, 7, rect) }
+    let route = LabelRect { w: 240, h: 110 }
+    EndpointPlan { items: [Endpoint { title, caption }], routes: [route], fixed: [label_marker(item, 7)] }
+}
+
+test "a short endpoint leader extends past a settled group into empty space" {
+    let v = View { w: 240, h: 240 }
+    let area = Region { center: Point { y: 30.0 }, radius: 20.0 }
+    let next = space_endpoints(short_endpoint(), v, [], [], [area])
+    assert next.len() == 1
+    let choice = next[0].caption
+    assert choice.rect.y > 165 && choice.rect.y <= 190
+    assert choice.stem.h > 0 && choice.stem.w == 0
+}
+
+test "a short endpoint clear of the group keeps its original position" {
+    let v = View { w: 240, h: 240 }
+    let area = Region { center: Point { y: 90.0 }, radius: 16.0 }
+    let next = space_endpoints(short_endpoint(), v, [], [], [area])
+    assert next.len() == 1
+    assert next[0].caption.rect.x == 60 && next[0].caption.rect.y == 139
+}
+
+test "a settled group cannot evict the only available endpoint caption" {
+    let v = View { w: 240, h: 165, center: Point { y: -37.5 } }
+    let area = Region { center: Point { y: 30.0 }, radius: 20.0 }
+    let next = space_endpoints(short_endpoint(), v, [], [], [area])
+    assert next.len() == 1
+    assert next[0].caption.rect.x == 60 && next[0].caption.rect.y == 139
+}
+
+test "only occupied patches of the endpoint's own group displace a clear caption" {
+    let v = View { w: 240, h: 240 }
+    let area = Region { center: Point { y: 30.0 }, radius: 80.0 }
+    let sparse = short_endpoint()
+    sparse.items[0].owner = 0
+    let kept = space_endpoints(move sparse, v, [], [], [area])
+    assert kept[0].caption.rect.y == 139
+    let dense = short_endpoint()
+    dense.items[0].owner = 0
+    dense.field.occupied = Vec.filled(30 * 30, false)
+    for row in 17..20 {
+        for col in 8..22 { dense.field.occupied[row * 30 + col] = true }
+    }
+    let moved = space_endpoints(move dense, v, [], [], [area])
+    assert moved.len() == 1 && moved[0].caption.rect.y >= 162
+}
+
+priv fn stagger_between_titles(bottom: i32, routes: Vec<LabelRect>) -> Caption {
+    let plan = short_endpoint()
+    for r in routes { plan.routes.push(r) }
+    plan.fixed.push(LabelRect { y: 130, w: 19, h: 32 })
+    plan.fixed.push(LabelRect { x: 140, y: 130, w: 100, h: 75 })
+    let groups: Vec<PlannedLandmark> = []
+    for y in [111i32, bottom] {
+        let rect = LabelRect { x: 25, y, w: 75, h: 22 }
+        let caption = Caption { rect, stem: LabelRect {} }
+        groups.push(PlannedLandmark { item: LabelCandidate { index: 5 }, caption })
+    }
+    let next = space_endpoints(move plan, View { w: 240, h: 260 }, groups, [])
+    assert next.len() == 1
+    next[0].caption
+}
+
+test "a long endpoint leader shortens through a just-fitting gap between titles" {
+    let choice = stagger_between_titles(161, [])
+    assert choice.rect.y == 136
+    assert choice.rect.x >= 19 && choice.rect.x + choice.rect.w <= 140
+    assert choice.stem.h > 0 && choice.stem.h <= 10 && choice.stem.w == 0
+}
+
+test "a long endpoint leader stays when the gap is too small or crosses a route" {
+    assert stagger_between_titles(160, []).rect.y >= 189
+    let spoke = LabelRect { x: 80, y: 140, w: 4, h: 10 }
+    assert stagger_between_titles(161, [spoke]).rect.y >= 190
+}
+
+test "a modest endpoint leader keeps ordinary spacing even when a tighter gap fits" {
+    let choice = stagger_between_titles(196, [])
+    assert choice.rect.y >= 140 && choice.rect.y + choice.rect.h <= 189
+    assert choice.stem.h <= 2 * choice.rect.h
+}
