@@ -29,15 +29,15 @@ priv fn label_crowding(r: LabelRect, v: View, occupied: Vec<bool>) -> u64 {
 
 priv fn occupied_cells(r: LabelRect, v: View, occupied: Vec<bool>, pad: i32) -> u64 {
     if occupied.is_empty() { return 0 }
-    let pitch = (v.w + 7) / 8
-    let left = std.num.max(0i32, r.x - pad).to_u64() / 8
-    let top = std.num.max(0i32, r.y - pad).to_u64() / 8
-    let right = (std.num.min(v.w, (r.x + r.w + pad).to_u64()) + 7) / 8
-    let bottom = (std.num.min(v.h, (r.y + r.h + pad).to_u64()) + 7) / 8
+    let grid = cell_grid(v)
+    let left = (grid.x + std.num.max(0i32, r.x - pad).to_u64()) / 8
+    let top = (grid.y + std.num.max(0i32, r.y - pad).to_u64()) / 8
+    let right = (grid.x + std.num.min(v.w, (r.x + r.w + pad).to_u64()) + 7) / 8
+    let bottom = (grid.y + std.num.min(v.h, (r.y + r.h + pad).to_u64()) + 7) / 8
     let score = 0u64
     for y in top..bottom {
         for x in left..right {
-            if occupied[y * pitch + x] { score += 1 }
+            if occupied[y * grid.pitch + x] { score += 1 }
         }
     }
     score

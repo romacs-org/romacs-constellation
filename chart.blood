@@ -155,6 +155,14 @@ priv fn draw_chart(mut chart: Chart) needs { LabelText } {
     // A few pixels of residual camera motion can flip a caption across
     // its group. Fade in the final placements and their hit boxes together.
     let titles = v
+    if chart.camera.pan_origin is .Some(origin) && !chart.g.groups.id.is_empty() &&
+       a.depth == 0 && overview_scale(chart.positions.len(), v) {
+        let (x, gx) = pan_axis(origin.x, v.center.x, v.zoom)
+        let (y, gy) = pan_axis(origin.y, v.center.y, v.zoom)
+        titles.center = Point { x, y }
+        titles.grid_x = gx
+        titles.grid_y = gy
+    }
     if motion is .Refit && v.arrival > 0.0 && !chart.g.groups.id.is_empty() &&
        a.depth == 0 && a.hover == NONE && a.selected == NONE && a.start == NONE &&
        overview_scale(chart.positions.len(), v) {

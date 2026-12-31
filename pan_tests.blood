@@ -1,0 +1,66 @@
+namespace stars
+
+// A dot beside the top anchor must not push the title below its group
+// just because the camera moved one pixel.
+test "overview panning keeps an unoccluded title on the same side" {
+    for p in [Point { x: 305.0, y: -290.0 }, Point { y: -400.0 }] {
+        let c = clearance_chart()
+        c.g.groups.bridges = []
+        c.positions[10] = p
+        // Keep a marker in the partial cell at the far corner of each pan.
+        c.positions[11] = Point { x: 2695.0, y: 1495.0 }
+        c.positions[12] = Point { x: 2745.0, y: 1470.0 }
+        c.camera.active = Active { paused: true }
+        c.lens = project(c.g, c.camera.active)
+        provide { LabelText } { draw_chart(mut c) }
+        let rest = c.camera.captions.clone()
+        assert rest.len() == 2 && rest[0].index == 240
+        let v = c.camera.view
+        let t = 0.0
+        for start in [0i32, 5, 10] {
+            let at = Input { x: 0.1, y: 0.1 }
+            let _ = interact(mut c, "down", at, t)
+            for step in 5i32..13 {
+                let d = if start == 10 { -step } else { step }
+                let dx = if p.x == 0.0 { 0i32 } else { 1i32 }
+                let dy = 1 - dx
+                let to = Input { x: at.x + (d * dx).to_f64() / v.w.to_f64(),
+                                 y: at.y + (d * dy).to_f64() / v.h.to_f64() }
+                t += 0.04
+                let _ = interact(mut c, "move", to, t)
+                provide { LabelText } { draw_chart(mut c) }
+                let hits = c.camera.captions
+                assert hits.len() == 2 && hits[0].index == 240
+                assert hits[0].rect.x == rest[0].rect.x + (start + d) * dx
+                assert hits[0].rect.y == rest[0].rect.y + (start + d) * dy
+                if step == 5 && start != 10 {
+                    let _ = interact(mut c, "up", to, t)
+                    break
+                }
+            }
+        }
+    }
+}
+
+test "fractional drag positions cannot flip a title between whole pixels" {
+    for p in [Point { x: 290.0, y: -290.0 }, Point { y: -400.0 }] {
+        let c = clearance_chart()
+        c.g.groups.bridges = []
+        c.positions[10] = p
+        c.camera.active = Active { paused: true }
+        c.lens = project(c.g, c.camera.active)
+        provide { LabelText } { draw_chart(mut c) }
+        let rest = c.camera.captions[0].rect
+        let v = c.camera.view
+        let _ = interact(mut c, "down", Input { x: 0.1, y: 0.1 }, 0.0)
+        for step in 0..21 {
+            let d = 5.0 + step.to_f64() / 20.0
+            let to = Input { x: 0.1 + d / v.w.to_f64(), y: 0.1 + d / v.h.to_f64() }
+            let _ = interact(mut c, "move", to, d)
+            provide { LabelText } { draw_chart(mut c) }
+            let r = c.camera.captions[0].rect
+            assert (r.x - rest.x - 5).abs() <= 1
+            assert (r.y - rest.y - 5).abs() <= 1
+        }
+    }
+}
