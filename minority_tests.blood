@@ -1,0 +1,140 @@
+namespace stars
+
+// Spoke 1 runs right from the hub and comes first in the catalog, so any
+// later spoke could cover it. ALONE spokes go against the other ones.
+@derive(Copy)
+priv struct Crowd {
+    links: u64 = 121, alone: u64 = 1, outward: bool = true,
+    zoom: f64 = 1.0, depth: u64 = 0, start: u64 = NONE, both: u64 = NONE, reach: f64 = 300.0,
+}
+
+priv const CROWD_VIEW: View = View { w: 800, h: 800 }
+
+priv fn crowd_edges(c: Crowd) -> Vec<Edge> {
+    let back = if c.outward { Edge { a: 1, b: 0 } } else { Edge { a: 0, b: 1 } }
+    let edges: Vec<Edge> = if c.both == 0 { [back] } else { [] }
+    for i in 0..c.links {
+        edges.push(if (i < c.alone) == c.outward { Edge { a: 0, b: i + 1 } } else { Edge { a: i + 1, b: 0 } })
+    }
+    if c.both == 1 { edges.push(back) }
+    edges
+}
+
+// The same screen geometry at every zoom. Unlinked notes stay off screen.
+priv fn crowd(c: Crowd) -> Vec<u8> {
+    let v = CROWD_VIEW
+    v.zoom = c.zoom
+    let g = Catalog {
+        names: Vec.filled(400, "Note"), books: Vec.filled(400, false), edges: crowd_edges(c),
+        groups: Grouping { id: Vec.filled(400, 0), regions: [Region { size: 400, hue: 1, radius: 10.0 }] },
+    }
+    let pos = Vec.filled(400, Point { x: 9000.0 / c.zoom })
+    pos[0] = Point {}
+    for i in 0..c.links {
+        let angle = i.to_f64() * 6.283185 / c.links.to_f64()
+        pos[i + 1] = Point { x: c.reach / c.zoom * std.f64.cos(angle), y: c.reach / c.zoom * std.f64.sin(angle) }
+    }
+    let a = Active { selected: 0, start: c.start, depth: c.depth, paused: true }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut p, g, pos, v, a, project(g, a), 0.0)
+    p
+}
+
+priv fn crowd_ink(p: Vec<u8>, x: u64, y: u64) -> (u64, u64, u64) {
+    let i = 4 * (y * CROWD_VIEW.w + x)
+    (p[i + 2].to_u64(), p[i + 1].to_u64(), p[i].to_u64())
+}
+
+priv fn is_mint(p: Vec<u8>, x: u64, y: u64) -> bool {
+    let (r, g, b) = crowd_ink(p, x, y)
+    g > 170 && g > b && r < 130
+}
+
+priv fn is_sky(p: Vec<u8>, x: u64, y: u64) -> bool {
+    let (r, g, b) = crowd_ink(p, x, y)
+    b > 170 && b > g + 40 && r < 140
+}
+
+// Columns of a three-pixel wing below the shaft of spoke 1.
+priv fn wing(p: Vec<u8>, from: u64, to: u64, mint: bool) -> u64 {
+    let count = 0u64
+    for x in from..to {
+        if if mint { is_mint(p, x, 403) } else { is_sky(p, x, 403) } { count += 1 }
+    }
+    count
+}
+
+test "minority: one outgoing link among 120 incoming is bright mint at every zoom and in local view" {
+    for (zoom, depth) in [(0.2f64, 0u64), (1.0, 0), (2.5, 0), (1.0, 1)] {
+        let p = crowd(Crowd { zoom, depth })
+        for x in [480u64, 560, 640] { assert is_mint(p, x, 400) }
+        assert wing(p, 660, 700, true) > 0
+        assert wing(p, 405, 660, true) == 0
+    }
+}
+
+test "minority: one incoming link among 120 outgoing is bright sky blue with its head at the hub" {
+    for (zoom, depth) in [(0.2f64, 0u64), (1.0, 0), (2.5, 0), (1.0, 1)] {
+        let p = crowd(Crowd { outward: false, zoom, depth })
+        for x in [480u64, 560, 640] { assert is_sky(p, x, 400) }
+        assert wing(p, 410, 460, false) > 0
+        assert wing(p, 460, 680, false) == 0
+    }
+}
+
+test "minority: an outgoing link that leaves the frame keeps a full head at the edge" {
+    let p = crowd(Crowd { reach: 900.0 })
+    assert is_mint(p, 600, 400) && wing(p, 770, 800, true) > 0
+}
+
+test "minority: reversing the only outgoing link leaves no bright spoke" {
+    for (zoom, depth) in [(0.2f64, 0u64), (1.0, 0), (1.0, 1)] {
+        let p = crowd(Crowd { alone: 0, zoom, depth })
+        for x in [480u64, 560, 640] {
+            let (_, g, b) = crowd_ink(p, x, 400)
+            assert g < 120 && b > g && b < 150
+        }
+    }
+}
+
+test "minority: a pair that links both ways shows both heads whichever link comes first" {
+    let p = crowd(Crowd { both: 0 })
+    assert p == crowd(Crowd { both: 1 })
+    assert is_mint(p, 480, 400) && wing(p, 660, 700, true) > 0
+    let blue = 0u64
+    for x in 420..660 {
+        let (_, g, b) = crowd_ink(p, x, 402)
+        if b > 110 && b > g + 20 { blue += 1 }
+    }
+    assert blue > 0
+}
+
+test "minority: a trace keeps its violet link and stays the only bright one" {
+    let p = crowd(Crowd { start: 1 })
+    let (r, g, b) = crowd_ink(p, 560, 400)
+    assert r > 150 && b > 200 && g < r
+    let q = crowd(Crowd { start: 40 })
+    for x in [480u64, 560, 640] { assert !is_mint(q, x, 400) }
+}
+
+test "minority: a direction with many links keeps the ordinary crowd" {
+    for alone in [5u64, 16, 60] {
+        let p = crowd(Crowd { alone })
+        for x in [480u64, 560, 640] { assert !is_mint(p, x, 400) }
+    }
+}
+
+test "minority: only a few links against a crowd count as rare" {
+    for (spokes, alike, rare) in [(17u64, 1u64, true), (121, 1, true), (291, 4, true), (32, 4, true),
+                                  (16, 1, false), (17, 3, false), (31, 4, false), (291, 5, false), (121, 60, false)] {
+        let leaf = Star { at: Point {}, radius: 2.0, degree: 1, book: false, dim: false, active: false,
+                          selected: false, path: NONE, spokes: 1 }
+        let hub = leaf
+        hub.spokes = spokes
+        hub.incoming = spokes - alike
+        assert rare_link(hub, leaf) == rare
+        hub.incoming = alike
+        leaf.incoming = 0
+        assert rare_link(leaf, hub) == rare
+    }
+}

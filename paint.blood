@@ -266,11 +266,25 @@ priv fn path_stroke(mut p: Vec<u8>, v: View, path: Vec<Point>, c: Ink, alpha: f6
     }
 }
 
+@derive(Copy)
+priv enum LinkRole { Plain, Rare, Trail }
+
+priv const RARE_LINKS: u64 = 4
+priv const RARE_SHARE: u64 = 8
+
+// A hub with a crowd of links one way hides the few that go the other way.
+priv fn rare_link(a: Star, b: Star) -> bool {
+    let spokes = std.num.max(a.spokes, b.spokes)
+    let alike = if a.spokes > b.spokes { a.spokes - a.incoming } else { b.incoming }
+    spokes > CROWDED_SPOKES && alike <= RARE_LINKS && alike * RARE_SHARE <= spokes
+}
+
 // A trace is bold all the way and outranks the other links of its notes.
 // Otherwise only a few links can be bold at once.
-priv fn bold_link(a: Star, b: Star, trail: bool) -> bool {
+priv fn bold_link(a: Star, b: Star, role: LinkRole) -> bool {
+    if role is .Rare { return true }
     if a.stage is .Open { return false }
-    trail || (a.path == NONE && b.path == NONE && a.spokes <= CROWDED_SPOKES && b.spokes <= CROWDED_SPOKES)
+    role is .Trail || (a.path == NONE && b.path == NONE && a.spokes <= CROWDED_SPOKES && b.spokes <= CROWDED_SPOKES)
 }
 
 // Grow with the shaft so short links do not merge around the note.
@@ -279,7 +293,7 @@ priv fn bold_head(shaft: f64) -> f64 {
 }
 
 priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
-                  shaft: f64, crowded: bool, bold: bool, emphasis: f64) {
+                  shaft: f64, crowded: bool, bold: bool, rare: bool, emphasis: f64) {
     let room = (shaft - HEAD_SPACE).max(0.0)
     // A fixed fraction draws the shape of the viewport around a busy hub.
     // Vary it by direction so the heads stay still while panning.
@@ -288,7 +302,8 @@ priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
     } else { 0.4 }
     let offset = arrow_offset(v, b.at, u, end, room, fraction)
     // A head moved inside the frame may share a short stretch with another.
-    let limit = if crowded { 0.75 } else if bold && offset == end { bold_head(shaft) } else { 1.0 }
+    // A rare one keeps its size there, or its bold shaft would hide it.
+    let limit = if crowded { 0.75 } else if rare || (bold && offset == end) { bold_head(shaft) } else { 1.0 }
     let scale = (shaft / HEAD_LENGTH).min(limit)
     let alpha = emphasis * if crowded { 0.88 } else { 0.96 }
     let tip = Point { x: b.at.x - u.x * offset, y: b.at.y - u.y * offset }
@@ -301,10 +316,10 @@ priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
 }
 
 priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, trail: bool) {
-    arrow_along(mut p, v, a, b, [a.at, b.at], c, phase, trail)
+    arrow_along(mut p, v, a, b, [a.at, b.at], c, phase, if trail { .Trail } else { .Plain })
 }
 
-priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>, c: Ink, phase: f64, trail: bool) {
+priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>, c: Ink, phase: f64, role: LinkRole) {
     let len = path_length(path)
     if len == 0.0 { return }
     let start_gap = arrow_clearance(a, false)
@@ -312,14 +327,15 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
     let shaft = len - start_gap - end_gap
     let crowded_a = a.spokes > CROWDED_SPOKES
     let crowded_b = b.spokes > CROWDED_SPOKES
-    let bold = bold_link(a, b, trail)
+    let bold = bold_link(a, b, role)
+    let crowd = role is .Plain
     let inset_a = if shaft >= HEAD_SPACE && crowded_a { start_gap } else { 0.0 }
     let inset_b = if shaft >= HEAD_SPACE && crowded_b { end_gap } else { 0.0 }
     let u = path_heading(path, len, end_gap)
     let shape = path.clone()
     shape[0] = path_point(path, inset_a)
     shape[path.len() - 1] = Point { x: b.at.x - u.x * inset_b, y: b.at.y - u.y * inset_b }
-    let alpha = if trail || !(crowded_a || crowded_b) { 0.96 }
+    let alpha = if !crowd || !(crowded_a || crowded_b) { 0.96 }
                 else if a.group != std.u16.MAX { (1.8 / std.num.max(a.spokes, b.spokes).to_f64().sqrt()).min(0.50) }
                 else if crowded_b { 0.66 } else { 0.58 }
     path_stroke(mut p, v, shape, c, alpha, bold)
@@ -332,8 +348,8 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
     if has_head {
         // Each wing pair needs about six pixels of circumference at the tip.
         // A head can only move back along a straight shaft.
-        let crowded = !trail && path.len() == 2 && b.incoming.to_f64() > end_gap
-        arrowhead(mut p, v, b, u, c, end_gap, shaft, crowded, bold,
+        let crowded = crowd && path.len() == 2 && b.incoming.to_f64() > end_gap
+        arrowhead(mut p, v, b, u, c, end_gap, shaft, crowded, bold, role is .Rare,
                   if a.group == std.u16.MAX { 1.0 } else { (alpha * 2.0).clamp(0.56, 1.0) })
     }
     let start = marker_extent(a.radius, a.book).max(inset_a)
@@ -341,11 +357,11 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
     if stop - start < 6.0 || (has_head && bold && shaft < HEAD_SPACE + 6.0) { return }
     let t = phase - phase.floor()
     let at = path_point(path, start.lerp(stop, t))
-    let pulse = if a.group == std.u16.MAX || trail { 1.0 } else { alpha }
+    let pulse = if a.group == std.u16.MAX || !crowd { 1.0 } else { alpha }
     jewel(mut p, v, at, 1.85, false, tint(c, PEARL, 0.65), pulse * (6.0 * t * (1.0 - t)).min(1.0), 0.31, 0.0)
 }
 
-priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, discs: Vec<Disc>, e: Edge, direction: Direction, time: f64) {
+priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, discs: Vec<Disc>, e: Edge, direction: Direction, rare: bool, time: f64) {
     let a = stars[e.a]
     let b = stars[e.b]
     let trail = a.path != NONE && b.path != NONE && (a.path + 1 == b.path || b.path + 1 == a.path)
@@ -374,7 +390,8 @@ priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, discs: Vec<Disc>, e: 
     if lit {
         let shift = if trail { 0.0 } else { (a.at.x + b.at.y) * 0.003 }
         let path = if trail { arc_path(a.at, b.at, 0.0, 0.5) } else { direct_path(a.at, b.at, e, discs, v) }
-        arrow_along(mut p, v, a, b, path, c, time * 0.67 + shift, trail)
+        arrow_along(mut p, v, a, b, path, c, time * 0.67 + shift,
+                    if trail { .Trail } else if rare { .Rare } else { .Plain })
     } else {
         stroke(mut p, v, a.at, b.at, c, alpha)
     }
@@ -464,18 +481,40 @@ priv fn spotlight(mut stars: Vec<Star>, focus: u64) {
     }
 }
 
+priv fn link_direction(e: Edge, focus: u64) -> Direction {
+    if e.a == focus { .Outgoing } else if e.b == focus { .Incoming } else { .None }
+}
+
+priv fn joins(links: Vec<Edge>, e: Edge) -> bool {
+    for x in links { if (x.a == e.a && x.b == e.b) || (x.a == e.b && x.b == e.a) { return true } }
+    false
+}
+
+// The crowd must not cover a rare link. A link back between the same two
+// notes comes last, so that its thin arrow stays visible on the bold one.
 priv fn paint_links(mut p: Vec<u8>, v: View, edges: Vec<Edge>, stars: Vec<Star>, discs: Vec<Disc>, f: Filter,
                     focus: u64, bundle: bool, time: f64) {
+    let rare: Vec<Edge> = []
+    let back: Vec<Edge> = []
     for layer in 0..2 {
         for e in edges {
             if !f.visible[e.a] || !f.visible[e.b] { continue }
-            let direction: Direction = if e.a == focus { .Outgoing } else if e.b == focus { .Incoming } else { .None }
-            if layer == 0 && bundle && stars[e.a].group != stars[e.b].group { continue }
-            if (!(direction is .None) || (stars[e.a].path != NONE && stars[e.b].path != NONE)) == (layer == 1) {
-                connect(mut p, v, stars, discs, e, direction, time)
+            let a = stars[e.a]
+            let b = stars[e.b]
+            let direction = link_direction(e, focus)
+            let lit = !(direction is .None)
+            if layer == 0 && lit && f.path.is_empty() && e.a != e.b && rare_link(a, b) { rare.push(e) }
+            if layer == 0 && bundle && a.group != b.group { continue }
+            if (lit || (a.path != NONE && b.path != NONE)) != (layer == 1) { continue }
+            if lit && joins(rare, e) {
+                if !rare_link(a, b) { back.push(e) }
+                continue
             }
+            connect(mut p, v, stars, discs, e, direction, false, time)
         }
     }
+    for e in rare { connect(mut p, v, stars, discs, e, link_direction(e, focus), true, time) }
+    for e in back { connect(mut p, v, stars, discs, e, link_direction(e, focus), false, time) }
 }
 
 priv fn star_layer(s: Star) -> u64 {
