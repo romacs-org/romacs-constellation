@@ -1,10 +1,10 @@
 namespace stars
 
-// Pleiades at dawn and Heliacal rising at overview zoom, translated by whole pixels.
-priv fn short_link(v: View, selected: bool, reverse: bool, phase: f64) -> Vec<u8> {
-    let a = Star { at: Point { x: 15.16547, y: 15.59050 }, radius: star_radius(2, v.zoom), degree: 2,
+// Pleiades at dawn and Heliacal rising at overview zoom, with a horizontal pan.
+priv fn short_link(v: View, selected: bool, reverse: bool, phase: f64, pan: f64) -> Vec<u8> {
+    let a = Star { at: Point { x: 15.16547 + pan, y: 15.59050 }, radius: star_radius(2, v.zoom), degree: 2,
                    group: 7, stage: .Quiet, active: true, selected, book: false, dim: false, path: NONE }
-    let b = Star { at: Point { x: 44.57558, y: 18.85564 }, radius: star_radius(3, v.zoom), degree: 3,
+    let b = Star { at: Point { x: 44.57558 + pan, y: 18.85564 }, radius: star_radius(3, v.zoom), degree: 3,
                    group: 7, stage: .Endpoint, active: false, selected: false, book: false, dim: false, path: NONE }
     let p = Vec.filled<u8>(v.w * v.h * 4, 0)
     sky(mut p, v)
@@ -20,8 +20,8 @@ test "short arrows stay still when the bead would cross either head" {
         let v = View { w: 60, h: 36, zoom: 0.13636, palette: chart_palette(background) }
         for selected in [false, true] {
             for reverse in [false, true] {
-                let p = short_link(v, selected, reverse, 0.0)
-                assert p == short_link(v, selected, reverse, 0.762)
+                let p = short_link(v, selected, reverse, 0.0, 0.0)
+                assert p == short_link(v, selected, reverse, 0.762, 0.0)
             }
         }
     }
@@ -30,13 +30,13 @@ test "short arrows stay still when the bead would cross either head" {
 test "short arrows show both wings and leave space before the destination marker" {
     for background in [0u64, 0xeff1f5] {
         let v = View { w: 60, h: 36, zoom: 0.13636, palette: chart_palette(background) }
-        let p = short_link(v, true, false, 0.0)
+        let p = short_link(v, true, false, 0.0, 0.0)
         let gap = p[4 * (v.w * 18 + 40) + 1].to_i32()
         for (x, y) in [(34u64, 15u64), (33, 20), (38, 18), (44, 19)] {
             let ink = p[4 * (v.w * y + x) + 1].to_i32()
             assert if v.palette.paper { ink + 55 < gap } else { ink > gap + 55 }
         }
-        let back = short_link(v, true, true, 0.0)
+        let back = short_link(v, true, true, 0.0, 0.0)
         let wing = 4 * (v.w * 15 + 31) + 1
         let change = back[wing].to_i32() - p[wing].to_i32()
         assert if v.palette.paper { change < -55 } else { change > 55 }
@@ -61,5 +61,14 @@ test "short arrows keep the pulse only if clipping leaves no room for a head" {
         } else {
             assert q[4 * (20 * v.w + 16) + 2] > p[4 * (20 * v.w + 16) + 2]
         }
+    }
+}
+
+test "short arrows keep ink between the edge and a visible endpoint when extra clearance clips the tip" {
+    for background in [0u64, 0xeff1f5] {
+        let v = View { w: 60, h: 36, zoom: 0.13636, palette: chart_palette(background) }
+        let p = short_link(v, true, false, 0.0, -39.57558)
+        let ink = p[4 * (v.w * 18 + 1) + 1]
+        assert if v.palette.paper { ink < 140 } else { ink > 150 }
     }
 }

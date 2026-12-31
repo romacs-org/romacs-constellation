@@ -350,16 +350,15 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
     let bold = bold_link(a, b, role)
     let crowd = role is .Plain
     let short = len < 60.0
-    // End the stroke at the tip, leaving space for the endpoint glow and a reverse head.
-    let stop_at_tip = short && path.len() == 2 && b.stage is .Endpoint && on_screen(b.at, v, 0.0)
-    if stop_at_tip {
-        let extra = (shaft - 2.0 * HEAD_SPACE).clamp(0.0, 3.0)
-        end_gap += extra
-        shaft -= extra
-    }
+    let u = path_heading(path, len, end_gap)
+    // Reserve room for a reverse head. Trim only if the new tip still lands inside the frame.
+    let extra = (shaft - 2.0 * HEAD_SPACE).clamp(0.0, 3.0)
+    let gap = end_gap + extra
+    let stop_at_tip = short && path.len() == 2 && b.stage is .Endpoint && on_screen(b.at, v, 0.0) &&
+                      on_screen(Point { x: b.at.x - u.x * gap, y: b.at.y - u.y * gap }, v, -0.5)
+    if stop_at_tip { end_gap = gap; shaft -= extra }
     let inset_a = if shaft >= HEAD_SPACE && crowded_a { start_gap } else { 0.0 }
     let inset_b = if shaft >= HEAD_SPACE && (crowded_b || stop_at_tip) { end_gap } else { 0.0 }
-    let u = path_heading(path, len, end_gap)
     let shape = path.clone()
     shape[0] = path_point(path, inset_a)
     shape[path.len() - 1] = Point { x: b.at.x - u.x * inset_b, y: b.at.y - u.y * inset_b }
