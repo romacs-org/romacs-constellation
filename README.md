@@ -112,8 +112,9 @@ full graph.
 
 ## How it works
 
-The [Blood service](main.blood) computes the layout, finds paths, handles
-gestures and paints each frame on the CPU. It calls Pango and Cairo for text.
+The [Blood service](erythrocytes/service/main.blood) computes the layout, finds
+paths, handles gestures and paints each frame on the CPU. It calls Pango and
+Cairo for text.
 The [Elisp adapter](constellation-buffer.el) owns the buffer, completion, child
 lifetime and visits. Romacs displays the graph as a live surface inside the buffer.
 

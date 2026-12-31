@@ -8,7 +8,8 @@ toolchain and Romacs source. From the repository root, run these checks.
 blood check
 blood lint
 blood test --release
-romacs --batch -Q -L "$PWD" -l constellation.el -l data-tests.el -l buffer-tests.el \
+romacs --batch -Q -L "$PWD" -l constellation.el \
+  -l leukocytes/elisp/data-tests.el -l leukocytes/elisp/buffer-tests.el \
   --eval '(ert-run-tests-batch-and-exit "^constellation-")'
 ```
 
@@ -21,3 +22,20 @@ Keep graph logic and rendering in Blood. Keep Romacs integration in Elisp.
 Include a regression test for behavior changes. For a bug report, include the
 smallest reproduction you can make with the demo, the Blood version and the
 Romacs revision. Use synthetic data for screenshots and test fixtures.
+
+## Source layout
+
+[erythrocytes/](erythrocytes/) contains the Blood service. Its directories
+share the `stars` namespace and the root [package.blood](package.blood).
+
+| Directory | Responsibility |
+| --- | --- |
+| [graph/](erythrocytes/graph/) | Graph data, layout, paths and discovery |
+| [interaction/](erythrocytes/interaction/) | Input, selection, navigation and camera movement |
+| [rendering/](erythrocytes/rendering/) | Markers, links, routing and colors |
+| [labels/](erythrocytes/labels/) | Text measurement, caption placement, legend and status |
+| [service/](erythrocytes/service/) | Requests, sockets and shared frames |
+
+[leukocytes/](leukocytes/) mirrors those directories for `*_tests.blood`.
+The Romacs adapter stays at the repository root so one load path suffices.
+Its ERT tests live in [leukocytes/elisp/](leukocytes/elisp/).
