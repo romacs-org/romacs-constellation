@@ -285,6 +285,7 @@ priv struct LabelObstacles {
     rings: Vec<LabelRect> = [],
     preferred: Vec<LabelRect> = [],
     fixed_sides: bool = false,
+    direct: bool = false,
     markers: Vec<LabelRect>,
     groups: Vec<LabelRect>,
     occupied: Vec<bool>,
@@ -502,6 +503,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     let obstacles = label_obstacles(stack.items, stack.gaps, trace, inset, selection.occupied)
     obstacles.preferred = selection.routes
     obstacles.fixed_sides = selection.fixed_sides
+    obstacles.direct = selection.direct
     let plans = plan_landmarks(brush, g, v, stack.items, obstacles, stack.hubs)
     clear_landmarks(brush, g, mut plans, selection.outlines, v, obstacles, stack.hubs, move selection.rings)
     if v.traveling { plans = visible_landmarks(plans) }

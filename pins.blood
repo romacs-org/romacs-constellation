@@ -7,7 +7,8 @@ priv fn pin_ink(item: LabelCandidate, overview: bool) -> LabelCandidate {
     ink
 }
 
-// On an outward side the prefix must fit the resting title's footprint.
+// Try the resting footprint first. Only expand an outward plate for a
+// compact label, leaving its actual position to the pin placement pass.
 priv fn measure_pin(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
                     gap: i32) -> Option<LabelTitle> needs { LabelText } {
     let secondary = pin_ink(item, overview_scale(g.names.len(), v))
@@ -15,13 +16,15 @@ priv fn measure_pin(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
     let plain = item
     plain.direction = .None
     let .Some(base) = label_measure(b, g, v, plain, gap) else { return .None }
+    let normal_width = 0i32
     for brush in [b, compact_brush(b)] {
         let .Some(t) = label_measure(brush, g, v, secondary, gap) else { continue }
-        if LabelText.clipped(b.l) != 0 { continue }
-        if item.side != 0 {
-            if t.size.w > base.size.w || t.size.h > base.size.h { continue }
-            t.size = base.size
+        if item.side != 0 && t.size.w > base.size.w && t.size.w >= normal_width {
+            normal_width = t.size.w
+            continue
         }
+        if LabelText.clipped(b.l) != 0 { continue }
+        if item.side != 0 && t.size.w <= base.size.w && t.size.h <= base.size.h { t.size = base.size }
         t.item = item
         return .Some(t)
     }
@@ -116,7 +119,7 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
     }
     let positions = active_positions(titles, v, stack, avoid, obstacles)
     let overview = overview_scale(g.names.len(), v)
-    let zoom = g.names.len() > LARGE_GRAPH && !overview && !obstacles.fixed_sides && !obstacles.preferred.is_empty()
+    let zoom = obstacles.direct && !overview && !obstacles.fixed_sides && !obstacles.preferred.is_empty()
     if zoom { clear_pin_leaders(titles, v, stack.pins, avoid, obstacles, mut positions) }
     let placed: Vec<LabelRect> = []
     let hint = PinReadout.Standard

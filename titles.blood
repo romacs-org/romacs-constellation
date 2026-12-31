@@ -71,6 +71,7 @@ priv struct LabelSelection {
     active_obstacles: Vec<LabelRect> = [],
     routes: Vec<LabelRect> = [],
     fixed_sides: bool = false,
+    direct: bool = false,
     occupied: Vec<bool>,
 }
 
@@ -217,7 +218,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
                  focus < pos.len() && f.degree[focus] <= ROUTE_LINKS
     let pitch = (v.w + 7) / 8
     let occupied = if overview || mapped { Vec.filled(pitch * ((v.h + 7) / 8), false) } else { [] }
-    let selection = LabelSelection { occupied, routes: label_routes(g, pos, v, a, f) }
+    let selection = LabelSelection { occupied, direct, routes: label_routes(g, pos, v, a, f) }
     let grid = title_grid(v, a, mapped, overview)
     let active = (a.selected < pos.len() && f.visible[a.selected]) || (a.hover < pos.len() && f.visible[a.hover])
     let traced = if f.path.is_empty() { [] } else { Vec.filled(pos.len(), false) }

@@ -246,3 +246,71 @@ test "zoom search without a painted target leaves hover free to switch" {
     advance(mut c, 6.2)
     assert c.camera.active.hover == 242
 }
+
+test "zoom outward pin gives From and Both ways room beyond the resting footprint" {
+    let c = winds_chart()
+    c.camera.view = View { w: 1372, h: 845, zoom: 0.6874 }
+    c.camera.active = Active { browsing: 4, hover: 197, paused: true }
+    c.positions[197] = Point { x: -29.0, y: -75.0 }
+    c.positions[308] = Point { x: -260.0, y: -205.0 }
+    c.g.edges.push(Edge { a: 308, b: 197 })
+    for e in mut c.g.edges {
+        if e.a == 197 && e.b == 4 { e = Edge { a: 4, b: 197 } }
+    }
+    for both in [false, true] {
+        if both { c.g.edges.push(Edge { a: 197, b: 4 }) }
+        c.lens = project(c.g, c.camera.active)
+        provide { LabelText } { draw_chart(mut c) }
+        assert c.camera.links.len() == 6
+        let p = link_input(c, 4)
+        assert caption_at(c.camera, Point { x: p.x, y: p.y }) is .Some(.Link(hit)) && hit.source == 197
+        for link in c.camera.links {
+            if link.index != 4 { continue }
+            let (blue, green) = zoom_colors(c.pixels, c.camera.view, link.rect)
+            if both { assert green > 50 && blue == 0 }
+            else { assert blue > 10 && green == 0 }
+        }
+    }
+}
+
+priv fn reserved_pin(c: Chart, a: Active, extra: bool) -> Vec<u8> needs { LabelText } {
+    let f = project(c.g, a)
+    let v = c.camera.view
+    let selection = label_scan(c.g, c.positions, v, a, f)
+    if extra { selection.routes.push(LabelRect { x: 8, y: 8, w: 8, h: 8 }) }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let w = v.w.to_i32()
+    let surface = LabelText.image(mut pixels, 0, w, v.h.to_i32(), w*4)
+    defer LabelText.drop_surface(surface)
+    let ctx = LabelText.create(surface)
+    defer LabelText.destroy(ctx)
+    let l = label_layout(ctx)
+    defer LabelText.unref(l)
+    let font = LabelText.font(c"Noto Sans Semi-Bold 14px")
+    defer LabelText.free(font)
+    let brush = LabelBrush { c: ctx, l, normal: font, strong: font, compact: font }
+    let hits = LabelHits { source: lit_item(a, f) }
+    label_layers(brush, c.g, v, f, a, move selection, [], mut hits)
+    LabelText.flush(surface)
+    pixels
+}
+
+test "zoom non-direct reservations never change pin leaders on local or busy notes" {
+    let c = paths_chart(false)
+    c.camera.view.zoom = 1.0
+    c.positions[347] = Point {}
+    c.positions[241].y = 1200.0
+    provide { LabelText } {
+        for a in [Active { selected: 347, depth: 1 }, Active { selected: 347, depth: 1, hover: 320 },
+                  Active { selected: 347 }] {
+            if a.hover == 320 { c.positions[320] = Point { x: 220.0 } }
+            if a.depth == 0 {
+                for i in 350..363 { c.g.edges.push(Edge { a: i, b: 347 }) }
+            }
+            let rest = reserved_pin(c, a, false)
+            let extra = reserved_pin(c, a, true)
+            assert title_ink(rest, c.camera.view, 450, 240, 200, 120) > 40
+            for i in (4 * 1100 * 240)..(4 * 1100 * 360) { assert rest[i] == extra[i] }
+        }
+    }
+}
