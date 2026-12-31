@@ -44,14 +44,12 @@ priv fn compact_brush(b: LabelBrush) -> LabelBrush {
 // Try another anchor with the original type, then with the ordinary note
 // font. Move only if the new plate hides less than half as much of the route.
 priv fn clearer_title(plan: PlannedLandmark, small: LabelRect, v: View, fixed: Vec<LabelRect>,
-                      avoid: LabelObstacles, lost: u64, rings: Vec<LabelRect>) -> PlannedLandmark {
+                      avoid: LabelObstacles, lost: u64) -> PlannedLandmark {
     let result = plan
     let best = lost
     for compact in [false, true] {
         let size = if compact { small } else { plan.caption.rect }
         let .Some(choice) = region_caption(plan.item, size, v, fixed, avoid) else { continue }
-        // A move must leave this target available when any nearby marker lights up.
-        if !label_clear(choice.rect, rings) { continue }
         let hidden = hidden_length(choice.rect, avoid.bridges)
         if hidden < best && hidden * 2 < lost {
             best = hidden
@@ -65,9 +63,10 @@ priv fn clearer_title(plan: PlannedLandmark, small: LabelRect, v: View, fixed: V
 // Reconsider one obstructing plate at a time with all the others fixed.
 // A failed retry cannot displace another landmark or take away its target.
 priv fn clear_landmarks(b: LabelBrush, g: Catalog, mut plans: Vec<PlannedLandmark>, regions: Vec<Region>,
-                        v: View, avoid: LabelObstacles, hubs: Vec<LabelRect>, rings: Vec<LabelRect>) needs { LabelText } {
+                        v: View, avoid: LabelObstacles, hubs: Vec<LabelRect>, move rings: Vec<LabelRect>) needs { LabelText } {
     if plans.is_empty() || regions.is_empty() { return }
     let retry = avoid
+    retry.rings = rings
     retry.bridges = landmark_routes(g.groups.bridges, regions, v)
     if retry.bridges.is_empty() { return }
     for i in 0..plans.len() {
@@ -83,7 +82,7 @@ priv fn clear_landmarks(b: LabelBrush, g: Catalog, mut plans: Vec<PlannedLandmar
         let .Some(t) = label_measure(compact_brush(b), g, v, plans[i].item, 0) else { continue }
         // The small font needs one less pixel of padding on each side vertically.
         t.size.h -= 2
-        plans[i] = clearer_title(plans[i], t.size, v, fixed, retry, lost, rings)
+        plans[i] = clearer_title(plans[i], t.size, v, fixed, retry, lost)
     }
 }
 

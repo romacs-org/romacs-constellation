@@ -276,6 +276,7 @@ priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
 
 priv struct LabelObstacles {
     bridges: Vec<Vec<Point>> = [],
+    rings: Vec<LabelRect> = [],
     preferred: Vec<LabelRect> = [],
     fixed_sides: bool = false,
     markers: Vec<LabelRect>,
@@ -495,7 +496,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     obstacles.preferred = selection.routes
     obstacles.fixed_sides = fixed_sides(stack.items, active, f)
     let plans = plan_landmarks(brush, g, v, stack.items, obstacles, stack.hubs)
-    clear_landmarks(brush, g, mut plans, selection.outlines, v, obstacles, stack.hubs, selection.rings)
+    clear_landmarks(brush, g, mut plans, selection.outlines, v, obstacles, stack.hubs, move selection.rings)
     if v.traveling { plans = visible_landmarks(plans) }
     for plan in plans {
         avoid.push(pin_clearance(plan.caption.rect))
