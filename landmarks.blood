@@ -284,7 +284,10 @@ priv fn landmark_plate(b: LabelBrush, plan: PlannedLandmark, ink: LabelRect, hov
     LabelText.at(c, x, y + 1.0)
     plate_tint(b, 0.01, 0.035, 0.07, 0.94 * fade)
     LabelText.show(c, b.l)
-    label_color(b, item.tone, if hovered { fade } else { fade * item.opacity })
+    let opacity = if hovered { 1.0 } else if b.palette.paper && item.opacity < 1.0 {
+        item.opacity * 0.86
+    } else { item.opacity }
+    label_color(b, item.tone, fade * opacity)
     LabelText.at(c, x, y)
     LabelText.show(c, b.l)
     let tip = (r.x + r.w - 10).to_f64()
