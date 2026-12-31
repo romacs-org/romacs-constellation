@@ -4,9 +4,10 @@ namespace stars
 priv struct Ink { r: f64, g: f64, b: f64 }
 
 // The whole grouped map turns quiet while one note shows its links.
-// With only a few links, their far ends light up as well.
+// With only a few links, their far ends light up as well. At rest a few
+// connector notes stand out instead.
 @derive(Copy)
-priv enum Stage { Open, Quiet, Endpoint }
+priv enum Stage { Open, Connector, Quiet, Endpoint }
 
 @derive(Copy)
 priv struct Star {
@@ -427,7 +428,7 @@ priv fn star_opacity(s: Star, v: View, quiet: bool) -> f64 {
         return if !(s.stage is .Open) { 0.19 } else if s.group == std.u16.MAX { 0.25 } else if map { 0.31 } else { 0.48 }
     }
     if quiet && !s.book && s.degree < OVERVIEW_DEGREE { return 0.70 }
-    if map && !(s.stage is .Endpoint) && !s.book && !s.active && s.path == NONE {
+    if map && !(s.stage is .Connector) && !(s.stage is .Endpoint) && !s.book && !s.active && s.path == NONE {
         return 0.64 + 0.36 * (s.degree.to_f64() / 30.0).min(1.0)
     }
     1.0
@@ -438,7 +439,9 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
     let degree = s.degree.to_f64()
     let bright = (degree / 11.0).min(1.0)
     let hub = ((degree - 34.0) / 24.0).clamp(0.0, 1.0)
-    let core = tint(if s.book { AMBER } else { note_ink(s.hue) }, PEARL, 0.04 * bright + 0.14 * hub)
+    // A pale core marks a connector note. Its size and halo keep their meaning.
+    let pale = if s.stage is .Connector { 0.75 } else { 0.04 * bright + 0.14 * hub }
+    let core = tint(if s.book { AMBER } else { note_ink(s.hue) }, PEARL, pale)
     let outline = marker_outline(s.degree, v.zoom)
     // Most direct endpoints are tiny. Light them without changing their size.
     if s.stage is .Endpoint { jewel(mut p, v, s.at, s.radius + 1.5, s.book, core, 0.42, 0.55, 0.0) }
@@ -516,9 +519,9 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     // Give the landmark a double ring without reserving arrow space for a selection.
     if active.browsing < stars.len() { stars[active.browsing].selected = true }
     let quiet = active.browsing < stars.len() && focus == NONE && !bundle
-    paint_stars(mut pixels, view, stars, active.browsing, focus, selected, quiet)
     let resting = bundle && focus == NONE && active.browsing == NONE && filter.path.is_empty() && filter.related.is_empty()
-    if resting { paint_threads(mut pixels, view, stars, thread_notes(g, filter.degree)) }
+    if resting { for i in thread_notes(g, filter.degree) { stars[i].stage = .Connector } }
+    paint_stars(mut pixels, view, stars, active.browsing, focus, selected, quiet)
 }
 
 // Group rings belong only to landmark previews.
@@ -569,7 +572,13 @@ priv fn bridge_opacity(weight: u64, strongest: u64, emphasis: BridgeEmphasis, li
 }
 
 // Clear against the sky, yet under the 0.60 that a previewed link starts from.
-priv const PROMINENT_OPACITY: f64 = 0.48
+priv const PROMINENT_OPACITY: f64 = 0.58
+
+// The shortlist fades more gently than other links, but still by strength.
+priv fn prominent_opacity(weight: u64, strongest: u64) -> f64 {
+    PROMINENT_OPACITY * (weight.to_f64().ln() / strongest.to_f64().ln()).sqrt()
+}
+
 priv const PREVIEW_SPAN: f64 = 9.0
 
 // Markers keep a minimum size, so outlines overlap once the map is small.
@@ -640,8 +649,8 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmph
             preview_link(mut p, v, bridge_path(v, g.regions, discs, link), ink,
                          bridge_opacity(link.weight, strongest, emphasis, true))
         } else if is_prominent(link, shortlist) {
-            let faint = bridge_opacity(link.weight, strongest, emphasis, false)
-            let opacity = if emphasis is .Rest { faint.max(PROMINENT_OPACITY) } else { faint }
+            let opacity = if emphasis is .Rest { prominent_opacity(link.weight, strongest) }
+                          else { bridge_opacity(link.weight, strongest, emphasis, false) }
             path_stroke(mut p, v, bridge_path(v, g.regions, discs, link), ink, opacity, false)
         } else {
             resting_link(mut p, v, g, link, ink, bridge_opacity(link.weight, strongest, emphasis, false))

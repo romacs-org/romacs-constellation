@@ -42,6 +42,19 @@ test "every strong group link is clear at rest while the weakest stay faint" {
     assert weak > 0 && weak < 10
 }
 
+test "a pair of links on the shortlist stays well behind the strongest connection" {
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let g = Grouping { regions: [
+        Region { center: Point { x: -1000.0, y: -500.0 }, radius: 250.0 }, Region { center: Point { x: 1000.0, y: -500.0 }, radius: 250.0 },
+        Region { center: Point { x: -1000.0, y: 500.0 }, radius: 250.0 }, Region { center: Point { x: 1000.0, y: 500.0 }, radius: 250.0 }],
+        bridges: [Bridge { a: 0, b: 1, weight: 29 }, Bridge { a: 2, b: 3, weight: 2 }] }
+    let p = threads_canvas(v)
+    paint_bridges(mut p, v, g, .Rest)
+    let strong = visibility_peak(p, v, 400, 60, 1, 80).to_u64()
+    let pair = visibility_peak(p, v, 400, 280, 1, 80).to_u64()
+    assert pair > 10 && pair * 2 < strong
+}
+
 // Three notes of group 240 and one of group 320, far from everything else.
 priv fn threads_chart(edges: Vec<Edge>) -> Chart {
     let c = shared_hubs()
@@ -81,6 +94,23 @@ test "swapping one backlink moves the rest cue between notes of equal degree" {
     assert first[0] > second[0] + 60 && second[1] > first[1] + 60
     let plain = threads_paleness(threads_chart([]), Active {})
     assert first[3] > plain[3] + 60 && second[3] > plain[3] + 60
+}
+
+test "a Library hub still covers a connector note that overlaps it" {
+    let c = threads_chart([Edge { a: 321, b: 241 }])
+    let plain = threads_chart([Edge { a: 243, b: 241 }])
+    let v = c.camera.view
+    let at = 4 * (v.w * 200 + 160)
+    c.g.books[0] = true
+    plain.g.books[0] = true
+    c.positions[0] = Point { x: -1215.0 }
+    plain.positions[0] = Point { x: -1215.0 }
+    let covered = visibility_paint(c, c.positions, v, Active {})
+    let hub = visibility_paint(plain, plain.positions, v, Active {})
+    assert covered[at + 2].to_u64() > covered[at].to_u64() + 80
+    for k in 0..3 { assert covered[at + k] == hub[at + k] }
+    c.positions[0].x = -1500.0
+    assert threads_paleness(c, Active {})[0] > 160
 }
 
 test "a citation of a Library item gives neither end the note cue" {

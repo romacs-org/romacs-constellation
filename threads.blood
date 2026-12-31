@@ -79,13 +79,3 @@ priv fn thread_notes(g: Catalog, degree: Vec<u64>) -> Vec<u64> {
     }
     notes
 }
-
-// A pale core at the usual size. The rings stay reserved for the pointer and
-// the selection, and the wide glow for the ends of a highlighted link.
-priv fn paint_threads(mut p: Vec<u8>, v: View, stars: Vec<Star>, notes: Vec<u64>) {
-    for i in notes {
-        let s = stars[i]
-        if s.radius == 0.0 { continue }
-        jewel(mut p, v, s.at, s.radius, false, tint(note_ink(s.hue), PEARL, 0.75), 1.0, 0.0, marker_outline(s.degree, v.zoom))
-    }
-}
