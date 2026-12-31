@@ -94,3 +94,9 @@ test "a long endpoint leader stays when the gap is too small or crosses a route"
     let spoke = LabelRect { x: 80, y: 140, w: 4, h: 10 }
     assert stagger_between_titles(158, [spoke]).rect.y >= 186
 }
+
+test "a modest endpoint leader keeps ordinary spacing even when a tighter gap fits" {
+    let choice = stagger_between_titles(193, [])
+    assert choice.rect.y >= 140 && choice.rect.y + choice.rect.h <= 189
+    assert choice.stem.h <= 2 * choice.rect.h
+}

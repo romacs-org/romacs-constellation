@@ -43,7 +43,8 @@ test "on paper the unrelated hub title recedes while the two linked notes stay r
         let active = paper_heading(c, Active {})
         let quiet = paper_heading(c, c.camera.active)
         assert active > 550
-        assert quiet > 0 && quiet < active
+        assert quiet * 100 >= 39 * active
+        assert quiet * 100 <= 58 * active
         let v = c.camera.view
         v.palette = chart_palette(0xeff1f5)
         let pixels = Vec.filled<u8>(v.w * v.h * 4, 255)
