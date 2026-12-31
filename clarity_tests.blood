@@ -148,3 +148,19 @@ test "choosing a destination keeps the searched note's arrows and clickable name
     assert after[left] > 200 && after[left + 2] > after[left + 1]
     assert after[4 * (340 * 1000 + 630)] < 100
 }
+
+test "the trace prompt still avoids an incoming shaft across a lower corner" {
+    let v = View { w: 1200, h: 680, zoom: 1.0 }
+    let g = Catalog { names: ["Origin", "Left"], books: [false, false],
+                      edges: [Edge { a: 1, b: 0 }] }
+    let pos: Vec<Point> = [Point { x: 120.0, y: 306.0 }, Point { x: -660.0, y: 306.0 }]
+    for start in [NONE, 0] {
+        let a = Active { selected: 0, start }
+        let f = project(g, a)
+        let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+        provide { LabelText } { labels(mut pixels, g, pos, v, a, f) }
+        assert pixels[4 * (646 * v.w + 75) + 3] == 0
+        assert pixels[4 * (36 * v.w + 75) + 3] > 0
+        assert label_trace(g, pos, v, f).is_empty()
+    }
+}

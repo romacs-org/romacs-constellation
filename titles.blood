@@ -433,6 +433,7 @@ priv fn label_trace_gap(radius: f64, book: bool) -> i32 {
 }
 
 priv fn label_trace(g: Catalog, pos: Vec<Point>, v: View, f: Filter) -> Vec<LabelRect> {
+    if !has_trail(f) { return [] }
     let trace: Vec<LabelRect> = []
     for i in f.path {
         if !f.visible[i] { continue }
