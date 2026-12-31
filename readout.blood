@@ -113,7 +113,7 @@ priv fn Readout.path_detail(mut line: Readout, g: Catalog, a: Active, f: Filter)
     } else { line.route(g, f.path) }
 }
 
-priv fn trace_summary(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
+priv fn trace_summary(g: Catalog, a: Active, f: Filter, full: bool, pair: bool = true) -> Readout {
     let line = Readout {}
     if a.gap {
         line.scope("Possible link")
@@ -132,6 +132,7 @@ priv fn trace_summary(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
         if !f.visible[a.start] { line.scope("outside local view") }
         if !full { line.pause(a) }
         line.path_detail(g, a, f)
+        if full && stepping && a.gap && pair { line.route(g, f.path) }
         if full { line.action(if stepping { "[ ] step · RET visit · 0 clear" } else { "[ ] step · 0 clear" }) }
         else { return line }
     }
@@ -266,6 +267,10 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
         full.pause(a)
     }
     if place_readout(b, v, a, taken, trace, true, full, .Full) is .Some(r) { return .Some(r) }
+    if a.gap && !a.exhausted && a.step < f.path.len() {
+        let step = trace_summary(g, a, f, true, false)
+        if place_readout(b, v, a, taken, trace, true, step, .Full) is .Some(r) { return .Some(r) }
+    }
     if a.exhausted || a.start != NONE { return compact_trace(b, g, v, a, f, taken, trace) }
     let brief = scope_summary(g, a, f, false)
     let i = if a.hover < g.names.len() { a.hover } else { a.selected }

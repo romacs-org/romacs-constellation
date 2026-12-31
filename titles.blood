@@ -9,6 +9,9 @@ priv const TRAIL_RANK: u64 = 3 << 18
 priv const TRAIL_LEGS: u64 = 64
 
 @derive(Copy)
+priv enum Suggestion { None, Origin, Target }
+
+@derive(Copy)
 priv struct LabelCandidate {
     index: u64 = NONE,
     x: i32 = 0, y: i32 = 0,
@@ -18,7 +21,7 @@ priv struct LabelCandidate {
     clearance: i32 = 0,
     dim: bool = false,
     on_path: bool = false,
-    suggested: bool = false,
+    suggestion: Suggestion = .None,
     diagonal: bool = false,
     side: i32 = 0,
     fade: f64 = 1.0,
@@ -204,7 +207,8 @@ priv fn title_item(i: u64, at: Point, g: Catalog, a: Active, f: Filter, scope: T
         index: i, x: at.x.round().to_i32(), y: at.y.round().to_i32(), rank, pinned,
         backed: scope.large || rank >= HUB_RANK,
         on_path: order != NONE && !f.path.is_empty(),
-        suggested: a.gap && f.path.len() == 3 && i == f.path[2],
+        suggestion: if !a.gap || f.path.len() != 3 { .None } else if i == f.path[0] { .Origin }
+                    else if i == f.path[2] { .Target } else { .None },
         dim: scope.focus != NONE && !pinned && order == NONE && (!f.path.is_empty() || !f.nearby[i]),
         direction: if endpoint { f.directions[i] } else { .None },
     }

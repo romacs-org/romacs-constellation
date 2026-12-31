@@ -151,7 +151,8 @@ priv fn marker_line(b: LabelBrush, stem: LabelRect, linked_pin: bool = false) ne
     if stem.w == 0 && stem.h == 0 { return }
     let x = stem.x.to_f64() + 0.5
     let y = stem.y.to_f64() + 0.5
-    label_color(b, if linked_pin { 0.72 } else { 0.45 })
+    // Keep caption leaders distinct from mint outgoing links.
+    text_tint(b, 0.82, 0.85, 0.90, if linked_pin { 0.72 } else { 0.48 })
     if linked_pin { LabelText.cap(b.c, 1) }
     LabelText.weight(b.c, 1.0)
     LabelText.at(b.c, x, y)
@@ -195,10 +196,13 @@ priv fn marker_name(g: Catalog, i: u64) -> Readout {
     Readout { text: "$kind${g.names[i]}", attributes: "0 ${kind.len()} foreground $READOUT_ACTION" }
 }
 
-priv const GAP_PREFIX: str = "Link?"
+priv fn suggestion_prefix(role: Suggestion) -> str {
+    match role { .None => "", .Origin => "Start", .Target => "Link?" }
+}
 
 priv fn title_shape(l: LabelLayout, g: Catalog, item: LabelCandidate, width: i32) -> LabelRect needs { LabelText } {
-    if item.suggested { return label_shape(l, "$GAP_PREFIX   ${g.names[item.index]}", width) }
+    let prefix = suggestion_prefix(item.suggestion)
+    if !prefix.is_empty() { return label_shape(l, "$prefix   ${g.names[item.index]}", width) }
     if item.direction is .None { return label_shape(l, g.names[item.index], width) }
     label_shape(l, endpoint_name(g, item.index, item.direction), width)
 }
