@@ -1,0 +1,110 @@
+namespace stars
+
+priv fn uniform_paint(face: str, plan: PlannedLandmark, name: str, spare: i32, hovered: bool) -> (LabelRect, Vec<u8>) needs { LabelText } {
+    let p = Vec.filled<u8>(240 * 60 * 4, 0)
+    let surface = LabelText.image(mut p, 0, 240, 60, 960)
+    defer LabelText.drop_surface(surface)
+    let ctx = LabelText.create(surface)
+    defer LabelText.destroy(ctx)
+    let l = label_layout(ctx)
+    defer LabelText.unref(l)
+    let font = LabelText.font(if face == "compact" { c"Noto Sans Semi-Bold 12px" } else { c"Noto Sans Semi-Bold 13px" })
+    defer LabelText.free(font)
+    LabelText.select(l, font)
+    let b = LabelBrush { c: ctx, l, normal: font, strong: font, compact: font }
+    let ink = label_shape(l, name, 126)
+    let sized = plan
+    sized.compact = face == "compact"
+    sized.caption.rect.w = ink.w + spare
+    landmark_plate(b, sized, ink, hovered)
+    LabelText.flush(surface)
+    (sized.caption.rect, p)
+}
+
+// The empty columns before the name, before the chevron and after it.
+priv fn uniform_gaps(p: Vec<u8>, r: LabelRect, edge: i32) -> (i32, i32, i32) {
+    let v = View { w: 240, h: 60 }
+    // Compare with the flat row above the lettering, since pointing lights the plate.
+    let fill = visibility_peak(p, v, (r.x + r.h).to_u64(), (r.y + 3).to_u64(), 1, 1).to_i32()
+    let lit: Vec<i32> = []
+    for x in (r.x + edge)..(r.x + r.w - edge) {
+        if visibility_peak(p, v, x.to_u64(), (r.y + 6).to_u64(), 1, (r.h - 12).to_u64()).to_i32() > fill + 60 { lit.push(x) }
+    }
+    assert lit.len() > 8
+    let last = lit.len() - 1
+    let tip = last
+    while lit[tip] - lit[tip - 1] == 1 { tip -= 1 }
+    (lit[0] - r.x, lit[tip] - lit[tip - 1] - 1, r.x + r.w - 1 - lit[last])
+}
+
+test "group titles of every width keep the same gap before the chevron and even ends" {
+    let plan = PlannedLandmark { item: LabelCandidate { landmark: true, tone: 3 },
+                                 caption: Caption { rect: LabelRect { x: 20, y: 16, h: 23 }, stem: LabelRect {} } }
+    provide { LabelText } {
+        for name in ["Orbital mechanics", "Ελληνικά", "Tidal cycles", "Celestial maps · 2", "Optics"] {
+            // A full plate, a compact one and a compact one with its ends trimmed.
+            for (face, spare) in [("full", 32i32), ("compact", 28), ("compact", 20)] {
+                let (r, p) = uniform_paint(face, plan, name, spare, false)
+                let (left, gap, right) = uniform_gaps(p, r, 2)
+                assert gap >= 6 && gap <= 8
+                assert (left - right).abs() <= 2
+                assert left >= 4 && right >= 4
+            }
+        }
+    }
+}
+
+test "pointing at a group title leaves its name and chevron where they were" {
+    let plan = PlannedLandmark { item: LabelCandidate { landmark: true, tone: 3 },
+                                 caption: Caption { rect: LabelRect { x: 20, y: 16, h: 23 }, stem: LabelRect {} } }
+    provide { LabelText } {
+        for (face, spare) in [("full", 32i32), ("compact", 20)] {
+            let (r, rest) = uniform_paint(face, plan, "Orbital mechanics", spare, false)
+            let (_, over) = uniform_paint(face, plan, "Orbital mechanics", spare, true)
+            // Look past the rim, which lights up with the plate.
+            let (left, gap, right) = uniform_gaps(rest, r, 4)
+            let (lit_left, lit_gap, lit_right) = uniform_gaps(over, r, 4)
+            // The lit fill hides the faintest edge pixel and the chevron grows heavier.
+            for change in [lit_left - left, lit_gap - gap, lit_right - right] { assert change.abs() <= 1 }
+        }
+    }
+}
+
+priv fn uniform_stem(stem: LabelRect) -> Vec<u8> needs { LabelText } {
+    let c = clearance_chart()
+    c.g.names[240] = "Optics"
+    let v = View { w: 240, h: 100, zoom: 0.2 }
+    let p = Vec.filled<u8>(240 * 100 * 4, 0)
+    let surface = LabelText.image(mut p, 0, 240, 100, 960)
+    defer LabelText.drop_surface(surface)
+    let ctx = LabelText.create(surface)
+    defer LabelText.destroy(ctx)
+    let l = label_layout(ctx)
+    defer LabelText.unref(l)
+    let font = LabelText.font(c"Noto Sans Semi-Bold 13px")
+    defer LabelText.free(font)
+    let b = LabelBrush { c: ctx, l, normal: font, strong: font, compact: font }
+    let item = LabelCandidate { index: 240, landmark: true, tone: 3 }
+    let plan = PlannedLandmark { item, caption: Caption { rect: LabelRect { x: 100, y: 40, w: 74, h: 24 }, stem } }
+    let taken: Vec<LabelRect> = []
+    let map: Vec<Landmark> = []
+    draw_landmarks(b, c.g, v, [plan], [], NONE, [], [], mut taken, mut map)
+    LabelText.flush(surface)
+    assert map.len() == 1 && map[0].rect.x == 100 && map[0].rect.w == 74
+    p
+}
+
+test "a resting diagonal stem runs on to the rounded end of its title" {
+    let v = View { w: 240, h: 100 }
+    let p = provide { LabelText } { uniform_stem(LabelRect { x: 90, y: 74, w: 10, h: -10 }) }
+    // The line, the corner of the plate's box and the gap inside that corner.
+    for (x, y) in [(93u64, 69u64), (99, 63), (101, 61)] { assert visibility_peak(p, v, x, y, 2, 2) > 150 }
+}
+
+test "a straight stem keeps its place and length under the title" {
+    let v = View { w: 240, h: 100 }
+    let p = provide { LabelText } { uniform_stem(LabelRect { x: 137, y: 73, w: 0, h: -9 }) }
+    assert visibility_peak(p, v, 136, 66, 2, 6) > 150
+    assert visibility_peak(p, v, 130, 66, 5, 6) == 0 && visibility_peak(p, v, 139, 66, 5, 6) == 0
+    assert visibility_peak(p, v, 136, 74, 2, 4) == 0
+}

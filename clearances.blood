@@ -65,7 +65,7 @@ priv fn clearer_rim(rect: LabelRect, old: LabelRect, area: Region, v: View, fixe
     separation(rect, discs, owner) >= separation(old, discs, owner) + LEADER.to_f64()
 }
 
-// A compact plate still has eight pixels of spare chevron padding.
+// A compact plate can give up eight pixels of padding around its name and chevron.
 // Try each end at the chosen height and midway between the two inner anchors.
 priv fn space_ends(plan: PlannedLandmark, area: Region, v: View, fixed: Vec<LabelRect>,
                    avoid: LabelObstacles, discs: Vec<Disc>, owner: u64, budget: u64) -> Caption {
@@ -135,7 +135,7 @@ priv fn clear_landmarks(b: LabelBrush, g: Catalog, mut plans: Vec<PlannedLandmar
             fixed.push(stem_bounds(plans[j].caption.stem))
         }
         let .Some(t) = label_measure(compact_brush(b), g, v, plans[i].item, 0) else { continue }
-        // Keep the text centered and leave room for the chevron.
+        // The smaller face needs less padding around the name and chevron.
         t.size.w -= 4
         t.size.h -= 2
         let owner = g.groups.id[plans[i].item.index]
