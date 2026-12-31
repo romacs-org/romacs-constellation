@@ -45,6 +45,7 @@ priv fn check_navigation_shaft(c: Chart) needs { LabelText } {
     assert title_ink(pixels, v, to.x.to_u64() - 85, top, 170, 36) > 100
     for i in [347u64, 348, 355] {
         let other = navigation_chart(c.camera.active.depth)
+        other.camera.active = c.camera.active
         other.g.names[i] = "Different title"
         assert pixels != navigation_titles(other)
     }
@@ -56,6 +57,20 @@ test "spoke titles: 347 to 348 clears Ancient navigation 2 and 9 in focus" {
 
 test "spoke titles: the local pin leaves its rare outgoing shaft clear" {
     provide { LabelText } { check_navigation_shaft(navigation_chart(1)) }
+}
+
+test "spoke titles: only a visible trace takes priority over the rare local link" {
+    let c = navigation_chart(1)
+    let v = c.camera.view
+    c.camera.active.start = 355
+    let trace = project(c.g, c.camera.active)
+    assert trace.path.len() == 2
+    assert label_routes(c.g, c.positions, v, c.camera.active, trace).is_empty()
+    c.camera.active.start = 230
+    let limited = project(c.g, c.camera.active)
+    assert limited.path.is_empty() && !limited.visible[230]
+    provide { LabelText } { check_navigation_shaft(c) }
+    assert !label_routes(c.g, c.positions, v, c.camera.active, limited).is_empty()
 }
 
 test "spoke titles: reversing the sole outgoing or balancing 61 to 60 reserves nothing" {
@@ -87,9 +102,6 @@ test "spoke titles: only visible nonself links decide rarity, also for a hovered
     assert routes.len() == expected.len()
     assert !label_clear(LabelRect { x: 745, y: 349, w: 2, h: 2 }, routes)
     assert label_routes(c.g, c.positions, View { zoom: 0.3 }, a, f).is_empty()
-    a.start = 355
-    assert label_routes(c.g, c.positions, v, a, f).is_empty()
-    a.start = NONE
     f.visible[348] = false
     assert label_routes(c.g, c.positions, v, a, f).is_empty()
 }

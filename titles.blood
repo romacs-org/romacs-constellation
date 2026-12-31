@@ -335,15 +335,16 @@ priv fn rare_ends(edges: Vec<Edge>, focus: u64, f: Filter) -> Vec<u64> {
 priv fn label_routes(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> Vec<LabelRect> {
     let routes: Vec<LabelRect> = []
     let focus = lit_item(a, f)
-    if g.groups.id.is_empty() || a.start != NONE || focus == NONE { return routes }
+    if g.groups.id.is_empty() || focus == NONE { return routes }
     let start = screen_point(pos[focus], v)
     if f.degree[focus] > CROWDED_SPOKES && (a.depth != 0 || !overview_scale(pos.len(), v)) {
+        if !f.path.is_empty() { return routes }
         for i in rare_ends(g.edges, focus, f) {
             reserve_segment(mut routes, start, screen_point(pos[i], v), v)
         }
         return routes
     }
-    if a.depth != 0 || f.degree[focus] > ROUTE_LINKS { return routes }
+    if a.start != NONE || a.depth != 0 || f.degree[focus] > ROUTE_LINKS { return routes }
     let discs = direct_discs(g, pos, v, f, a, focus)
     for i in 0..pos.len() {
         if !f.visible[i] || !f.nearby[i] || i == focus { continue }
