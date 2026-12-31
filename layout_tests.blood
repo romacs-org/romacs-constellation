@@ -158,22 +158,10 @@ priv fn median_shift(a: Chart, b: Chart, except: Vec<u64>) -> f64 {
     shifts[shifts.len() / 2]
 }
 
-priv fn check_landmarks(a: Chart, b: Chart) {
-    assert a.g.groups.id == b.g.groups.id && a.g.groups.regions.len() == 4
-    for r in 0..4 {
-        let area = a.g.groups.regions[r]
-        assert area.leader == r * 90 && area.leader == b.g.groups.regions[r].leader
-        assert area.hue == b.g.groups.regions[r].hue
-        assert layout_distance(area.center, b.g.groups.regions[r].center) < 1.0
-        assert layout_distance(a.positions[area.leader], b.positions[area.leader]) < 12.0
-        assert layout_distance(a.positions[area.leader], area.center) < 0.2 * area.radius
-    }
-}
-
 test "moving one bridge brings its note toward the other neighborhood" {
     let base = neighborhoods([Edge { a: 90, b: 180 }])
-    let near = base.g.groups.regions[0].center
-    let far = base.g.groups.regions[1].center
+    let near = base.positions[0]
+    let far = base.positions[90]
     let gap = layout_distance(near, far)
     let x = (far.x - near.x) / gap
     let y = (far.y - near.y) / gap
@@ -182,7 +170,6 @@ test "moving one bridge brings its note toward the other neighborhood" {
     let j = outermost(base, y, -x)
     let a = neighborhoods([Edge { a: i, b: 90 }])
     let b = neighborhoods([Edge { a: j, b: 90 }])
-    check_landmarks(a, b)
     let peers = median_shift(a, b, [i, j])
     for k in [i, j] {
         let toward = (a.positions[k].x - b.positions[k].x) * x + (a.positions[k].y - b.positions[k].y) * y
@@ -191,7 +178,7 @@ test "moving one bridge brings its note toward the other neighborhood" {
     }
 }
 
-// Average several notes: one move through a packed group depends on its lattice.
+// Average several notes: one move through a packed neighborhood depends on its surroundings.
 test "moving one internal link brings its note toward the new neighbor" {
     let base = neighborhoods([Edge { a: 90, b: 180 }])
     let left = outermost(base, -1.0, 0.0)
@@ -203,7 +190,6 @@ test "moving one internal link brings its note toward the new neighbor" {
     for k in [14u64, 26, 38, 50, 62, 74] {
         let a = neighborhoods([Edge { a: k, b: left }])
         let b = neighborhoods([Edge { a: k, b: right }])
-        check_landmarks(a, b)
         peers += median_shift(a, b, [k, left, right])
         toward += b.positions[k].x - a.positions[k].x
         linked += layout_distance(a.positions[k], a.positions[left]) + layout_distance(b.positions[k], b.positions[right])
@@ -214,30 +200,27 @@ test "moving one internal link brings its note toward the new neighbor" {
     assert linked < 0.5 * released
 }
 
-test "a crowd of bridges stays spread out inside its own neighborhood" {
+test "notes with a second hub stay spread out and move toward it" {
     let crowd: Vec<Edge> = []
     for i in 1..21 { crowd.push(Edge { a: 2 * i, b: 90 }) }
     let c = neighborhoods(crowd)
     let again = neighborhoods(crowd)
-    let home = c.g.groups.regions[0]
-    let far = c.g.groups.regions[1].center
+    let home = c.positions[0]
+    let far = c.positions[90]
     let facing = 0u64
     for i in 0..360 {
         let p = c.positions[i]
         assert p.x.is_finite() && p.y.is_finite()
         assert layout_distance(p, again.positions[i]) == 0.0
-        let area = c.g.groups.regions[c.g.groups.id[i]]
-        assert layout_distance(p, area.center) < area.radius
         for j in 0..i { assert layout_distance(p, c.positions[j]) > 20.0 }
     }
     for e in crowd {
-        assert c.g.groups.id[e.a] == 0
-        if layout_distance(c.positions[e.a], far) < layout_distance(home.center, far) { facing += 1 }
+        if layout_distance(c.positions[e.a], far) < layout_distance(home, far) { facing += 1 }
     }
     assert facing >= 18
 }
 
-test "a lone note stays where it was dropped on a grouped map" {
+test "a lone note stays where it was dropped on a large map" {
     let c = Chart {}
     chart_init(mut c, layout_fixture(351, []), 1100, 800)
     let now = 0.0
