@@ -313,28 +313,6 @@ priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLan
     }
 }
 
-priv fn item_links(links: str, book: bool) -> str {
-    if book { "$links on this source" } else { "$links on this note" }
-}
-
-priv fn linked_groups(f: Filter) -> str {
-    let count = 0u64
-    for related in f.related { if related { count += 1 } }
-    // The preview includes its own group.
-    if count <= 1 { "No linked groups" }
-    else if count == 2 { "1 linked group" }
-    else { "${count - 1} linked groups" }
-}
-
-priv fn group_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
-    let area = g.groups.regions[g.groups.id[a.landmark]]
-    let status = linked_groups(f)
-    if full {
-        status = "Group ${g.names[area.leader]} | ${item_count(area.size)} | $status | Click to zoom"
-    }
-    if a.paused { "$status | Paused" } else { status }
-}
-
 priv fn marker_preview(g: Catalog, a: Active, v: View) -> bool {
     !g.groups.id.is_empty() && overview_scale(g.names.len(), v) &&
         a.hover < g.names.len() && a.start == NONE && a.depth == 0
@@ -343,43 +321,6 @@ priv fn marker_preview(g: Catalog, a: Active, v: View) -> bool {
 priv fn marker_name(g: Catalog, i: u64) -> str {
     let kind = if g.books[i] { "Library" } else { "Note" }
     "$kind   ${g.names[i]}"
-}
-
-priv fn marker_directions(f: Filter, i: u64) -> str {
-    "${f.incoming} in | ${f.degree[i] - f.incoming} out"
-}
-
-priv fn marker_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
-    let title = if full { marker_name(g, a.hover) } else if g.books[a.hover] { "Library" } else { "Note" }
-    let n = f.degree[a.hover]
-    let links = if n == 1 { "1 link" } else { "$n links" }
-    let pause = if a.paused { "   |   Paused" } else { "" }
-    "$title   |   $links   |   ${marker_directions(f, a.hover)}$pause"
-}
-
-priv fn titled_counts(g: Catalog, i: u64, f: Filter) -> str {
-    let source = if g.books[i] { "Library   |   " } else { "" }
-    "$source${marker_directions(f, i)}"
-}
-
-priv fn marker_context(g: Catalog, a: Active, f: Filter, hint: PinReadout) -> str {
-    let area = g.groups.regions[g.groups.id[a.hover]]
-    let group = "Group   ${g.names[area.leader]}"
-    let pause = if a.paused { "   |   Paused" } else { "" }
-    let action = "   |   Click to select$pause"
-    if hint is .Hint {
-        return if area.leader == a.hover { "Click to select$pause" } else { "$group$action" }
-    }
-    let item = if hint is .Titled { titled_counts(g, a.hover, f) }
-               else { "${marker_name(g, a.hover)}   |   ${marker_directions(f, a.hover)}" }
-    if area.leader == a.hover { "$item$action" } else { "$item   |   $group$action" }
-}
-
-priv fn marker_brief(g: Catalog, a: Active, f: Filter, hint: PinReadout, v: View) -> str {
-    let pause = if a.paused { "   |   Paused" } else { "" }
-    if hint is .Hint { return "Click to select$pause" }
-    let action = if v.w >= 900 { "   |   Click to select" } else { "" }
-    "${titled_counts(g, a.hover, f)}$action$pause"
 }
 
 priv fn title_shape(l: LabelLayout, g: Catalog, item: LabelCandidate, width: i32) -> LabelRect needs { LabelText } {

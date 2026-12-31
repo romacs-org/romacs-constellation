@@ -66,8 +66,8 @@ test "direction counts survive zoom and compact fallback with another selection"
         let c = paths_chart(reverse)
         let f = project(c.g, a)
         for full in [true, false] {
-            let text = scope_summary(c.g, a, f, full)
-            let counts = if reverse { "0 in | 2 out" } else { "1 in | 1 out" }
+            let text = scope_summary(c.g, a, f, full).text
+            let counts = if reverse { "0 in · 2 out" } else { "1 in · 1 out" }
             assert text.contains(counts)
             assert text.contains("80 items")
             if full { assert text.contains("Group System 240") && text.contains("System 241") }
@@ -107,7 +107,7 @@ test "mixed hub with 121 grouped links keeps blue inward wings and mint outward 
     assert p[outgoing+1] > 120 && p[outgoing+1] > p[outgoing]
 }
 
-priv fn expected_footer(v: View, a: Active, text: str) -> Vec<u8> needs { LabelText } {
+priv fn expected_footer(v: View, a: Active, line: Readout) -> Vec<u8> needs { LabelText } {
     let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
     let w = v.w.to_i32()
     let surface = LabelText.image(mut pixels, 0, w, v.h.to_i32(), w * 4)
@@ -119,7 +119,8 @@ priv fn expected_footer(v: View, a: Active, text: str) -> Vec<u8> needs { LabelT
     let font = LabelText.font(c"Noto Sans Semi-Bold 13px")
     defer LabelText.free(font)
     let brush = LabelBrush { c: ctx, l, normal: font, strong: font, compact: font }
-    assert place_readout(brush, v, a, [], [], true, text, .Full).is_some()
+    assert place_readout(brush, v, a, [], [], true, line, .Full).is_some()
+    assert LabelText.clipped(l) == 0
     LabelText.flush(surface)
     pixels
 }
@@ -141,8 +142,11 @@ test "paused detail paints the outgoing digit and drops group size only on overf
             for w in [360u64, 440] {
                 let v = View { w, h: 240, zoom: 1.5 }
                 let actual = title_pixels(g, pos, v, a, f)
-                let size = if w == 360 { "" } else { " | 257 items" }
-                let expected = expected_footer(v, a, "0 Overview | 120 in | $out out$size | Paused")
+                let size = if w == 360 { "" } else { " / 257 items" }
+                let expected = expected_footer(v, a, Readout {
+                    text: "Overview / 120 in · $out out$size / Paused", key: true,
+                    attributes: "11 17 foreground #82caff\n21 26 foreground #70f4d0",
+                })
                 let start = 4 * w * 192
                 let end = 4 * w * 224
                 assert actual[start..end] == expected[start..end]
