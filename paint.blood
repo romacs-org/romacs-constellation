@@ -548,10 +548,11 @@ priv fn paint_links(mut p: Vec<u8>, v: View, edges: Vec<Edge>, stars: Vec<Star>,
     for e in back { connect(mut p, v, stars, discs, e, link_direction(e, focus), false, time) }
 }
 
-// A faded ring goes below everything the focus lights. No other marker moves.
+// A faded ring, even a hub's, goes below everything the focus lights. No other
+// marker moves.
 priv fn star_layer(s: Star) -> u64 {
-    if s.path != NONE || s.stage is .Endpoint { 3 } else if s.degree >= OVERVIEW_DEGREE { 2 }
-    else if s.stage is .Connector && s.dim { 0 } else { 1 }
+    if s.path != NONE || s.stage is .Endpoint { 3 } else if s.stage is .Connector && s.dim { 0 }
+    else if s.degree >= OVERVIEW_DEGREE { 2 } else { 1 }
 }
 
 priv fn paint_stars(mut p: Vec<u8>, v: View, stars: Vec<Star>, browsing: u64, focus: u64, selected: u64, quiet: bool) {
