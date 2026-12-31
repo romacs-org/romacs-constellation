@@ -32,43 +32,54 @@ priv fn region_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Ve
     fit_caption(item, size, v, taken, avoid, item.cluster)
 }
 
+priv fn caption_left(item: LabelCandidate, size: LabelRect, dx: i32, i: u64, v: View) -> i32 {
+    let x = item.x + dx - if dx == 0 { size.w/2 } else if dx < 0 { size.w } else { 0 }
+    if i < 8 || i >= 16 { return x }
+    // A landmark retry may tuck the plate just past the group centerline.
+    let inset = if i < 12 { 12 } else if item.pinned { 1 } else { -8 }
+    let shift = size.w / 2 - inset
+    x += if i % 4 < 2 { -shift } else { shift }
+    if item.pinned && size.w + 24 <= v.w.to_i32() {
+        let left = std.num.clamp(x, 12, v.w.to_i32() - size.w - 12)
+        if left + 10 <= item.x && item.x <= left + size.w - 10 { return left }
+    }
+    x
+}
+
 priv fn fit_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Vec<LabelRect>,
                     avoid: LabelObstacles, gap: i32) -> Option<Caption> {
     let best: Option<Caption> = .None
     let low = std.u64.MAX
     let radius = item.cluster
-    for extra in [9i32, 21, 33, 48, 60, 72, 84, 96] {
+    let retry = !avoid.bridges.is_empty()
+    let outer = if retry { std.num.min(33, size.h + 2) } else { 33 }
+    for extra in [9i32, 21, outer, 48, 60, 72, 84, 96] {
         if extra > 33 && !item.pinned { break }
         let d = radius + extra
         let side = d * 7 / 10
         let directions = [(0i32, -d), (0, d), (-d, 0), (d, 0),
                           (-side, -side), (side, -side), (-side, side), (side, side)]
         let stagger = !(item.direction is .None) && avoid.occupied.is_empty()
-        let attempts = if stagger { 20u64 } else if item.pinned { 16u64 } else { 12u64 }
+        let attempts = if stagger { 20u64 } else if item.pinned || retry { 16u64 } else { 12u64 }
         for i in 0..attempts {
             // Stagger the plate above or below a neighboring horizontal leader.
             let (dx, dy) = if i >= 16 { [(-d, -6i32), (d, -6), (-d, 6), (d, 6)][i - 16] }
                            else { directions[if i < 8 { i } else { i % 2 }] }
-            let x = item.x + dx - if dx == 0 { size.w/2 } else if dx < 0 { size.w } else { 0 }
-            if i >= 8 && i < 16 {
-                let shift = size.w / 2 - if i < 12 { 12 } else { 1 }
-                x += if i % 4 < 2 { -shift } else { shift }
-                if item.pinned && size.w + 24 <= v.w.to_i32() {
-                    let left = std.num.clamp(x, 12, v.w.to_i32() - size.w - 12)
-                    if left + 10 <= item.x && item.x <= left + size.w - 10 { x = left }
-                }
-            }
+            let x = caption_left(item, size, dx, i, v)
             let y = item.y + dy - if dy == 0 { size.h/2 } else if dy < 0 { size.h } else { 0 }
             let rect = LabelRect { x, y, w: size.w, h: size.h }
             if !label_inside(rect, v, avoid.inset) || !label_clear(rect, taken) ||
                !label_clear(rect, avoid.markers) || !region_clear(rect, avoid.groups, item) { continue }
             if item.pinned && !label_clear(rect, avoid.preferred) { continue }
             let stem = if item.pinned { marker_stem(item, gap, rect) }
+                       else if i >= 12 { rim_stem(Point { x: item.x.to_f64(), y: item.y.to_f64() }, radius.to_f64(), rect) }
                        else { LabelRect { x: item.x + dx * radius / d, y: item.y + dy * radius / d,
                                           w: dx * extra / d, h: dy * extra / d } }
             let .Some(spacing) = stem_penalty(stem, item, v, avoid, taken) else { continue }
             let .Some(cost) = caption_penalty(rect, item, v, avoid, i) else { continue }
             let score = i + extra.to_u64() + cost + spacing
+            if score >= low { continue }
+            if retry { score += 3 * hidden_length(rect, avoid.bridges) }
             if score < low {
                 low = score
                 best = .Some(Caption { rect, stem })
@@ -106,7 +117,7 @@ priv fn caption_penalty(rect: LabelRect, item: LabelCandidate, v: View, avoid: L
 }
 
 priv struct PlannedLandmark {
-    item: LabelCandidate, caption: Caption,
+    item: LabelCandidate, caption: Caption, compact: bool = false,
 }
 
 // The clickable map depends on the camera and the groups. Tooltip placement
@@ -227,8 +238,10 @@ priv fn nearby_caption(t: LabelTitle, v: View, avoid: Vec<LabelRect>, obstacles:
 
 // Only the stem follows the settled notes. The plate and its target stay fixed.
 priv fn outline_stem(area: Region, v: View, rect: LabelRect) -> LabelRect {
-    let center = group_center(area, v)
-    let rim = area.radius * v.zoom * GROUP_RIM
+    rim_stem(group_center(area, v), area.radius * v.zoom * GROUP_RIM, rect)
+}
+
+priv fn rim_stem(center: Point, rim: f64, rect: LabelRect) -> LabelRect {
     let cap = rect.h / 2
     let x = center.x.clamp((rect.x + cap).to_f64(), (rect.x + rect.w - cap).to_f64())
     let dx = x - center.x
@@ -250,7 +263,8 @@ priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLan
         let line = if !outlines.is_empty() && !item.dim { outline_stem(outlines[g.groups.id[item.index]], v, rect) }
                    else { plan.caption.stem }
         if !label_clear(rect, taken) { continue }
-        let .Some(t) = label_measure(b, g, v, item, 0) else { continue }
+        let brush = if plan.compact { compact_brush(b) } else { b }
+        let .Some(t) = label_measure(brush, g, v, item, 0) else { continue }
         let stem = stem_bounds(line)
         if (line.w != 0 || line.h != 0) && label_clear(stem, taken) && label_clear(stem, margins) { landmark_line(b, item, line) }
         label_draw(b.c, b.l, item, rect, t.ink, g.books[item.index])

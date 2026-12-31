@@ -257,7 +257,7 @@ priv fn finish_titles(move selection: LabelSelection, grid: TitleGrid, g: Catalo
     let mapped = !g.groups.id.is_empty()
     let titles = label_shortlist(selection.titles, grid.cells, f, label_density(v, overview, grid.visible), grid.pins)
     if overview && mapped {
-        if group_preview(f, a, v) { selection.outlines = settled_regions(g, pos, f.degree, v.zoom) }
+        selection.outlines = settled_regions(g, pos, f.degree, v.zoom)
         let direct = if f.directions.is_empty() { [] } else { Vec.filled(g.groups.regions.len(), false) }
         if !direct.is_empty() {
             for i in 0..pos.len() {
