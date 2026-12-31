@@ -103,15 +103,21 @@ priv fn draw_trees(tree: Tree) -> Vec<Point> {
     let branches = measure_branches(tree)
     let pos = Vec.filled(tree.order.len(), Point {})
     let placed = Vec.filled<u64>(pos.len(), 0)
+    // Count from each root, so loose notes elsewhere never turn a spiral.
+    let ordinal = Vec.filled<u64>(pos.len(), 0)
+    let next: u64 = 0
     for i in tree.order {
         let p = tree.parent[i]
+        if p == i { next = 0 }
+        ordinal[i] = next
+        next += 1
         if p == i { continue }
         let b = branches[p]
         let leaf = branches[i].children == 0
         let offset = Point {}
         if leaf && b.leaves > FEW_LEAVES {
             placed[p] += 1
-            offset = spiral_offset(LEAF_PITCH * (placed[p] + 1).to_f64().sqrt(), placed[p] + p)
+            offset = spiral_offset(LEAF_PITCH * (placed[p] + 1).to_f64().sqrt(), placed[p] + ordinal[p])
         } else {
             let total = b.tips + if b.leaves > FEW_LEAVES { 0.0 } else { b.leaves.to_f64() }
             let width = b.width * if leaf { 1.0 } else { branch_share(branches[i]) } / total
