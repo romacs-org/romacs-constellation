@@ -529,7 +529,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     if active.browsing != NONE {
         if status is .Some(plate) {
             let lanes = if obstacles.preferred.is_empty() { trace } else { obstacles.preferred }
-            if legend_draw(brush, v, plate, taken, lanes, true) is .Some(r) { taken.push(r) }
+            if legend_draw(brush, v, plate, taken, lanes, true, !browsed_notes(g, f.degree, active).is_empty()) is .Some(r) { taken.push(r) }
         }
         for marker in stack.hubs { taken.push(marker) }
     }

@@ -1,0 +1,132 @@
+namespace stars
+
+// Group 0 of forty notes fills a zoomed view, one note to a cell. Note 0 is
+// its hub. The other groups stand far off to the right.
+priv fn samples_view() -> View { View { w: 1250, h: 420, zoom: 0.7 } }
+
+priv fn samples_cell(i: u64) -> Point { Point { x: 120.0 + 100.0 * (i % 10).to_f64(), y: 60.0 + 80.0 * (i / 10).to_f64() } }
+
+priv fn samples_places(v: View) -> Vec<Point> {
+    Vec.from_fn(400) { i =>
+        let at = if i < 40 { samples_cell(i) } else { Point { x: 9000.0 } }
+        Point { x: (at.x - 0.5 * v.w.to_f64()) / v.zoom, y: (at.y - 0.5 * v.h.to_f64()) / v.zoom }
+    }
+}
+
+priv fn samples_least(p: Vec<u8>, v: View, note: u64) -> u8 { signposts_least(p, v, samples_cell(note), 1) }
+
+// Notes whose marker differs from the same map without its cross-group links.
+priv fn samples_ringed(edges: Vec<Edge>, a: Active) -> Vec<u64> {
+    let v = samples_view()
+    let pos = samples_places(v)
+    let g = signposts_map(edges)
+    let plain = signposts_map(edges)
+    // A link to a Library item keeps the degrees but gives no example.
+    for i in 40..400 { plain.books[i] = true }
+    let p = signposts_paint(g, pos, v, a)
+    let q = signposts_paint(plain, pos, v, a)
+    let ringed: Vec<u64> = []
+    for i in 0..40 { if samples_least(p, v, i) > samples_least(q, v, i) + 15 { ringed.push(i) } }
+    ringed
+}
+
+test "a zoomed group rings the same notes of its own that the title preview ringed" {
+    let edges = signposts_crowded()
+    let own: Vec<u64> = []
+    for note in signposts_marked(signposts_map(edges), Active { landmark: 0 }) { if note < 40 { own.push(note) } }
+    assert own.len() == 4 && own.contains(30)
+    assert samples_ringed(edges, Active { browsing: 0 }) == own
+}
+
+test "moving one link moves the zoomed ring and an unlinked group has none" {
+    assert samples_ringed([Edge { a: 90, b: 12 }], Active { browsing: 0 }) == [12u64]
+    assert samples_ringed([Edge { a: 90, b: 25 }], Active { browsing: 0 }) == [25u64]
+    assert samples_ringed([Edge { a: 90, b: 130 }, Edge { a: 12, b: 25 }], Active { browsing: 0 }).is_empty()
+}
+
+test "the zoomed hub keeps its own mark even when it carries the only link" {
+    let v = samples_view()
+    let pos = samples_places(v)
+    let g = signposts_map([Edge { a: 90, b: 0 }])
+    let plain = signposts_map([Edge { a: 90, b: 0 }])
+    plain.books[90] = true
+    let a = Active { browsing: 0 }
+    assert signposts_paint(g, pos, v, a) == signposts_paint(plain, pos, v, a)
+    let c = samples_chart([Edge { a: 90, b: 0 }])
+    provide { LabelText } {
+        assert !threads_key(title_pixels(c.g, c.positions, v, a, project(c.g, a)), v)
+    }
+}
+
+test "selecting a note in a zoomed group leaves only its own highlights" {
+    let edges: Vec<Edge> = [Edge { a: 90, b: 12 }, Edge { a: 5, b: 6 }]
+    assert samples_ringed(edges, Active { browsing: 0 }) == [12u64]
+    for a in [Active { selected: 5 }, Active { browsing: 0, selected: 5 }, Active { browsing: 0, selected: 5, start: 6 }] {
+        assert samples_ringed(edges, a).is_empty()
+    }
+}
+
+test "hovering a note in a zoomed group fades the rings and lights only its links" {
+    let v = samples_view()
+    let pos = samples_places(v)
+    let g = signposts_map([Edge { a: 90, b: 12 }, Edge { a: 130, b: 5 }, Edge { a: 5, b: 6 }])
+    let rest = signposts_paint(g, pos, v, Active { browsing: 0 })
+    let hover = signposts_paint(g, pos, v, Active { browsing: 0, hover: 6 })
+    // Note 12 has nothing to do with note 6. Note 5 is its lit neighbor.
+    assert samples_least(rest, v, 12) > 170
+    assert samples_least(hover, v, 12) + 40 < samples_least(rest, v, 12)
+    assert samples_least(hover, v, 12) > samples_least(hover, v, 13) + 15
+    let marks = samples_ringed(g.edges, Active { browsing: 0, hover: 6 })
+    assert marks == [12u64]
+}
+
+priv fn samples_chart(edges: Vec<Edge>) -> Chart {
+    let v = samples_view()
+    let g = signposts_map(edges)
+    Chart { g, positions: samples_places(v), camera: Controls { view: v } }
+}
+
+priv fn samples_corner(c: Chart, v: View, a: Active) -> Vec<u8> needs { LabelText } {
+    let p = title_pixels(c.g, c.positions, v, a, project(c.g, a))
+    let corner: Vec<u8> = []
+    // Clear of the wider status that a zoomed view can show.
+    for y in (v.h - 48)..(v.h - 16) {
+        for i in (4 * (y * v.w + v.w - 430))..(4 * (y * v.w + v.w)) { corner.push(p[i]) }
+    }
+    corner
+}
+
+test "the key is the same at overview and in a zoomed group with or without a hover" {
+    let far = threads_chart([Edge { a: 321, b: 241 }])
+    let near = samples_chart([Edge { a: 90, b: 12 }])
+    let v = samples_view()
+    let out = View { w: v.w, h: v.h, zoom: 0.2 }
+    provide { LabelText } {
+        let rest = samples_corner(far, out, Active {})
+        let ink = 0u64
+        for x in rest { if x != 0 { ink += 1 } }
+        assert ink > 30000
+        for a in [Active { browsing: 0 }, Active { browsing: 0, hover: 14 }] { assert samples_corner(near, v, a) == rest }
+    }
+}
+
+test "the key names no examples in a zoomed group without any" {
+    let c = samples_chart([Edge { a: 12, b: 25 }])
+    let v = samples_view()
+    let a = Active { browsing: 0 }
+    provide { LabelText } {
+        let p = title_pixels(c.g, c.positions, v, a, project(c.g, a))
+        assert !threads_key(p, v) && title_ink(p, v, v.w - 300, v.h - 48, 280, 32) > 160
+    }
+}
+
+test "a zoomed ring has a wider pale center than a note of eight links" {
+    // Note 20 has eight links in its own group, enough to be drawn at full strength.
+    let edges = Vec.from_fn(8) { i => Edge { a: 30 + i, b: 20 } }
+    edges.push(Edge { a: 90, b: 12 })
+    let v = samples_view()
+    let g = signposts_map(edges)
+    let p = signposts_paint(g, samples_places(v), v, Active { browsing: 0 })
+    assert project(g, Active {}).degree[20] == OVERVIEW_DEGREE
+    assert signposts_least(p, v, samples_cell(12), 2) > signposts_least(p, v, samples_cell(20), 2) + 30
+}
