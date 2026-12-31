@@ -12,37 +12,53 @@ priv fn point_distance(a: Point, b: Point) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
-priv fn local_band(mut positions: Vec<Point>, move members: Vec<u64>,
-                   inner: f64, outer: f64, aspect: f64) {
-    if members.is_empty() { return }
-    let count = members.len().to_f64()
-    for i in 0..members.len() {
-        let angle = 6.28318530718 * i.to_f64() / count
-        let cycle = i.to_f64() * 0.61803398875
-        let t = if count < 10.0 { 1.0 } else { cycle - cycle.floor() }
-        let radius = (inner * inner + t * (outer * outer - inner * inner)).sqrt()
-        positions[members[i]] = Point { x: radius * angle.cos() * aspect, y: radius * angle.sin() }
-    }
+priv fn radial_point(i: u64, count: u64, inner: f64, outer: f64, aspect: f64, angle: f64) -> Point {
+    let cycle = i.to_f64() * 0.61803398875
+    let t = if count < 10 { 1.0 } else { cycle - cycle.floor() }
+    let radius = (inner * inner + t * (outer * outer - inner * inner)).sqrt()
+    Point { x: radius * angle.cos() * aspect, y: radius * angle.sin() }
 }
 
-priv fn neighborhood(g: Catalog, f: Filter, root: u64, v: View) -> Vec<Point> {
-    let n = g.names.len()
-    let direct = Vec.filled(n, false)
-    for e in g.edges {
-        if e.a == root { direct[e.b] = true }
-        if e.b == root { direct[e.a] = true }
-    }
+// Give every direct link some angular space. Share the rest among the
+// second hops, using the same parent that a shortest path will show.
+priv fn neighborhood(parent: Vec<u64>, root: u64, v: View) -> Vec<Point> {
+    let n = parent.len()
     let near: Vec<u64> = []
     let far: Vec<u64> = []
+    let children = Vec.filled(n, 0u64)
     for i in 0..n {
-        if !f.visible[i] || i == root { continue }
-        if direct[i] { near.push(i) } else { far.push(i) }
+        if i == root || parent[i] == NONE { continue }
+        if parent[i] == root { near.push(i) }
+        else { far.push(i); children[parent[i]] += 1 }
     }
     let aspect = (v.w.to_f64() / v.h.to_f64().max(1.0)).clamp(0.65, 1.75)
     let r = 65.0 + 26.0 * near.len().to_f64().sqrt()
     let outer = r + 60.0 + 22.0 * far.len().to_f64().sqrt()
     let pos = Vec.filled(n, Point {})
-    local_band(mut pos, move near, r * 0.31, r, aspect)
-    local_band(mut pos, move far, r + 50.0, outer, aspect)
+    let angles = Vec.filled<f64>(n, 0.0)
+    let spans = Vec.filled<f64>(n, 0.0)
+    let cursor = 0.0
+    for i in 0..near.len() {
+        let j = near[i]
+        let share = if far.is_empty() { 1.0 / near.len().to_f64() }
+                    else { children[j].to_f64() / far.len().to_f64() }
+        let half = 1.570796326795 * (1.0 / near.len().to_f64() + share)
+        if i == 0 { cursor = -half }
+        let angle = cursor + half
+        cursor += 2.0 * half
+        pos[j] = radial_point(i, near.len(), 0.31 * r, r, aspect, angle)
+        if children[j] == 0 { continue }
+        // Keep the outer leg pointing away from the center, even when a
+        // single intermediary has the entire circumference to itself.
+        let spread = half.min(0.85)
+        spans[j] = 2.0 * spread / children[j].to_f64()
+        angles[j] = if children[j] == 1 { angle + 0.4 * spread }
+                    else { angle - spread + 0.5 * spans[j] }
+    }
+    for i in 0..far.len() {
+        let j = parent[far[i]]
+        pos[far[i]] = radial_point(i, far.len(), r + 50.0, outer, aspect, angles[j])
+        angles[j] += spans[j]
+    }
     pos
 }

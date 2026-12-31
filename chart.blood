@@ -103,7 +103,7 @@ priv fn update_neighborhood(mut chart: Chart, now: f64) {
     let anchor = chart.positions[a.selected]
     if chart.overview.is_empty() { chart.overview = chart.positions }
     chart.lens = project(chart.g, a)
-    let layout = neighborhood(chart.g, chart.lens, a.selected, chart.camera.view)
+    let layout = neighborhood(chart.lens.local_parent, a.selected, chart.camera.view)
     if chart.camera.camera is .Fixed || chart.camera.camera is .Zoom(_, _) {
         for p in mut layout { p.x += anchor.x; p.y += anchor.y }
     } else {

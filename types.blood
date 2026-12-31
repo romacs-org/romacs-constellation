@@ -29,6 +29,7 @@ pub const NONE: u64 = std.u64.MAX
 priv enum Direction { None, Incoming, Outgoing, Both }
 
 pub struct Filter {
+    priv local_parent: Vec<u64> = [],
     priv selected_neighbors: Vec<u64> = [],
     priv directions: Vec<Direction> = [],
     priv incoming: u64 = 0,

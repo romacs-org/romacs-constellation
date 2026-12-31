@@ -112,16 +112,17 @@ pub fn project(g: Catalog, active: Active) -> Filter {
 
     let limited = active.selected < n && active.depth != 0
     let trace = active.selected < n && active.start < n
+    let local_parent: Vec<u64> = []
     let visible = Vec.filled(n, true)
     let path: Vec<u64> = []
     if limited || trace {
         let links = lens_links(g.edges, degree)
         if limited {
-            let parent = lens_tree(links, active.selected, active.depth)
-            for i in 0..n { visible[i] = parent[i] != NONE }
+            local_parent = lens_tree(links, active.selected, active.depth)
+            for i in 0..n { visible[i] = local_parent[i] != NONE }
         }
         // The lens can hide a step without changing the distance between notes.
         if trace { path = lens_path(lens_tree(links, active.selected, 0), active.start) }
     }
-    Filter { visible, path, nearby, degree, selected_neighbors, directions, incoming }
+    Filter { visible, path, nearby, degree, local_parent, selected_neighbors, directions, incoming }
 }
