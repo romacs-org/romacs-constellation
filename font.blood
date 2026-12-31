@@ -565,7 +565,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     let after = taken.len()
     label_remaining(brush, g, v, active, stack, status,
                     move trace, move avoid, move obstacles, mut taken, mut map)
-    draw_endpoints(brush, g, v, space_endpoints(move endpoints, v, plans, taken[after..]), mut map)
+    draw_endpoints(brush, g, v, space_endpoints(move endpoints, v, plans, taken[after..], selection.outlines), mut map)
 }
 
 priv fn draw_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
