@@ -1,5 +1,10 @@
 namespace stars
 
+priv fn scope_text(g: Catalog, a: Active, f: Filter) -> str {
+    let line = scope_summary(g, a, f, true)
+    if line.key { "0 ${line.text}" } else { line.text }
+}
+
 test "a single line marker keeps the footer and legend below the map beside a target" {
     let c = paths_chart(false)
     let v = c.camera.view
@@ -39,7 +44,7 @@ test "a single line marker keeps the footer and legend below the map beside a ta
         c.g.names[241] = "The Pleiades at dawn and the return of the summer sailing season"
         let (drawn, clipped) = label_active(b, c.g, v, stack, avoid, c.lens, obstacles, true, mut hits)
         assert !drawn.is_empty() && clipped is .Standard
-        assert marker_context(c.g, a, c.lens, clipped).contains(c.g.names[241])
+        assert marker_context(c.g, a, c.lens, clipped, .Group).text.contains(c.g.names[241])
         LabelText.flush(surface)
         assert title_ink(pixels, v, 0, 282, 1100, 36) > 60
     }
@@ -51,22 +56,104 @@ test "direction counts belong to the hovered item even when its destination name
     c.g.names[240] = "Ancient navigation"
     c.g.names[241] = "Choosing a sailing season"
     assert c.lens.directions[240] is .Outgoing
-    let text = marker_context(c.g, a, c.lens, .Titled)
-    assert text == "0 in | 2 out   |   Group   Ancient navigation   |   Click to select"
+    let text = marker_context(c.g, a, c.lens, .Titled, .Group).text
+    assert text == "0 in · 2 out / Group Ancient navigation / Click to select"
     c.g.books[241] = true
-    let book = marker_context(c.g, c.camera.active, c.lens, .Titled)
-    assert book == "Library   |   $text   |   Paused"
+    let book = marker_context(c.g, c.camera.active, c.lens, .Titled, .Group).text
+    assert book == "Library / $text / Paused"
 }
 
 test "a two line hint needs only group and action while hidden titles keep their identity" {
     let c = paths_chart(false)
     let a = c.camera.active
     c.g.books[a.hover] = true
-    let text = marker_context(c.g, a, c.lens, .Hint)
-    assert text == "Group   System 240   |   Click to select   |   Paused"
+    let text = marker_context(c.g, a, c.lens, .Hint, .Group).text
+    assert text == "Group System 240 / Click to select / Paused"
     for hint in [PinReadout.Standard, .Deferred(LabelRect {})] {
-        let fallback = marker_context(c.g, a, c.lens, hint)
-        assert fallback.starts_with("Library   System 241   |   1 in | 1 out   |   Group   System 240")
+        let fallback = marker_context(c.g, a, c.lens, hint, .Group).text
+        assert fallback.starts_with("Library System 241 / 1 in · 1 out / Group System 240")
         assert fallback.contains("Paused")
     }
+}
+
+priv fn check_footer_tints(p: Vec<u8>, v: View) {
+    let sky = 0u64
+    let mint = 0u64
+    for y in (v.h - 48)..(v.h - 16) {
+        for x in 52..(v.w / 2) {
+            let i = 4 * (y * v.w + x)
+            if p[i+2] > 145 { continue }
+            if p[i] > 190 && p[i].to_u64() > p[i+1].to_u64() + 30 { sky += 1 }
+            if p[i+1] > 190 && p[i+1].to_u64() > p[i].to_u64() + 20 { mint += 1 }
+        }
+    }
+    assert sky > 10 && mint > 10
+}
+
+test "local footer paints the focus name and both direction colors" {
+    let c = paths_chart(false)
+    let v = View { w: 1100, h: 600, zoom: 1.0 }
+    let a = Active { selected: 241, depth: 1 }
+    let f = project(c.g, a)
+    let p = provide { LabelText } { title_pixels(c.g, c.positions, v, a, f) }
+    check_footer_tints(p, v)
+    c.g.names[241] = "Σείριος / 0 in · 3 out"
+    let q = provide { LabelText } { title_pixels(c.g, c.positions, v, a, f) }
+    let start = 4 * v.w * 552
+    let end = start + 4 * v.w * 32
+    assert p[start..end] != q[start..end]
+}
+
+test "detail footer paints sky and mint when hovering over another selection" {
+    let c = paths_chart(true)
+    let v = View { w: 1372, h: 600, zoom: 1.0 }
+    let a = Active { browsing: 240, selected: 240, hover: 241 }
+    let p = provide { LabelText } { title_pixels(c.g, c.positions, v, a, project(c.g, a)) }
+    check_footer_tints(p, v)
+}
+
+test "cramped paused overview keeps both hover counts and the pause state" {
+    let v = View { w: 360, h: 240, zoom: 0.44 }
+    let a = Active { selected: 0, hover: 1, paused: true }
+    let g = Catalog {
+        names: Vec.filled(360, "Ancient navigation"), books: Vec.filled(360, false),
+        groups: Grouping { id: Vec.filled(360, 0), regions: [Region { size: 360 }] },
+        edges: Vec.from_fn(120) { i => Edge { a: i + 2, b: 1 } },
+    }
+    for i in 2..18 { g.edges.push(Edge { a: 0, b: i }) }
+    g.edges.push(Edge { a: 1, b: 122 })
+    let pos = Vec.filled(360, Point { y: -900.0 })
+    pos[0] = Point { x: -180.0 }
+    pos[1] = Point { x: 180.0 }
+    assert marker_preview(g, a, v)
+    provide { LabelText } {
+        for stress in [false, true] {
+            let f = project(g, a)
+            if stress { f.incoming = 25000; f.degree[1] = 50000 }
+            let actual = title_pixels(g, pos, v, a, f)
+            let counts = if stress { "25000 in · 25000 out" } else { "121 links · 120 in · 1 out" }
+            let attributes = if stress { "7 15 foreground #82caff\n19 28 foreground #70f4d0" }
+                             else { "20 26 foreground #82caff\n30 35 foreground #70f4d0" }
+            let expected = expected_footer(v, a, Readout { text: "Note / $counts / Paused", attributes })
+            let start = 4 * v.w * (v.h - 48)
+            let end = start + 4 * v.w * 32
+            assert actual[start..end] == expected[start..end]
+        }
+    }
+}
+
+test "local hover owns the split even when a Library title resembles footer text" {
+    let c = paths_chart(false)
+    let a = Active { selected: 241, depth: 1, hover: 321, paused: true }
+    c.g.books[321] = true
+    let name = "Σείριος / 0 in · 3 out / Click to select"
+    c.g.names[321] = name.clone()
+    let line = scope_summary(c.g, a, project(c.g, a), true)
+    let prefix = "Overview / 1 hop · 3 of 720 items / Library "
+    assert line.text == "$prefix$name / 0 in · 2 out / Paused"
+    let end = prefix.len() + name.len()
+    let title = "${prefix.len()} $end foreground #f5f9ff"
+    let sky = "${end + 3} ${end + 7} foreground #82caff"
+    let mint = "${end + 11} ${end + 16} foreground #70f4d0"
+    assert line.attributes == "$title\n$sky\n$mint"
 }
