@@ -61,20 +61,21 @@ group. Position and color alone cannot tell you whether two notes link
 to each other.
 
 **Explore the overview.** Larger groups take their names from a
-well-connected note. The strongest group connections stand out. A few
-notes with links to or from another group have contrasting centers. Look
-for the **Cross-group note** symbol in the legend. Try one
-when you want a way out of a familiar topic. To see the whole group's
-connections, clear your selection and hover over its title. Click the
-title marked `›` to zoom in.
+well-connected note. The strongest group connections stand out. The
+**Cross-group note** ring marks a few notes that connect different
+groups. Try one to explore beyond a familiar topic.
+
+Clear your selection and hover over a group title to see which groups
+connect to it. The rings on individual notes highlight examples from
+both ends of real links. Hover over one of these notes to follow
+its own links. Click a group title marked `›` to zoom in.
 
 **Follow an idea.** Start with a question and hover over a note. Blue
 arrows come from notes that link to it. Green arrows point to items it
-links to. On maps with more than 350 items, zoom out to the group
-overview. For items with up to 12 links, the map names neighbors where
-space permits. **From** and **To** give each link's direction.
-**Both ways** means each note links to the other. In closer views
-and on smaller maps, follow the arrows.
+links to. On maps with more than 350 items, the overview and group
+detail can name neighbors of items with up to 12 links. **From** and
+**To** give each link's direction. **Both ways** means each note
+links to the other. When names don't fit, follow the arrows.
 
 Click your starting marker to keep its labels in place as you cross
 other notes. While they stay pinned, hover previews pause. Press `1`
