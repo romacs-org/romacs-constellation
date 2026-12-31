@@ -61,14 +61,14 @@ group. Position and color alone cannot tell you whether two notes link
 to each other.
 
 **Explore the overview.** Larger groups take their names from a
-well-connected note. The strongest group connections stand out. The
-**Cross-group note** ring marks a few notes that connect different
-groups. Try one to explore beyond a familiar topic.
+well-connected note. Stronger connections between groups appear
+brighter. A ring marks a few examples of notes that link different
+groups. Other notes may also have links outside their group.
 
-Clear your selection and hover over a group title to see which groups
-connect to it. The rings on individual notes highlight examples from
-both ends of real links. Hover over one of these notes to follow
-its own links. Click a group title marked `›` to zoom in.
+Clear your selection and hover over a group title to see its neighbors.
+Rings then highlight both ends of a few links to other groups. Click
+the title marked `›` to zoom in. Hover over a marked note to see
+where its own links go.
 
 **Follow an idea.** Start with a question and hover over a note. Blue
 arrows come from notes that link to it. Green arrows point to items it
@@ -94,8 +94,10 @@ On smaller maps notes stay turquoise. At closer zoom levels, titles of
 items with 50 or more links get priority. The zoom level and grouping
 never remove links from the graph.
 
-Arrowheads and travelling lights show the direction of highlighted links. At busy
-hubs, crowded arrows move farther out along their links to keep the center clear.
+Arrowheads show which way a link points. On longer links a light
+travels along the line. At busy hubs, crowded arrows move farther out
+to keep the center clear. When most arrows point the same way, look
+for the stronger lines going the other way.
 Local views and paths follow links in either direction. On a grouped map,
 the one-hop and two-hop views spread neighbors around the selection. You
 can drag them there without moving anything on the overview. On the
