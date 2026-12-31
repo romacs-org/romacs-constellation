@@ -4,7 +4,6 @@ pub struct Catalog {
     pub names: Vec<str>,
     pub books: Vec<bool>,
     pub edges: Vec<Edge>,
-    priv groups: Grouping = Grouping {},
 }
 
 @derive(Copy)
@@ -17,9 +16,9 @@ pub struct Point { pub x: f64 = 0.0, pub y: f64 = 0.0 }
 pub struct View {
     priv palette: Palette = Palette {},
     priv grid_x: u8 = 0, priv grid_y: u8 = 0,
+    priv arrival: f64 = 0.0,
     priv traveling: bool = false,
     priv defer_links: bool = false,
-    priv arrival: f64 = 0.0,
     pub w: u64 = 1000, pub h: u64 = 680,
     pub center: Point = Point {}, pub zoom: f64 = 1.0,
 }
@@ -32,13 +31,13 @@ priv enum Direction { None, Incoming, Outgoing, Both }
 pub struct Filter {
     priv directions: Vec<Direction> = [],
     priv incoming: u64 = 0,
-    priv related: Vec<bool> = [],
     pub visible: Vec<bool>, pub path: Vec<u64>,
     pub nearby: Vec<bool>, pub degree: Vec<u64>,
 }
 
 @derive(Copy)
 pub struct Input {
+    pub roll: u64 = 0,
     pub background: u64 = 0,
     pub x: f64 = 0.0, pub y: f64 = 0.0, pub delta: f64 = 0.0,
     pub index: u64 = NONE, pub w: u64 = 0, pub h: u64 = 0,
@@ -46,7 +45,7 @@ pub struct Input {
 
 @derive(Copy)
 pub struct Active {
-    priv landmark: u64 = NONE, priv browsing: u64 = NONE,
+    priv step: u64 = NONE, priv gap: bool = false, priv exhausted: bool = false,
     pub selected: u64 = NONE, pub hover: u64 = NONE,
     pub depth: u64 = 0, pub start: u64 = NONE, pub paused: bool = false,
 }

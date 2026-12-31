@@ -24,6 +24,7 @@
 (defvar-local constellation--press-window nil)
 (defvar-local constellation--selected nil)
 (defvar-local constellation--phase 'starting)
+(defvar-local constellation--paths nil)
 (defvar-local constellation--background nil
   "Last background RGB known to the service, nil without theme support.")
 
@@ -194,7 +195,8 @@
   (if (and (hash-table-p result)
            (eql (gethash "count" result) (length (plist-get constellation--snapshot :nodes))))
       (progn
-        (setq constellation--phase 'ready)
+        (setq constellation--phase 'ready
+              constellation--paths (eql (gethash "paths" result) 1))
         (when (eql (gethash "theme" result) 1)
           (setq constellation--background 0)
           (add-hook 'enable-theme-functions #'constellation--theme-changed)
@@ -308,7 +310,7 @@
       (constellation--input "focus" "index" (cdr entry)))))
 
 (defun constellation-open ()
-  "Open the current selection."
+  "Open the inspected path step or the current selection."
   (interactive)
   (if (plist-get constellation--snapshot :demo)
       (user-error "Visits are disabled in the demo")
@@ -328,6 +330,33 @@
   "Trace a path from the selection to the next node."
   (interactive)
   (constellation--input "trace"))
+
+(defun constellation--path-input (kind &rest fields)
+  (unless (eq constellation--phase 'ready) (user-error "Graph unavailable"))
+  (unless constellation--paths (user-error "Rebuild Constellation to explore paths"))
+  (apply #'constellation--input kind fields))
+
+(defun constellation-wander ()
+  "Follow a random reachable note from the trace origin or selection.
+With no selection, find a connected pair of notes."
+  (interactive)
+  (constellation--path-input "wander" "roll" (random 1000000000000000)))
+
+(defun constellation-missing ()
+  "Suggest two unlinked notes that share an intermediary.
+Use the trace origin or the selection.  Leave all notes unchanged."
+  (interactive)
+  (constellation--path-input "missing" "roll" (random 1000000000000000)))
+
+(defun constellation-previous-step ()
+  "Inspect the preceding node of the current path."
+  (interactive)
+  (constellation--path-input "previous"))
+
+(defun constellation-next-step ()
+  "Inspect the next node of the current path."
+  (interactive)
+  (constellation--path-input "next"))
 
 (defun constellation-global ()
   "Clear selection and trace, then fit the entire graph."
@@ -368,6 +397,10 @@
   "1" #'constellation-one
   "2" #'constellation-two
   "t" #'constellation-trace
+  "r" #'constellation-wander
+  "m" #'constellation-missing
+  "[" #'constellation-previous-step
+  "]" #'constellation-next-step
   "q" #'constellation-stop
   "?" #'describe-mode
   "<constellation-visit>" #'constellation--visit
@@ -388,7 +421,7 @@
   (setq-local romacs-surface-pointer-function #'constellation--pointer
               header-line-format
               (substitute-command-keys
-               (concat "  \\[constellation-search] Search    \\[constellation-fit] Fit"
+               (concat "  \\[constellation-search] Search    \\[constellation-wander] Random path    \\[constellation-missing] Possible link"
                        "    \\[constellation-pause] Pause    \\[constellation-trace] Trace"
                        "    \\[describe-mode] Keys    \\[constellation-stop] Close"))
               mode-line-format

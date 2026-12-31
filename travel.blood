@@ -1,0 +1,50 @@
+namespace stars
+
+priv fn clear_suggestion(mut a: Active) {
+    a.step = NONE
+    a.gap = false
+    a.exhausted = false
+}
+
+priv fn find_connection(mut c: Controls, g: Catalog, gap: bool, roll: u64, now: f64) {
+    gesture_clear(mut c)
+    c.moved = NONE
+    c.links = []
+    c.pointer = .Away
+    let a = c.active
+    let root = if a.start != NONE { a.start } else { a.selected }
+    let draw = roll
+    if root == NONE && !gap {
+        // Split the uniform draw into independent start and destination draws.
+        root = discover(g, NONE, false, roll % 1000000)
+        draw = roll / 1000000
+    }
+    let end = if root == NONE { NONE } else { discover(g, root, gap, draw) }
+    if end == NONE {
+        c.active = Active { selected: root, gap, exhausted: true, paused: a.paused }
+        if root != NONE && root != a.selected {
+            c.camera = .Focus(root)
+            c.frame = .Some(now)
+        }
+        return
+    }
+    c.active = Active { start: root, selected: end, gap, paused: a.paused }
+    c.camera = .Route
+    c.frame = .Some(now)
+}
+
+// Inspect a path without changing either endpoint. Returning from a visit
+// restores the same route, even when the inspected step is a Library item.
+priv fn inspect_step(mut c: Controls, path: Vec<u64>, next: bool, now: f64) {
+    if path.len() < 2 { return }
+    let step = c.active.step
+    if step >= path.len() { step = if next { 0 } else { path.len() - 2 } }
+    else if next && step + 1 < path.len() { step += 1 }
+    else if !next && step > 0 { step -= 1 }
+    c.active.step = step
+    c.active.depth = 0
+    c.active.hover = NONE
+    c.pointer = .Away
+    c.camera = .Focus(path[step])
+    c.frame = .Some(now)
+}

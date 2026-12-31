@@ -95,6 +95,11 @@ priv fn coordinate(value: std.json.Cursor) -> f64 fails { std.json.Bad, BadReque
 
 priv fn input_request(params: std.json.Cursor) -> Request fails { std.json.Bad, BadRequest } {
     let kind = params.field("kind")?.as_str()?
+    if kind == "wander" || kind == "missing" {
+        check_keys(params, ["kind", "roll"])?
+        let roll = params.field("roll")?.as_u64()?
+        return .InputEvent { kind, data: Input { roll } }
+    }
     if kind == "theme" {
         check_keys(params, ["kind", "background"])?
         let background = params.field("background")?.as_u64()?
@@ -124,6 +129,7 @@ priv fn input_request(params: std.json.Cursor) -> Request fails { std.json.Bad, 
         "wheel" => delta.is_some(),
         "resize" => data.w > 0 && data.h > 0,
         "focus" => data.index != NONE,
+        "previous" | "next" => true,
         "leave" | "cancel" | "fit" | "pause" | "global" | "one" | "two" | "trace" | "open" | "hide" | "resume" => true,
         _ => false,
     }

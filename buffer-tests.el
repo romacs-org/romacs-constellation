@@ -85,6 +85,21 @@
            constellation--service 'configuring 'ready)
   (funcall constellation-test--reply (romacs-service-object "count" 2)))
 
+(ert-deftest constellation-discovery-keys ()
+  (constellation-test--graph
+    (constellation--transition 'configuring 'ready)
+    (funcall constellation-test--reply (romacs-service-object "count" 2 "paths" 1))
+    (setq constellation-test--calls nil)
+    (dolist (key '("r" "m" "]" "[" "t"))
+      (call-interactively (lookup-key constellation-mode-map (kbd key))))
+    (should (equal constellation-test--calls
+                   '("trace" "previous" "next" "missing" "wander"))))
+  (constellation-test--graph
+    (constellation-test--ready)
+    (should-error (call-interactively (lookup-key constellation-mode-map "r"))
+                  :type 'user-error)
+    (should-not (member "wander" constellation-test--calls))))
+
 (ert-deftest constellation-theme-requires-exact-show-opt-in ()
   (dolist (version '(nil 0 2 1.0 "1" t))
     (constellation-test--graph

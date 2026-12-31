@@ -7,15 +7,12 @@ priv enum GestureCamera {
     DelayedRefit(f64),
     Fixed,
     Focus(u64),
-    Explore(Point, f64),
+    Route,
     Zoom(Point, f64),
 }
 
 @derive(Copy)
 priv enum Pointer { Away, Tracking(Point), Preview(Point) }
-
-@derive(Copy)
-priv enum TitleHit { Group(Landmark), Link(LinkTitle) }
 
 @derive(Copy)
 priv enum LastClick { Marker(u64), Link(Point) }
@@ -25,7 +22,7 @@ priv struct GesturePress {
     priv node: u64,
     priv origin: Point,
     priv dragging: bool = false,
-    priv target: Option<TitleHit> = .None,
+    priv target: Option<LinkTitle> = .None,
 }
 
 pub struct Controls {
@@ -36,7 +33,6 @@ pub struct Controls {
     pub moved: u64 = NONE,
     priv pan_origin: Option<Point> = .None,
     priv pointer: Pointer = .Away,
-    priv captions: Vec<Landmark> = [],
     priv links: Vec<LinkTitle> = [],
     priv press: Option<GesturePress> = .None,
     priv clicked: Option<LastClick> = .None,
@@ -71,15 +67,12 @@ priv fn title_contains(r: LabelRect, x: i32, y: i32) -> bool {
     x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h
 }
 
-priv fn caption_at(c: Controls, p: Point) -> Option<TitleHit> {
+priv fn caption_at(c: Controls, p: Point) -> Option<LinkTitle> {
     let x = (p.x * c.view.w.to_f64()).to_i32()
     let y = (p.y * c.view.h.to_f64()).to_i32()
     let source = if c.active.hover == NONE { c.active.selected } else { c.active.hover }
     for link in c.links {
-        if link.source == source && title_contains(link.rect, x, y) { return .Some(TitleHit.Link(link)) }
-    }
-    for title in c.captions {
-        if title_contains(title.rect, x, y) { return .Some(TitleHit.Group(title)) }
+        if link.source == source && title_contains(link.rect, x, y) { return .Some(link) }
     }
     .None
 }
@@ -127,7 +120,6 @@ priv fn gesture_drag(mut c: Controls, mut pos: Vec<Point>, p: Point, filter: Fil
     let dx = (p.x - press.at.x) * c.view.w.to_f64()
     let dy = (p.y - press.at.y) * c.view.h.to_f64()
     if !press.dragging && dx * dx + dy * dy < GESTURE_SLOP_SQUARED { return }
-    c.active.browsing = NONE
     press.dragging = true
     let node = press.node
     let origin = press.origin
@@ -157,28 +149,18 @@ priv fn gesture_deselect(mut c: Controls) {
     c.pointer = .Away
 }
 
-priv fn activate_title(mut c: Controls, target: TitleHit, now: f64) {
-    match target {
-        .Link(link) => {
-            let .Tracking(p) = c.pointer else { return }
-            let .Some(.Link(end)) = caption_at(c, p) else { return }
-            if end.source != link.source || end.index != link.index { return }
-            c.clicked = .Some(LastClick.Link(p))
-            c.clicked_at = now
-            c.active.selected = link.index
-            c.active.browsing = NONE
-            if c.camera is .Focus(_) { c.camera = .Fixed }
-        },
-        .Group(title) => {
-            c.active.selected = NONE
-            c.active.browsing = title.index
-            c.camera = .Explore(title.center, title.radius)
-            c.frame = .Some(now)
-        },
-    }
+priv fn activate_title(mut c: Controls, link: LinkTitle, now: f64) {
+    let .Tracking(p) = c.pointer else { return }
+    let .Some(end) = caption_at(c, p) else { return }
+    if end.source != link.source || end.index != link.index { return }
+    c.clicked = .Some(LastClick.Link(p))
+    c.clicked_at = now
+    clear_suggestion(mut c.active)
+    c.active.selected = link.index
+    if c.active.depth != 0 { c.camera = .DelayedRefit(now + GESTURE_DOUBLE_CLICK) }
+    else if c.camera is .Focus(_) { c.camera = .Fixed }
     c.pointer = .Away
     c.active.hover = NONE
-    c.active.landmark = NONE
     c.links = []
 }
 
@@ -201,7 +183,6 @@ priv fn gesture_release(mut c: Controls, hit: u64, now: f64) -> u64 {
         if repeat && same_click(c.view, at, press.at) {
             c.pointer = .Away
             c.active.hover = NONE
-            c.active.landmark = NONE
             return c.active.selected
         }
     }
@@ -209,15 +190,15 @@ priv fn gesture_release(mut c: Controls, hit: u64, now: f64) -> u64 {
         activate_title(mut c, target, now)
         return NONE
     }
-    c.active.browsing = NONE
     if press.node != hit { return NONE }
     if hit == NONE {
-        if c.active.selected != NONE || c.active.start != NONE {
+        if c.active.selected != NONE || c.active.start != NONE || c.active.exhausted {
             gesture_deselect(mut c)
             c.camera = .Fixed
         }
         return NONE
     }
+    clear_suggestion(mut c.active)
     if c.active.selected != hit {
         c.active.selected = hit
         if c.active.depth != 0 { c.camera = .DelayedRefit(now + GESTURE_DOUBLE_CLICK) }
@@ -234,11 +215,10 @@ priv fn gesture_release(mut c: Controls, hit: u64, now: f64) -> u64 {
 priv fn gesture_wheel(mut c: Controls, p: Point, delta: f64, now: f64) {
     if !delta.is_finite() || delta == 0.0 { return }
     gesture_clear(mut c)
-    c.active.browsing = NONE
     // A zoom can move the hovered caption away from the stationary
     // pointer. Keep the preview, never a hit on the old rectangle.
     if c.active.hover != NONE && c.active.hover != c.active.selected &&
-       caption_at(c, p) is .Some(.Link(_)) {
+       caption_at(c, p).is_some() {
         c.pointer = .Preview(p)
     }
     let base = match c.camera {
@@ -256,7 +236,6 @@ priv fn gesture_pointer(mut c: Controls, mut pos: Vec<Point>, books: [bool], fil
         gesture_clear(mut c)
         c.pointer = .Away
         c.active.hover = NONE
-        c.active.landmark = NONE
         return NONE
     }
     let p = Point { x: data.x, y: data.y }
@@ -264,7 +243,7 @@ priv fn gesture_pointer(mut c: Controls, mut pos: Vec<Point>, books: [bool], fil
     if !held || (kind != "move" && kind != "wheel") { c.pointer = .Tracking(p) }
     if kind == "down" {
         if c.press.is_some() { gesture_clear(mut c) }
-        if c.camera is .Zoom(_, _) || c.camera is .Explore(_, _) { c.camera = .Fixed }
+        if c.camera is .Zoom(_, _) || c.camera is .Route { c.camera = .Fixed }
         let target = caption_at(c, p)
         let node = if target.is_some() { NONE } else { gesture_pick(c.view, p, pos, books, filter) }
         let origin = if node == NONE { c.view.center } else { pos[node] }
@@ -285,16 +264,13 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
     c.moved = NONE
     if kind == "resize" {
         if !gesture_size(data.w, data.h) { return NONE }
-        c.captions = []
         c.view.w = data.w
         c.view.h = data.h
     }
     if !gesture_validate(mut c.view) { return NONE }
+    if kind == "move" && c.active.exhausted { clear_suggestion(mut c.active) }
     if kind == "down" || kind == "move" || kind == "up" || kind == "wheel" {
         return gesture_pointer(mut c, mut pos, books, filter, kind, data, now)
-    }
-    if kind == "global" || kind == "fit" || kind == "focus" || kind == "one" || kind == "two" {
-        c.active.browsing = NONE
     }
     if c.pointer is .Preview(_) && kind != "pause" && kind != "open" {
         c.pointer = .Away
@@ -303,25 +279,31 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
     let selected = c.active.selected
     gesture_clear(mut c)
     if kind != "pause" && kind != "open" && kind != "fit" { c.links = [] }
-    if kind != "leave" && kind != "cancel" && kind != "pause" { c.captions = [] }
     if kind == "leave" || kind == "cancel" || kind == "resize" {
         c.pointer = .Away
         c.active.hover = NONE
-        c.active.landmark = NONE
     } else if kind == "pause" {
         c.active.paused = !c.active.paused
+    } else if kind == "next" || kind == "previous" {
+        inspect_step(mut c, filter.path, kind == "next", now)
     } else if kind == "trace" {
+        clear_suggestion(mut c.active)
         if c.active.start != NONE { c.active.start = NONE }
         else if selected < pos.len() { c.active.start = selected }
     } else if kind == "open" && selected < pos.len() {
+        if c.active.step < filter.path.len() { return filter.path[c.active.step] }
         return selected
     } else if kind == "focus" && data.index < pos.len() {
-        if !gesture_visible(filter, data.index) { c.active.depth = 0 }
+        clear_suggestion(mut c.active)
+        c.pointer = .Away
+        c.active.hover = NONE
+        if c.active.start != NONE || !gesture_visible(filter, data.index) { c.active.depth = 0 }
         c.active.selected = data.index
-        c.camera = .Focus(data.index)
+        c.camera = if c.active.start == NONE { .Focus(data.index) } else { .Route }
         c.frame = .Some(now)
     } else if kind == "global" || kind == "fit" || ((kind == "one" || kind == "two") && selected < pos.len()) {
         if kind == "global" { gesture_deselect(mut c) }
+        if kind == "one" || kind == "two" { c.active.step = NONE }
         if kind == "one" { c.active.depth = 1 }
         if kind == "two" { c.active.depth = 2 }
         c.camera = .Refit
@@ -330,10 +312,12 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
     NONE
 }
 
-priv fn gesture_fit(v: View, pos: Vec<Point>, filter: Filter) -> View {
+priv fn gesture_fit(v: View, pos: Vec<Point>, filter: Filter, route: bool = false) -> View {
     let lo = Point { x: std.f64.MAX, y: std.f64.MAX }
     let hi = Point { x: -std.f64.MAX, y: -std.f64.MAX }
-    for i in 0..pos.len() {
+    let count = if route { filter.path.len() } else { pos.len() }
+    for j in 0..count {
+        let i = if route { filter.path[j] } else { j }
         if !gesture_visible(filter, i) { continue }
         let p = pos[i]
         if !p.x.is_finite() || !p.y.is_finite() { continue }
@@ -357,9 +341,10 @@ priv fn gesture_goal(c: Controls, pos: Vec<Point>, filter: Filter) -> View {
             v.center = pos[i]
             v.zoom = v.zoom.max(1.5)
         },
-        .Explore(center, radius) => {
-            v.center = center
-            v.zoom = (0.49 * std.num.min(v.w, v.h).to_f64() / radius).clamp(0.55, 5.0)
+        .Route if filter.path.len() >= 2 => return gesture_fit(v, pos, filter, true),
+        .Route if c.active.selected < pos.len() => {
+            v.center = pos[c.active.selected]
+            v.zoom = v.zoom.max(1.5)
         },
         .Zoom(_, target) => v.zoom = target,
         _ => (),
@@ -397,12 +382,11 @@ priv fn gesture_ease(mut c: Controls, goal: View, elapsed: f64) -> bool {
     if !scaling && error * c.view.zoom <= 0.1 {
         c.view = goal
         if c.camera is .Refit { c.camera = .Fit }
-        if c.camera is .Explore(_, _) { c.camera = .Fixed }
+        if c.camera is .Route { c.camera = .Fixed }
         return false
     }
     c.view.center = Point { x, y }
     if c.camera is .Refit {
-        // Fade landmarks as the last few pixels of pan and zoom settle.
         let remaining = error * zoom + (zoom / goal.zoom - 1.0).abs() * span
         c.view.arrival = 1.0 - (remaining / 40.0).min(1.0).sqrt()
     }
@@ -429,17 +413,13 @@ pub fn follow(mut c: Controls, pos: Vec<Point>, books: [bool], filter: Filter, n
     c.view.arrival = 0.0
     let animating = gesture_advance(mut c, pos, filter, now)
     c.frame = .Some(now)
-    c.active.landmark = NONE
     // Pin the selected route while crossing other markers to reach a
     // displayed link. Clicks still pick any exposed marker directly.
     if !c.links.is_empty() && c.links[0].source == c.active.selected {
         c.active.hover = NONE
     } else if c.pointer is .Tracking(p) {
-        match caption_at(c, p) {
-            .Some(.Group(title)) => { c.active.hover = NONE; c.active.landmark = title.index },
-            // Keep the source active while crossing its label, even over another dot.
-            .Some(.Link(_)) => {},
-            .None => { c.active.hover = gesture_pick(c.view, p, pos, books, filter) },
+        if caption_at(c, p).is_none() {
+            c.active.hover = gesture_pick(c.view, p, pos, books, filter)
         }
     } else if c.pointer is .Away { c.active.hover = NONE }
     animating

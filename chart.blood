@@ -22,7 +22,6 @@ priv struct Chart {
 
 priv fn chart_init(mut chart: Chart, move g: Catalog, w: u64, h: u64) {
     chart.lens = project(g, chart.camera.active)
-    g.groups = group_map(g, chart.lens.degree, w, h)
     chart.positions = seed(g)
     chart.velocity = Vec.filled<Point>(g.names.len(), Point {})
     chart.camera.view = View { w: w, h: h }
@@ -34,13 +33,13 @@ priv fn chart_init(mut chart: Chart, move g: Catalog, w: u64, h: u64) {
 priv fn refilter(mut chart: Chart, old: Active, now: f64) {
     let a = chart.camera.active
     if old.paused != a.paused { chart.pulse_at = now }
-    if old.selected != a.selected || old.hover != a.hover || old.landmark != a.landmark ||
+    if old.selected != a.selected || old.hover != a.hover ||
        old.start != a.start || old.depth != a.depth {
         let next = project(chart.g, a)
         // The visible set and its positions must change together. The old
         // layout is still on screen during a double-click or held press.
-        if !chart.g.groups.id.is_empty() && (chart.local_depth != a.depth ||
-           (a.depth != 0 && chart.local_root != a.selected)) {
+        if chart.local_depth != a.depth ||
+           (a.depth != 0 && chart.local_root != a.selected) {
             next.visible = chart.lens.visible
         }
         chart.lens = next
@@ -67,7 +66,12 @@ priv fn interact(mut chart: Chart, kind: str, data: Input, now: f64) -> u64 {
         return NONE
     }
     let old = chart.camera.active
-    let open = control(mut chart.camera, mut chart.positions, chart.g.books, chart.lens, kind, data, now)
+    let open = if kind == "wander" || kind == "missing" {
+        find_connection(mut chart.camera, chart.g, kind == "missing", data.roll, now)
+        NONE
+    } else {
+        control(mut chart.camera, mut chart.positions, chart.g.books, chart.lens, kind, data, now)
+    }
     refilter(mut chart, old, now)
     let moved = chart.camera.moved
     if moved != NONE && chart.overview.is_empty() {
@@ -81,7 +85,7 @@ priv fn interact(mut chart: Chart, kind: str, data: Input, now: f64) -> u64 {
 // Only switch layouts between gestures. A local double click must still hit
 // the same star when the first release has already changed the selection.
 priv fn update_neighborhood(mut chart: Chart, now: f64) {
-    if chart.g.groups.id.is_empty() || chart.camera.press.is_some() { return }
+    if chart.camera.press.is_some() { return }
     let a = chart.camera.active
     if a.depth == 0 {
         if !chart.overview.is_empty() {
@@ -147,35 +151,22 @@ priv fn draw_chart(mut chart: Chart) needs { LabelText } {
     let v = chart.camera.view
     v.palette = chart_palette(chart.background)
     let motion = chart.camera.camera
-    v.traveling = chart.dirty && (motion is .Explore(_, _) || motion is .Focus(_) || motion is .Refit)
+    v.traveling = chart.dirty && (motion is .Route || motion is .Focus(_) || motion is .Refit)
     let n = 4 * v.w * v.h
     if chart.pixels.len() != n { chart.pixels = Vec.filled<u8>(n, 0) }
     paint(mut chart.pixels, chart.g, chart.positions, v, chart.camera.active, chart.lens, chart.phase)
     let a = chart.camera.active
-    // A few pixels of residual camera motion can flip a caption across
-    // its group. Fade in the final placements and their hit boxes together.
     let titles = v
     // A selected note keeps its links while the pointer crosses other markers.
     titles.defer_links = motion is .Zoom(_, _) && a.hover != NONE && a.hover != a.selected
-    if chart.camera.pan_origin is .Some(origin) && !chart.g.groups.id.is_empty() &&
-       a.depth == 0 && overview_scale(chart.positions.len(), v) {
+    if chart.camera.pan_origin is .Some(origin) {
         let (x, gx) = pan_axis(origin.x, v.center.x, v.zoom)
         let (y, gy) = pan_axis(origin.y, v.center.y, v.zoom)
         titles.center = Point { x, y }
         titles.grid_x = gx
         titles.grid_y = gy
     }
-    if motion is .Refit && v.arrival > 0.0 && !chart.g.groups.id.is_empty() &&
-       a.depth == 0 && a.hover == NONE && a.selected == NONE && a.start == NONE &&
-       overview_scale(chart.positions.len(), v) {
-        let fit = gesture_fit(v, chart.positions, chart.lens)
-        if overview_scale(chart.positions.len(), fit) {
-            titles.center = fit.center
-            titles.zoom = fit.zoom
-        }
-    }
     let hits = labels(mut chart.pixels, chart.g, chart.positions, titles, a, chart.lens)
-    chart.camera.captions = move hits.landmarks
     chart.camera.links = move hits.links
-    if !chart.g.groups.id.is_empty() { round_sky(mut chart.pixels, v) }
+    round_sky(mut chart.pixels, v)
 }

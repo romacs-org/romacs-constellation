@@ -1,0 +1,72 @@
+namespace stars
+
+priv fn ashina() -> Catalog {
+    Catalog {
+        names: ["Sekiro", "Ashina", "Sengoku history", "Castle records", "Unlinked"],
+        books: [false, false, false, true, false],
+        edges: [Edge { a: 0, b: 1 }, Edge { a: 2, b: 1 }, Edge { a: 2, b: 3 }],
+    }
+}
+
+test "individual suggestion shows a shared note with a backlink and never adds an edge" {
+    let c = Chart {}
+    chart_init(mut c, ashina(), 1080, 720)
+    let _ = interact(mut c, "focus", Input { index: 0 }, 0.0)
+    let _ = interact(mut c, "missing", Input {}, 0.1)
+    assert c.lens.path == [0, 1, 2]
+    assert c.g.edges.len() == 3 && c.lens.degree == [1, 2, 2, 1, 0]
+    let _ = interact(mut c, "previous", Input {}, 0.2)
+    assert interact(mut c, "open", Input {}, 0.3) == 1
+    let _ = interact(mut c, "next", Input {}, 0.4)
+    assert interact(mut c, "open", Input {}, 0.5) == 2
+    assert c.camera.active.start == 0 && c.camera.active.selected == 2
+}
+
+test "individual distance survives a local filter while a disconnected target has no path" {
+    let c = Chart {}
+    chart_init(mut c, ashina(), 1080, 720)
+    let _ = interact(mut c, "focus", Input { index: 0 }, 0.0)
+    let _ = interact(mut c, "trace", Input {}, 0.1)
+    let _ = interact(mut c, "focus", Input { index: 3 }, 0.2)
+    let _ = interact(mut c, "one", Input {}, 0.3)
+    assert c.lens.path == [0, 1, 2, 3]
+    let _ = interact(mut c, "previous", Input {}, 0.4)
+    assert interact(mut c, "open", Input {}, 0.5) == 2
+    let _ = interact(mut c, "focus", Input { index: 4 }, 0.6)
+    assert c.lens.path.is_empty() && c.camera.active.start == 0
+    assert interact(mut c, "open", Input {}, 0.7) == 4
+}
+
+test "individual input chooses a real pair then rerolls at the same origin" {
+    let c = Chart {}
+    chart_init(mut c, ashina(), 1080, 720)
+    let .InputEvent { kind, data } = catalog_input(r#"{"kind":"wander","roll":900000000000}"#)
+        else { assert false; return }
+    let _ = interact(mut c, kind, data, 0.1)
+    let root = c.camera.active.start
+    assert root < 3 && c.lens.path.len() >= 2 && c.lens.path[0] == root
+    assert c.camera.active.selected < 3
+    let _ = interact(mut c, "wander", Input { roll: 1 }, 0.2)
+    assert c.camera.active.start == root && c.lens.path.len() >= 2
+    let _ = interact(mut c, "global", Input {}, 0.3)
+    let _ = interact(mut c, "focus", Input { index: 4 }, 0.4)
+    let _ = interact(mut c, "missing", Input {}, 0.5)
+    assert c.camera.active.exhausted && c.camera.active.selected == 4 && c.lens.path.is_empty()
+    assert catalog_input(r#"{"kind":"missing","roll":-1}"#) is .Invalid { .. }
+    assert catalog_input(r#"{"kind":"wander"}"#) is .Invalid { .. }
+}
+
+test "failed discovery clears the old route and keeps its origin available" {
+    let c = Chart {}
+    let g = Catalog { names: ["Citation", "Source"], books: [false, true], edges: [Edge { a: 0, b: 1 }] }
+    chart_init(mut c, move g, 920, 600)
+    let _ = interact(mut c, "focus", Input { index: 0 }, 0.0)
+    let _ = interact(mut c, "trace", Input {}, 0.1)
+    let _ = interact(mut c, "focus", Input { index: 1 }, 0.2)
+    assert c.lens.path == [0, 1]
+    let _ = interact(mut c, "wander", Input {}, 0.3)
+    assert c.camera.active.exhausted && c.camera.active.start == NONE && c.lens.path.is_empty()
+    assert interact(mut c, "open", Input {}, 0.4) == 0
+    let _ = interact(mut c, "trace", Input {}, 0.5)
+    assert c.camera.active.start == 0 && !c.camera.active.exhausted
+}

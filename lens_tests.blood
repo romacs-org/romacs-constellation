@@ -21,12 +21,12 @@ test "lens keeps the whole catalog until selection and counts both ends of each 
     assert f.path.is_empty()
 }
 
-test "lens limits traversal in both directions and excludes a hidden trail start" {
+test "lens limits visibility in both directions without severing a trail" {
     let g = navigation_notes()
     let one = project(g, Active { selected: 0, depth: 1, start: 3 })
     assert one.visible == [true, true, true, false, false, false, false]
     assert one.nearby == one.visible
-    assert one.path.is_empty()
+    assert one.path == [3, 1, 0]
     assert one.degree == [3, 3, 4, 3, 2, 1, 0]
     let two = project(g, Active { selected: 0, depth: 2, start: 3 })
     assert two.visible == [true, true, true, true, false, false, false]

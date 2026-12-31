@@ -61,23 +61,6 @@ priv fn lens_path(parent: Vec<u64>, start: u64) -> Vec<u64> {
     path
 }
 
-// Group membership never changes which notes are adjacent or visitable.
-priv fn related_groups(g: Grouping, a: Active) -> Vec<bool> {
-    if a.landmark >= g.id.len() || a.hover != NONE || a.selected != NONE || a.start != NONE || a.depth != 0 { return [] }
-    let source = g.id[a.landmark]
-    let related = Vec.filled(g.regions.len(), false)
-    related[source] = true
-    for link in g.bridges {
-        if link.a == source { related[link.b] = true }
-        if link.b == source { related[link.a] = true }
-    }
-    related
-}
-
-priv fn group_preview(f: Filter, a: Active, v: View) -> bool {
-    !f.related.is_empty() && a.browsing == NONE && overview_scale(f.visible.len(), v)
-}
-
 priv fn combine_direction(old: Direction, next: Direction) -> Direction {
     match old {
         .None => next,
@@ -94,7 +77,7 @@ pub fn project(g: Catalog, active: Active) -> Filter {
     if focus < n { nearby[focus] = true }
     let degree: Vec<u64> = Vec.filled(n, 0)
     let incoming = 0u64
-    let directions = if focus < n && !g.groups.id.is_empty() && active.depth == 0 && active.start == NONE {
+    let directions = if focus < n && active.start == NONE {
         Vec.filled<Direction>(n, .None)
     } else { [] }
     for edge in g.edges {
@@ -113,10 +96,16 @@ pub fn project(g: Catalog, active: Active) -> Filter {
 
     let limited = active.selected < n && active.depth != 0
     let trace = active.selected < n && active.start < n
-    let parent = if limited || trace {
-        lens_tree(lens_links(g.edges, degree), active.selected, active.depth)
-    } else { [] }
-    let visible = Vec.from_fn(n) { i => !limited || parent[i] != NONE }
-    let path = lens_path(parent, active.start)
-    Filter { visible, path, nearby, degree, directions, incoming, related: related_groups(g.groups, active) }
+    let visible = Vec.filled(n, true)
+    let path: Vec<u64> = []
+    if limited || trace {
+        let links = lens_links(g.edges, degree)
+        if limited {
+            let parent = lens_tree(links, active.selected, active.depth)
+            for i in 0..n { visible[i] = parent[i] != NONE }
+        }
+        // The lens can hide a step without changing the distance between notes.
+        if trace { path = lens_path(lens_tree(links, active.selected, 0), active.start) }
+    }
+    Filter { visible, path, nearby, degree, directions, incoming }
 }
