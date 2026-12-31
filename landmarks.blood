@@ -273,6 +273,28 @@ priv fn rim_stem(center: Point, rim: f64, rect: LabelRect) -> LabelRect {
                 h: (center.y + dy * end / distance).round().to_i32() - sy }
 }
 
+// A diagonal stem aims at the corner of the plate's box. Carry its painted end
+// on to the rounded cap. The reserved stem, and so the placement, stays as planned.
+priv fn join_plate(stem: LabelRect, rect: LabelRect) -> LabelRect {
+    let cap = rect.h / 2
+    let x = stem.x + stem.w
+    let y = stem.y + stem.h
+    let dx = (x - std.num.clamp(x, rect.x + cap, rect.x + rect.w - cap)).to_f64()
+    let dy = (y - rect.y - cap).to_f64()
+    let distance = (dx*dx + dy*dy).sqrt()
+    if distance <= (cap + 1).to_f64() { return stem }
+    let short = 1.0 - (cap - 1).to_f64() / distance
+    LabelRect { x: stem.x, y: stem.y, w: stem.w - (dx * short).round().to_i32(), h: stem.h - (dy * short).round().to_i32() }
+}
+
+priv const CHEVRON: i32 = 3
+priv const CHEVRON_GAP: i32 = 7
+
+// Keep one gap before the chevron at every plate size and share the rest between
+// the ends. Letters start a pixel late and the chevron's stroke ends a pixel past
+// its tip, so the name sits a pixel left of the exact middle.
+priv fn title_inset(r: LabelRect, ink: LabelRect) -> i32 { (r.w - ink.w - CHEVRON_GAP - CHEVRON) / 2 - 1 }
+
 priv fn landmark_plate(b: LabelBrush, plan: PlannedLandmark, ink: LabelRect, hovered: bool) needs { LabelText } {
     let item = plan.item
     let r = plan.caption.rect
@@ -286,8 +308,8 @@ priv fn landmark_plate(b: LabelBrush, plan: PlannedLandmark, ink: LabelRect, hov
         // A lit link may pass behind an unrelated title.
         label_background(b, r, .Caption, 0.9 * fade)
     } else { label_background(b, r, .Title, 0.95 * fade) }
-    let padding = if plan.compact { 6i32 } else { 8 }
-    let x = (r.x + padding - ink.x).to_f64()
+    let start = r.x + title_inset(r, ink)
+    let x = (start - ink.x).to_f64()
     let y = (r.y + (r.h - ink.h) / 2 - ink.y).to_f64()
     LabelText.at(c, x, y + 1.0)
     plate_tint(b, 0.94 * fade)
@@ -295,14 +317,14 @@ priv fn landmark_plate(b: LabelBrush, plan: PlannedLandmark, ink: LabelRect, hov
     label_color(b, item.tone, if hovered { fade } else { fade * item.opacity })
     LabelText.at(c, x, y)
     LabelText.show(c, b.l)
-    let inset = std.num.min(10i32, (r.w - ink.w - padding) / 2)
-    let tip = (r.x + r.w - inset).to_f64()
+    let tip = (start + ink.w + CHEVRON_GAP + CHEVRON).to_f64()
     let middle = (r.y + r.h / 2).to_f64()
     if hovered { text_tint(b, 0.96, 0.99, 1.0, fade) }
     LabelText.weight(c, if hovered { 2.0 } else { 1.5 })
-    LabelText.at(c, tip - 3.0, middle - 3.0)
+    let arm = CHEVRON.to_f64()
+    LabelText.at(c, tip - arm, middle - arm)
     LabelText.line(c, tip, middle)
-    LabelText.line(c, tip - 3.0, middle + 3.0)
+    LabelText.line(c, tip - arm, middle + arm)
     LabelText.stroke(c)
 }
 
@@ -319,7 +341,7 @@ priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLan
         let .Some(t) = label_measure(brush, g, v, item, 0) else { continue }
         let stem = stem_bounds(line)
         if (line.w != 0 || line.h != 0) && label_clear(stem, taken) && label_clear(stem, margins) &&
-           label_clear(stem, routes) { landmark_line(b, item, line) }
+           label_clear(stem, routes) { landmark_line(b, item, join_plate(line, rect)) }
         landmark_plate(b, plan, t.ink, focus == item.index)
         let area = g.groups.regions[g.groups.id[item.index]]
         map.push(Landmark { index: item.index, rect, center: area.center, radius: area.radius })
