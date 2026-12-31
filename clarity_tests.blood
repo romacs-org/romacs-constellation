@@ -54,5 +54,38 @@ test "clarity: a suggested destination is distinct from a recorded trace and bys
     assert hits.is_empty()
     assert question[4*920*240..4*920*340] != trace[4*920*240..4*920*340]
     let scan = names_scan(c)
-    for t in scan.titles { if t.index == 3 { assert t.dim } }
+    let quiet = false
+    for t in scan.titles { if t.index == 3 { quiet = t.dim } }
+    assert quiet
+}
+
+test "framing: beginning a trace keeps both neighbors of the searched note in view" {
+    let c = zoom_chart(false, Active { paused: true })
+    c.positions[240].x = 1200.0
+    c.positions[321].x = -1200.0
+    let _ = interact(mut c, "focus", Input { index: 241 }, 0.0)
+    for i in 1..81 { advance(mut c, i.to_f64() / 60.0) }
+    let zoom = c.camera.view.zoom
+    assert zoom < 0.4
+    let _ = interact(mut c, "trace", Input {}, 1.4)
+    for i in 1..81 { advance(mut c, 1.4 + i.to_f64() / 60.0) }
+    assert c.camera.view.zoom == zoom
+}
+
+test "framing: hovering another note cannot move the camera away from a search result" {
+    let c = Chart {}
+    chart_init(mut c, ashina(), 1080, 720)
+    c.camera.active.paused = true
+    c.positions = [Point { x: -110.0 }, Point { y: 1200.0 }, Point { x: 900.0 },
+                   Point { y: 800.0 }, Point {}]
+    let _ = interact(mut c, "focus", Input { index: 4 }, 0.0)
+    for i in 1..81 { advance(mut c, i.to_f64() / 60.0) }
+    let zoom = c.camera.view.zoom
+    let point = map_input(c, 0)
+    let _ = interact(mut c, "move", point, 1.4)
+    for i in 1..11 {
+        advance(mut c, 1.4 + i.to_f64() / 60.0)
+        assert c.camera.active.hover == 0
+        assert c.camera.view.zoom == zoom
+    }
 }

@@ -343,9 +343,9 @@ priv fn gesture_fit(v: View, pos: Vec<Point>, filter: Filter, route: bool = fals
 // neighbors above and below, even when a long link spans most of the view.
 priv fn focus_zoom(v: View, pos: Vec<Point>, f: Filter, i: u64) -> f64 {
     let zoom = v.zoom.max(1.5)
-    if f.directions.is_empty() || f.degree[i] > ROUTE_LINKS { return zoom }
-    for j in 0..f.directions.len() {
-        if f.directions[j] is .None || !f.visible[j] { continue }
+    if i >= f.degree.len() || f.degree[i] > ROUTE_LINKS || f.path.len() > 1 { return zoom }
+    for j in f.selected_neighbors {
+        if !f.visible[j] { continue }
         let dx = (pos[j].x - pos[i].x).abs()
         let dy = (pos[j].y - pos[i].y).abs()
         zoom = zoom.min(0.39 * v.w.to_f64() / dx.max(1.0))

@@ -86,12 +86,19 @@ pub fn project(g: Catalog, active: Active) -> Filter {
     if focus < n { nearby[focus] = true }
     let degree: Vec<u64> = Vec.filled(n, 0)
     let incoming = 0u64
+    let selected_neighbors: Vec<u64> = []
     let directions = if focus < n && active.start == NONE {
         Vec.filled<Direction>(n, .None)
     } else { [] }
     for edge in g.edges {
         degree[edge.a] += 1
         degree[edge.b] += 1
+        // Camera framing follows the selection even when the pointer previews
+        // another note or trace mode takes over the directional captions.
+        if selected_neighbors.len() < ROUTE_LINKS {
+            if edge.a == active.selected { selected_neighbors.push(edge.b) }
+            else if edge.b == active.selected { selected_neighbors.push(edge.a) }
+        }
         if edge.a == focus {
             nearby[edge.b] = true
             if !directions.is_empty() { directions[edge.b] = combine_direction(directions[edge.b], .Outgoing) }
@@ -116,5 +123,5 @@ pub fn project(g: Catalog, active: Active) -> Filter {
         // The lens can hide a step without changing the distance between notes.
         if trace { path = lens_path(lens_tree(links, active.selected, 0), active.start) }
     }
-    Filter { visible, path, nearby, degree, directions, incoming }
+    Filter { visible, path, nearby, degree, selected_neighbors, directions, incoming }
 }
