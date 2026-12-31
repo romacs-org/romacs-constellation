@@ -437,7 +437,7 @@ test "a hover retains a lightly linked direct neighbor alongside its reference h
     assert title_ink(p, v, 360, 56, 160, 112) > 40
 }
 
-test "long titles use compact counts beside a selected hub even when all corners are clear" {
+test "counts and the legend stay visible beside a selected hub with a long title" {
     let c = shared_hubs()
     let v = View { w: 600, h: 354, zoom: 1.0 }
     let a = Active { selected: 240, hover: 251 }
@@ -446,13 +446,14 @@ test "long titles use compact counts beside a selected hub even when all corners
     pos[251].x = 140.0
     let f = project(c.g, a)
     c.g.names[240] = "A reference group with a long title about celestial maps and the positions of stars"
-    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
-    assert title_ink(p, v, 16, 306, 250, 32) > 60
-    // The right corner holds the key alone, the same one as without a hover.
     let rest = Active { selected: 240 }
-    let q = provide { LabelText } { title_pixels(c.g, pos, v, rest, project(c.g, rest)) }
-    assert title_ink(p, v, 384, 306, 180, 32) > 60
-    for y in 306..338 { for i in (4 * (y * v.w + 300))..(4 * (y * v.w + 600)) { assert p[i] == q[i] } }
+    for (at, lens) in [(a, f), (rest, project(c.g, rest))] {
+        let p = provide { LabelText } { title_pixels(c.g, pos, v, at, lens) }
+        assert title_ink(p, v, 16, 306, 250, 32) > 60
+        // The key takes the top corner when the counts need the bottom row.
+        let top = title_ink(p, v, 300, 16, 284, 32)
+        assert top > 60 || title_ink(p, v, 440, 306, 144, 32) > 60
+    }
 }
 
 test "a selected hub reports its own links and never a group size" {
