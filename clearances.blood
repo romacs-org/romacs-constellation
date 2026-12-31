@@ -57,10 +57,11 @@ priv fn clearer_rim(rect: LabelRect, old: LabelRect, area: Region, v: View, fixe
                     discs: Vec<Disc>, owner: u64) -> bool {
     let stem = outline_stem(area, v, rect)
     let before = outline_stem(area, v, old)
-    let length = (stem.w*stem.w + stem.h*stem.h).to_f64().sqrt().round()
-    if length < LEADER.to_f64() || !label_clear(stem_bounds(stem), fixed) { return false }
+    // Both endpoints snap to pixels. Allow a pixel of variation as the view pans.
+    let length = (stem.w*stem.w + stem.h*stem.h).to_f64().sqrt()
+    if length + 1.0 < LEADER.to_f64() || !label_clear(stem_bounds(stem), fixed) { return false }
     if label_clear(stem_bounds(before), fixed) && (before.w != 0 || before.h != 0) &&
-       length > (before.w*before.w + before.h*before.h).to_f64().sqrt().round() { return false }
+       length > (before.w*before.w + before.h*before.h).to_f64().sqrt() + 1.0 { return false }
     separation(rect, discs, owner) >= separation(old, discs, owner) + LEADER.to_f64()
 }
 
