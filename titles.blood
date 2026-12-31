@@ -63,6 +63,7 @@ priv struct LabelSelection {
     titles: Vec<LabelCandidate> = [],
     endpoints: Vec<LabelCandidate> = [],
     active_obstacles: Vec<LabelRect> = [],
+    bodies: Vec<LabelRect> = [],
     routes: Vec<LabelRect> = [],
     direct: bool = false,
     occupied: Vec<bool>,
@@ -285,6 +286,15 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         let at = screen_point(pos[i], v)
         occupy(mut selection.occupied, cells, v, at.x, at.y)
         let item = title_item(i, at, g, a, f, scope)
+        // Ordinary names can cover a dot whose own title missed the shortlist.
+        // On the large map protect busy notes even during a preview.
+        if !scope.large || (scope.overview && f.degree[i] >= 50) {
+            let radius = marker_radius(star_radius(f.degree[i], v.zoom), g.books[i])
+            let reach = marker_extent(radius, g.books[i])
+            if label_intersects(at.x, at.y, v, reach) {
+                selection.bodies.push(label_marker(item, reach.ceil().to_i32()))
+            }
+        }
         if protects_marker(item, g, a, scope) {
             let gap = label_gap(item, g, v, f)
             if label_intersects(at.x, at.y, v, gap.to_f64()) { selection.active_obstacles.push(label_marker(item, gap)) }

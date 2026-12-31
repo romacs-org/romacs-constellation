@@ -195,6 +195,6 @@ test "individual links yield to a trace beyond local depth" {
     assert f.path == [0u64, 1, 2]
     assert !f.visible[0] && f.visible[1] && f.visible[2]
     let text = scope_text(g, a, f)
-    assert text.contains("2 links / outside local view / Game → Trade routes ← History")
+    assert text.contains("1 of 2 links in local view / Game → Trade routes ← History")
     assert label_scan(g, pos, v, a, f).endpoints.is_empty()
 }

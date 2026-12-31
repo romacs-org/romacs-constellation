@@ -29,7 +29,7 @@ test "distance readout distinguishes an invisible start from a disconnected one"
     assert !f.visible[0]
     for full in [true, false] {
         let local = scope_summary(g, a, f, full)
-        assert local.text.contains("outside local view") && local.text.contains("2 links")
+        assert local.text.contains("1 of 2 links in local view")
         let missing = Active { start: 3, selected: 1, depth: 1 }
         let none = scope_summary(g, missing, project(g, missing), full)
         assert none.text.contains("No path") && !none.text.contains("in view")
