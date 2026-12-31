@@ -314,3 +314,133 @@ test "zoom non-direct reservations never change pin leaders on local or busy not
         }
     }
 }
+
+priv fn zoom_winds(name: str) -> Chart {
+    let c = winds_chart()
+    c.camera.view = View { w: 1372, h: 845, zoom: 0.6874 }
+    c.g.names[4] = name.clone()
+    c.g.names[197] = "Stellar evolution · 198"
+    c.positions[197] = Point { x: -29.0, y: -75.0 }
+    c.positions[308] = Point { x: -260.0, y: -205.0 }
+    c.g.edges.push(Edge { a: 308, b: 197 })
+    c
+}
+
+priv fn zoom_winds_hit(c: Chart, a: Active) -> LabelRect needs { LabelText } {
+    let v = c.camera.view
+    let f = project(c.g, a)
+    let selection = label_scan(c.g, c.positions, v, a, f)
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let hits = labels(mut pixels, c.g, c.positions, v, a, f)
+    assert hits.links.len() == 6
+    for hit in hits.links {
+        if hit.index == 4 {
+            assert hit.source == 197 && label_clear(hit.rect, selection.routes)
+            return hit.rect
+        }
+    }
+    assert false
+    LabelRect {}
+}
+
+test "zoom group endpoint matches the same ordinary endpoint for all three directions" {
+    let c = zoom_winds("Stellar winds")
+    provide { LabelText } {
+        for direction in [Direction.Outgoing, .Incoming, .Both] {
+            if direction is .Incoming {
+                for edge in mut c.g.edges {
+                    if edge.a == 197 && edge.b == 4 { edge = Edge { a: 4, b: 197 } }
+                }
+            }
+            if direction is .Both { c.g.edges.push(Edge { a: 197, b: 4 }) }
+            let pin = zoom_winds_hit(c, Active { browsing: 4, hover: 197 })
+            let ordinary = zoom_winds_hit(c, Active { browsing: 4, selected: 197 })
+            assert pin.h == ordinary.h && pin.w == ordinary.w
+        }
+    }
+}
+
+test "zoom long group name still owns a directional hit after compact overflow" {
+    let c = zoom_winds("Spaced repetition and long term memory")
+    for edge in mut c.g.edges {
+        if edge.a == 197 && edge.b == 4 { edge = Edge { a: 4, b: 197 } }
+    }
+    provide { LabelText } {
+        let pin = zoom_winds_hit(c, Active { browsing: 4, hover: 197 })
+        let ordinary = zoom_winds_hit(c, Active { browsing: 4, selected: 197 })
+        assert pin.w > 200 && pin.h < ordinary.h
+    }
+}
+
+test "zoom group endpoint has one continuous stroke without a brighter stub" {
+    let c = zoom_winds("Stellar winds")
+    let a = Active { browsing: 4, hover: 197 }
+    let f = project(c.g, a)
+    let v = c.camera.view
+    let item = label_scan(c.g, c.positions, v, a, f).titles[0]
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let hits = provide { LabelText } { labels(mut pixels, c.g, c.positions, v, a, f) }
+    assert item.index == 4 && hits.links[0].index == 4
+    let stem = marker_stem(item, label_gap(item, c.g, v, f), hits.links[0].rect)
+    assert stem.w == 0 && stem.h > LEADER + 2
+    let start = 4 * (v.w * stem.y.to_u64() + stem.x.to_u64()) + 3
+    let alpha = pixels[start + 4*v.w]
+    assert alpha > 0
+    for row in 1..(stem.h - 1) {
+        assert pixels[start + 4*v.w*row.to_u64()] == alpha
+    }
+}
+
+test "zoom reciprocal pin slides between spokes when radial leaders cross the route" {
+    let c = zoom_winds("Stellar winds")
+    c.g.edges.push(Edge { a: 4, b: 197 })
+    let v = c.camera.view
+    let a = Active { browsing: 4, hover: 197 }
+    let f = project(c.g, a)
+    for (i, x, y) in [(0u64, 829.0f64, 398.0f64), (1, 664.0, 481.0), (2, 749.0, 467.0),
+                      (3, 684.0, 331.0), (4, 694.0, 410.0), (197, 649.0, 378.0), (308, 495.0, 277.0)] {
+        c.positions[i] = Point { x: (x - 686.0)/v.zoom, y: (y - 422.5)/v.zoom }
+    }
+    let selection = label_scan(c.g, c.positions, v, a, f)
+    let item = selection.titles[0]
+    assert item.index == 4 && item.direction is .Both
+    let r = provide { LabelText } { zoom_winds_hit(c, a) }
+    let stem = marker_stem(item, label_gap(item, c.g, v, f), r)
+    assert stem.w.abs() + stem.h.abs() >= LEADER
+    assert label_clear(stem_bounds(stem), selection.routes)
+}
+
+test "zoom staggered retry favors the outward side when both sides fit" {
+    let v = View { w: 500, h: 300, zoom: 1.0 }
+    let routes: Vec<LabelRect> = [LabelRect { w: 500, h: 125 }, LabelRect { y: 150, w: 500, h: 1 },
+                  LabelRect { y: 175, w: 500, h: 125 }]
+    let obstacles = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2, preferred: routes }
+    for side in [-1i32, 1] {
+        let item = LabelCandidate { x: 250, y: 150, pinned: true, direction: .Incoming, side }
+        let t = LabelTitle { item, gap: 21, size: LabelRect { w: 100, h: 24 }, ink: LabelRect {} }
+        let other = LabelTitle { item: LabelCandidate { x: 30, y: 30 }, gap: 10, size: t.size, ink: t.ink }
+        let pins: Vec<LabelRect> = [label_marker(item, t.gap), label_marker(other.item, other.gap)]
+        let positions: Vec<Option<LabelRect>> = [.Some(LabelRect { x: 280, y: 138, w: 100, h: 24 }), .None]
+        clear_pin_leaders([t, other], v, pins, [], obstacles, mut positions)
+        let r = positions[0] ?? LabelRect {}
+        assert label_clear(r, obstacles.preferred) && label_clear(stem_bounds(marker_stem(item, 21, r)), obstacles.preferred)
+        if side > 0 { assert r.x > item.x } else { assert r.x + r.w < item.x }
+    }
+}
+
+test "zoom shallow view keeps a long browsed hub title beside its marker" {
+    let c = zoom_winds("Spaced repetition and long term memory")
+    let v = View { w: 500, h: 90, zoom: 1.0 }
+    let a = Active { browsing: 4, hover: 197 }
+    let f = project(c.g, a)
+    let pos = Vec.filled(c.g.names.len(), Point { x: -2000.0 })
+    pos[4] = Point {}
+    pos[197] = Point { x: -180.0 }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let hits = provide { LabelText } { labels(mut pixels, c.g, pos, v, a, f) }
+    assert hits.links.len() == 1 && hits.links[0].index == 4 && hits.links[0].source == 197
+    let r = hits.links[0].rect
+    assert label_inside(r, v, 2) && r.x > 250
+    let (_, green) = zoom_colors(pixels, v, r)
+    assert green > 10
+}
