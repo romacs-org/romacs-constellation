@@ -1,0 +1,70 @@
+namespace stars
+
+priv fn corner_title(blockers: Vec<LabelRect>, routes: Vec<LabelRect> = []) -> (LabelRect, Vec<LabelRect>, Vec<u8>) needs { LabelText } {
+    let v = View { w: 320, h: 200 }
+    let item = LabelCandidate { index: 0, x: 160, y: 100, backed: true }
+    let g = Catalog { names: ["Sextant"], books: [false], edges: [], groups: Grouping { id: [0] } }
+    let own = label_marker(item, 8)
+    let lanes = routes.clone()
+    if lanes.is_empty() {
+        lanes.push(LabelRect { x: 159, w: 2, h: 200 })
+        lanes.push(LabelRect { y: 99, w: 320, h: 2 })
+    }
+    lanes.push(own)
+    let avoid = LabelObstacles { markers: [own], groups: [], preferred: lanes,
+                                 occupied: Vec.filled(40 * 25, false), inset: 2 }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let surface = LabelText.image(mut pixels, 0, 320, 200, 1280)
+    defer LabelText.drop_surface(surface)
+    let ctx = LabelText.create(surface)
+    defer LabelText.destroy(ctx)
+    let l = label_layout(ctx)
+    defer LabelText.unref(l)
+    let font = LabelText.font(c"Noto Sans 12px")
+    defer LabelText.free(font)
+    let b = LabelBrush { c: ctx, l, normal: font, strong: font, compact: font }
+    let taken = blockers.clone()
+    let r = label_title(b, g, v, item, 8, mut taken, avoid) ?? LabelRect {}
+    LabelText.flush(surface)
+    (r, taken, pixels)
+}
+
+test "secondary leader draws and reserves the diagonal from the marker to the rounded title" {
+    let (r, taken, pixels) = provide { LabelText } { corner_title([]) }
+    assert r.x + r.w == 146 && r.y + r.h == 86
+    for i in 5..17 {
+        assert pixels[4 * ((100 - i) * 320 + 160 - i) + 3] > 100
+        assert !label_clear(LabelRect { x: 160 - i.to_i32(), y: 100 - i.to_i32(), w: 1, h: 1 }, taken)
+    }
+    assert pixels[4 * (90 * 320 + 136) + 3] == 0
+}
+
+test "secondary leader retries on the other side when only the diagonal is blocked" {
+    let block = LabelRect { x: 149, y: 89, w: 2, h: 2 }
+    let (r, taken, pixels) = provide { LabelText } { corner_title([block]) }
+    assert r.x == 174 && r.y + r.h == 86
+    assert pixels[4 * (90 * 320 + 169) + 3] > 100
+    assert label_clear(block, taken[1..])
+}
+
+test "secondary leader leaves a rare route endpoint without crossing the shaft or a nearby route" {
+    let v = View { w: 320, h: 200 }
+    let routes: Vec<LabelRect> = []
+    let blockers: Vec<LabelRect> = [LabelRect { x: 152, y: 62, w: 16, h: 16 },
+                                    LabelRect { x: 152, y: 122, w: 16, h: 16 },
+                                    LabelRect { x: 104, y: 92, w: 16, h: 16 }]
+    for y in [100.0f64, 90.0] {
+        reserve_segment(mut routes, Point { x: 160.0, y }, Point { x: 310.0, y }, v)
+        let (r, taken, pixels) = provide { LabelText } { corner_title(blockers, routes) }
+        assert r.x + r.w == 146
+        assert label_clear(r, routes)
+        assert label_clear(taken[blockers.len()], routes[1..])
+        if y == 100.0 {
+            assert r.y + r.h == 86
+            assert pixels[4 * (90 * 320 + 150) + 3] > 100
+        } else {
+            assert r.y == 114
+            assert pixels[4 * (109 * 320 + 150) + 3] > 100
+        }
+    }
+}
