@@ -91,6 +91,7 @@ priv fn update_neighborhood(mut chart: Chart, now: f64) {
         if !chart.overview.is_empty() {
             chart.positions = chart.overview
             chart.overview = []
+            chart.camera.links = []
             chart.lens = project(chart.g, a)
             chart.local_root = NONE
             chart.local_depth = 0
@@ -102,7 +103,13 @@ priv fn update_neighborhood(mut chart: Chart, now: f64) {
     if chart.camera.camera is .DelayedRefit(t) && now <= t { return }
     let anchor = chart.positions[a.selected]
     if chart.overview.is_empty() { chart.overview = chart.positions }
+    // A held caption belongs to its painted layout. Let follow pick again
+    // before deriving any directions from a source that just disappeared.
+    chart.camera.links = []
     chart.lens = project(chart.g, a)
+    if chart.camera.pointer is .Preview(p) && !gesture_visible(chart.lens, a.hover) {
+        chart.camera.pointer = .Tracking(p)
+    }
     let layout = neighborhood(chart.lens.local_parent, a.selected, chart.camera.view)
     if chart.camera.camera is .Fixed || chart.camera.camera is .Zoom(_, _) {
         for p in mut layout { p.x += anchor.x; p.y += anchor.y }
