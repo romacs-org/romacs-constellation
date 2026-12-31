@@ -249,6 +249,15 @@ test "cross-group key follows the overview cue and falls back to the compact leg
         for a in [Active { selected: 241 }, Active { hover: 241, selected: 241 }] {
             assert !threads_key(title_pixels(c.g, c.positions, v, a, project(c.g, a)), v)
         }
+        for width in [450u64, 600] {
+            v.w = width
+            let full = title_pixels(c.g, c.positions, v, Active {}, project(c.g, Active {}))
+            assert threads_key(full, v)
+            let a = Active { hover: 242 }
+            let hover = title_pixels(c.g, c.positions, v, a, project(c.g, a))
+            assert threads_key(hover, v)
+            for i in (16 * v.w * 4)..(48 * v.w * 4) { assert full[i] == hover[i] }
+        }
         v.w = 434
         let small = title_pixels(c.g, c.positions, v, Active {}, project(c.g, Active {}))
         assert !threads_key(small, v) && title_ink(small, v, 16, 16, 418, 32) > 160
@@ -296,6 +305,24 @@ test "each titled group cues at most three quiet notes with different destinatio
     for note in notes { if ids[note] == ids[255] { assert note != 240 } }
 }
 
+// Read the clear columns between painted marks, words and divider.
+priv fn threads_spacing(p: Vec<u8>, v: View, r: LabelRect) {
+    let spaces: Vec<u64> = []
+    let gap = 0u64
+    for x in (r.x + 18).to_u64()..(r.x + r.w - 10).to_u64() {
+        let ink = false
+        for y in (r.y + 7).to_u64()..(r.y + r.h - 7).to_u64() {
+            if p[4 * (y * v.w + x) + 1] > 85 { ink = true; break }
+        }
+        if !ink { gap += 1; continue }
+        if gap >= 6 { spaces.push(gap) }
+        gap = 0
+    }
+    assert spaces.len() == 7
+    for i in [0u64, 2, 4] { assert spaces[i] <= 7 }
+    for i in [1u64, 3, 5, 6] { assert spaces[i] >= 14 && spaces[i] <= 16 }
+}
+
 test "the cross-group key stays beside status across note hover in a tight corner" {
     let v = View { w: 1100, h: 400 }
     let status = LabelRect { x: 16, y: 352, w: 420, h: 32 }
@@ -321,6 +348,7 @@ test "the cross-group key stays beside status across note hover in a tight corne
             assert label_clear(r, [status, caption])
             LabelText.flush(surface)
             assert threads_key(p, v) == connectors
+            if connectors { threads_spacing(p, v, r) }
             assert p[4 * (368 * v.w + 1082) + 3] > 180
             assert p[4 * (368 * v.w + 1083) + 3] == 0
             let blocked = legend_draw(b, v, status, [status], [caption, r], true, connectors) ?? LabelRect {}

@@ -206,3 +206,27 @@ test "a faded hub cue never covers the ring of a rare link" {
         assert signposts_cover(signposts_rare(true), v) > 10
     }
 }
+
+test "a small bridge note has a clear center and colored rim on all four sides" {
+    let v = signposts_view()
+    let g = signposts_map([Edge { a: 45, b: 5 }])
+    let at = signposts_cell(5)
+    let center = at.y.to_u64() * v.w + at.x.to_u64()
+    for color in [0u64, 0x121212, 0x2d353b, 0xeff1f5] {
+        v.palette = chart_palette(color)
+        let p = signposts_paint(g, signposts_places(v), v, Active {})
+        for step in [1u64, v.w] {
+            for i in [center - step, center + step] {
+                for k in 0..3 { assert p[4 * i + k] > 225 }
+            }
+            for i in [center - 2 * step, center + 2 * step] {
+                // Group zero is blue. Both sky and pearl are nearly neutral.
+                assert p[4 * i].to_u64() > p[4 * i + 2].to_u64() + 55
+            }
+            // The third pixel is reserved for a direct endpoint's glow.
+            for i in [center - 3 * step, center + 3 * step] {
+                assert p[4 * i].to_u64() < p[4 * i + 2].to_u64() + 30
+            }
+        }
+    }
+}

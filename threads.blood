@@ -185,17 +185,25 @@ priv fn signpost_radius(s: Star, zoom: f64) -> f64 {
     s.radius.max(SIGNPOST_RADIUS + (8.0 * (zoom - 0.45)).clamp(0.0, 2.2))
 }
 
+// Keep even the brightest group colors distinct from the pale center.
+priv fn signpost_rim(p: Palette, hue: u8) -> Ink {
+    let rim = note_ink(hue)
+    if p.paper { paper_ink(rim) } else { tint(NIGHT, rim, 0.86) }
+}
+
 // The center is light at night and open on paper, where a hub's is dark.
 priv fn signpost_core(p: Palette) -> Ink { if p.paper { ground(p) } else { PEARL } }
 
 // A thin edge in the color of the sky keeps the rim clear of its neighbors.
 priv fn signpost(mut p: Vec<u8>, v: View, s: Star, alpha: f64) {
     let r = signpost_radius(s, v.zoom)
-    let rim = if v.palette.paper { paper_ink(note_ink(s.hue)) } else { note_ink(s.hue) }
+    let rim = signpost_rim(v.palette, s.hue)
     let edge = if v.palette.paper { paper_ink(NIGHT) } else { NIGHT }
     let core = signpost_core(v.palette)
     let reach = r + EDGE_PAD + marker_outline(s.degree, v.zoom).max(SIGNPOST_EDGE)
     if !on_screen(s.at, v, reach) { return }
+    // Narrow both fades on tiny rings without growing into the endpoint glow.
+    let sharpness = (4.0 / r).max(1.0)
     for y in bound(s.at.y - reach, v.h)..bound(s.at.y + reach + 1.0, v.h) {
         let dy = y.to_f64() - s.at.y
         for x in bound(s.at.x - reach, v.w)..bound(s.at.x + reach + 1.0, v.w) {
@@ -203,8 +211,8 @@ priv fn signpost(mut p: Vec<u8>, v: View, s: Star, alpha: f64) {
             let d = (dx * dx + dy * dy).sqrt()
             let cover = (reach - d).clamp(0.0, 1.0)
             if cover == 0.0 { continue }
-            let body = (r + EDGE_PAD - d).clamp(0.0, 1.0)
-            let hole = (r * SIGNPOST_CORE + 0.5 - d).clamp(0.0, 1.0)
+            let body = ((r + EDGE_PAD - d) * sharpness).clamp(0.0, 1.0)
+            let hole = ((r * SIGNPOST_CORE + 0.5 - d) * sharpness).clamp(0.0, 1.0)
             blend(mut p, 4 * (y * v.w + x), tint(edge, tint(rim, core, hole), body), alpha * cover)
         }
     }
