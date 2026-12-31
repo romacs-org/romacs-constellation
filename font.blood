@@ -64,7 +64,7 @@ priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
     let above = item.y - gap - size.h
     let leader = item.cluster > 0 && gap == item.cluster + LEADER
     let secondary = item.rank < HUB_RANK && leader
-    let ordinary = secondary && item.backed && v.zoom >= 0.45 && !item.diagonal && !item.pinned && item.direction is .None
+    let ordinary = leader && !item.diagonal && ordinary_caption(item, v)
     let reach = if ordinary { std.num.max(14i32, size.w / 2 - 28) } else { 14 }
     let leftward = item.x + reach - size.w
     let rightward = item.x - reach
@@ -86,8 +86,8 @@ priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
         let rect = LabelRect { x: left, y: top, w: size.w, h: size.h }
         if !label_clear(rect, taken) || !label_clear(rect, hubs) { continue }
         if !occupied.is_empty() && leader {
-            let stem = label_leader(item, rect)
-            if !label_inside(stem, v, inset) || !label_clear(stem, taken) || !label_clear(stem, hubs) { continue }
+            let stem = leader_bounds(label_stroke(item, rect, v))
+            if !label_inside(stem, v, inset) || !label_clear(stem, taken) || !leader_clear(stem, item, v, hubs) { continue }
         }
         let score = label_crowding(rect, v, occupied)
         if ordinary {
@@ -346,16 +346,50 @@ priv fn label_leader(item: LabelCandidate, r: LabelRect) -> LabelRect {
     LabelRect { x, y: r.y + r.h / 2 - 1, w: LEADER + 1, h: 2 }
 }
 
-priv fn label_connect(b: LabelBrush, stem: LabelRect, book: bool, item: LabelCandidate) needs { LabelText } {
+priv fn ordinary_caption(item: LabelCandidate, v: View) -> bool {
+    item.rank < HUB_RANK && item.backed && v.zoom >= 0.45 && !item.pinned && item.direction is .None
+}
+
+priv fn label_stroke(item: LabelCandidate, r: LabelRect, v: View) -> LabelRect {
+    let tick = label_leader(item, r)
+    let aligned = if tick.w == 2 { tick.x + 1 == item.x } else { tick.y + 1 == item.y }
+    if !aligned && ordinary_caption(item, v) { return marker_stem(item, item.cluster, r) }
+    LabelRect { x: tick.x + 1, y: tick.y + 1, w: tick.w - 2, h: tick.h - 2 }
+}
+
+priv fn leader_bounds(line: LabelRect) -> LabelRect {
+    let r = stem_bounds(line)
+    LabelRect { x: r.x - 1, y: r.y - 1, w: r.w + 1, h: r.h + 1 }
+}
+
+priv fn leader_clear(stem: LabelRect, item: LabelCandidate, v: View, hubs: [LabelRect]) -> bool {
+    if label_clear(stem, hubs) { return true }
+    if !ordinary_caption(item, v) { return false }
+    // A diagonal starts inside its own marker's square. Markers follow
+    // route tiles, so keep even a coincident tile in the clearance check.
+    for j in 0..hubs.len() {
+        let i = hubs.len() - 1 - j
+        let r = hubs[i]
+        if r.w != r.h || r.w > item.cluster * 2 { continue }
+        if r.x * 2 + r.w == item.x * 2 && r.y * 2 + r.h == item.y * 2 {
+            return label_clear(stem, hubs[..i]) && label_clear(stem, hubs[i+1..])
+        }
+    }
+    false
+}
+
+priv fn label_connect(b: LabelBrush, r: LabelRect, book: bool, item: LabelCandidate, v: View) -> LabelRect needs { LabelText } {
+    let stem = label_stroke(item, r, v)
     let c = b.c
     let alpha = if item.dim { 0.26 } else { 0.86 }
     if !book && item.cluster > 0 && item.rank < HUB_RANK { label_color(b, item.tone, 0.8) }
     else { label_accent(b, book, alpha) }
     LabelText.cap(c, 1)
     LabelText.weight(c, 2.0)
-    LabelText.at(c, (stem.x + 1).to_f64(), (stem.y + 1).to_f64())
-    LabelText.line(c, (stem.x + stem.w - 1).to_f64(), (stem.y + stem.h - 1).to_f64())
+    LabelText.at(c, stem.x.to_f64(), stem.y.to_f64())
+    LabelText.line(c, (stem.x + stem.w).to_f64(), (stem.y + stem.h).to_f64())
     LabelText.stroke(c)
+    leader_bounds(stem)
 }
 
 priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
@@ -377,11 +411,7 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
             let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset, avoid.occupied) else { continue }
             let covered = label_crowding(r, v, avoid.occupied)
             if item.rank < HUB_RANK && !item.on_path && covered >= 4 { return .None }
-            if offset > item.cluster {
-                let stem = label_leader(item, r)
-                label_connect(b, stem, book, item)
-                taken.push(stem)
-            }
+            if offset > item.cluster { taken.push(label_connect(b, r, book, item, v)) }
             label_draw(b, b.l, item, r, t.ink, book)
             taken.push(r)
             return .Some(r)
@@ -420,11 +450,7 @@ priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
     let target = anchor_target(anchor, t.size, clearance, v, taken, avoid)
     if target is .Some(r) {
         if minor && label_crowding(r, v, avoid.occupied) > 0 { return .None }
-        if linked {
-            let stem = label_leader(anchor, r)
-            label_connect(b, stem, book, anchor)
-            taken.push(stem)
-        }
+        if linked { taken.push(label_connect(b, r, book, anchor, v)) }
         label_draw(b, b.l, item, r, t.ink, book)
         taken.push(r)
         return .Some(r)
