@@ -1,0 +1,45 @@
+namespace stars
+
+// Keep the focus screen coordinates, including the two dots below the book.
+priv fn margin_titles(book: bool) -> (View, Vec<u8>) needs { LabelText } {
+    let c = navigation_chart(0)
+    let v = c.camera.view
+    let points: Vec<(u64, f64, f64)> = if book {
+        [(1u64, 876.4f64, 8.4f64), (2, 800.7, 37.5), (3, 1004.1, 28.7)]
+    } else { [(1, 282.1, 449.8), (2, 198.3, 476.8)] }
+    for (i, x, y) in points {
+        c.positions[i] = Point { x: (x - 686.0) / v.zoom, y: (y - 422.5) / v.zoom }
+    }
+    c.g.edges.push(Edge { a: 1, b: 250 })
+    if !book { c.g.edges.push(Edge { a: 1, b: 251 }) }
+    c.g.books[1] = book
+    c.g.names[1] = if book { "Ancient navigation handbook" } else { "Ancient navigation · 162" }
+    (v, navigation_titles(c))
+}
+
+test "focus margins: the handbook fits below its diamond away from the top edge" {
+    provide { LabelText } {
+        let (v, p) = margin_titles(true)
+        assert title_ink(p, v, 650, 0, 460, 14) == 0
+        assert title_ink(p, v, 650, 14, 460, 40) > 100
+    }
+}
+
+test "focus margins: a note gives the next dot space without losing its title" {
+    provide { LabelText } {
+        let (v, p) = margin_titles(false)
+        assert title_ink(p, v, 100, 400, 360, 100) > 100
+        for y in 470..484 {
+            for x in 198..214 { assert p[(y * v.w + x) * 4 + 3] == 0 }
+        }
+    }
+}
+
+test "focus margins: an ordinary title keeps its only slot by the frame" {
+    let v = View { w: 200, h: 80, zoom: 1.5 }
+    let item = LabelCandidate { x: 100, y: 42, backed: true, cluster: 8 }
+    let size = LabelRect { w: 162, h: 20 }
+    let avoid = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2 }
+    let r = anchor_target(item, size, 14, v, [LabelRect { y: 55, w: 200, h: 25 }], avoid) ?? LabelRect {}
+    assert r.w == size.w && r.y == 8
+}
