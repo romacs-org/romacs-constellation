@@ -286,3 +286,34 @@ test "each titled group cues at most three quiet notes with different destinatio
     assert count[ids[255]] > 1
     for note in notes { if ids[note] == ids[255] { assert note != 240 } }
 }
+
+test "the cross-group key stays beside status across note hover in a tight corner" {
+    let v = View { w: 1100, h: 400 }
+    let status = LabelRect { x: 16, y: 352, w: 420, h: 32 }
+    let caption = LabelRect { x: 510, y: 352, w: 168, h: 32 }
+    for connectors in [true, false] {
+        let p = threads_canvas(v)
+        provide { LabelText } {
+            let surface = LabelText.image(mut p, 0, 1100, 400, 4400)
+            defer LabelText.drop_surface(surface)
+            let ctx = LabelText.create(surface)
+            defer LabelText.destroy(ctx)
+            let l = label_layout(ctx)
+            defer LabelText.unref(l)
+            let strong = LabelText.font(c"Noto Sans Semi-Bold 13px")
+            defer LabelText.free(strong)
+            let normal = LabelText.font(c"Noto Sans 12px")
+            defer LabelText.free(normal)
+            let b = LabelBrush { c: ctx, l, normal, strong }
+            let r = legend_draw(b, v, status, [status, caption], [], true, connectors) ?? LabelRect {}
+            assert r.y == status.y && r.x + r.w == 1084
+            assert label_clear(r, [status, caption])
+            LabelText.flush(surface)
+            assert threads_key(p, v) == connectors
+            assert p[4 * (368 * v.w + 1082) + 3] > 180
+            assert p[4 * (368 * v.w + 1083) + 3] == 0
+            let blocked = legend_draw(b, v, status, [status], [caption, r], true, connectors) ?? LabelRect {}
+            assert blocked.y == 16 && label_clear(blocked, [status, caption, r])
+        }
+    }
+}
