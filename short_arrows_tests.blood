@@ -1,0 +1,65 @@
+namespace stars
+
+// Pleiades at dawn and Heliacal rising at overview zoom, translated by whole pixels.
+priv fn short_link(v: View, selected: bool, reverse: bool, phase: f64) -> Vec<u8> {
+    let a = Star { at: Point { x: 15.16547, y: 15.59050 }, radius: star_radius(2, v.zoom), degree: 2,
+                   group: 7, stage: .Quiet, active: true, selected, book: false, dim: false, path: NONE }
+    let b = Star { at: Point { x: 44.57558, y: 18.85564 }, radius: star_radius(3, v.zoom), degree: 3,
+                   group: 7, stage: .Endpoint, active: false, selected: false, book: false, dim: false, path: NONE }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    sky(mut p, v)
+    if reverse { arrow(mut p, v, b, a, SKY, phase, false) }
+    else { arrow(mut p, v, a, b, MINT, phase, false) }
+    draw_star(mut p, v, b, false)
+    draw_star(mut p, v, a, false)
+    p
+}
+
+test "short arrows stay still when the bead would cross either head" {
+    for background in [0u64, 0xeff1f5] {
+        let v = View { w: 60, h: 36, zoom: 0.13636, palette: chart_palette(background) }
+        for selected in [false, true] {
+            for reverse in [false, true] {
+                let p = short_link(v, selected, reverse, 0.0)
+                assert p == short_link(v, selected, reverse, 0.762)
+            }
+        }
+    }
+}
+
+test "short arrows show both wings and leave space before the destination marker" {
+    for background in [0u64, 0xeff1f5] {
+        let v = View { w: 60, h: 36, zoom: 0.13636, palette: chart_palette(background) }
+        let p = short_link(v, true, false, 0.0)
+        let gap = p[4 * (v.w * 18 + 40) + 1].to_i32()
+        for (x, y) in [(34u64, 15u64), (33, 20), (38, 18), (44, 19)] {
+            let ink = p[4 * (v.w * y + x) + 1].to_i32()
+            assert if v.palette.paper { ink + 55 < gap } else { ink > gap + 55 }
+        }
+        let back = short_link(v, true, true, 0.0)
+        let wing = 4 * (v.w * 15 + 31) + 1
+        let change = back[wing].to_i32() - p[wing].to_i32()
+        assert if v.palette.paper { change < -55 } else { change > 55 }
+    }
+}
+
+test "short arrows keep the pulse only if clipping leaves no room for a head" {
+    let a = Star { at: Point { x: 5.0, y: 20.0 }, radius: 2.0, degree: 1,
+                   active: true, selected: false, book: false, dim: false, path: NONE }
+    let b = a
+    b.active = false
+    b.at.x = 64.0
+    for width in [20u64, 45] {
+        let v = View { w: width, h: 40 }
+        let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+        let q = p.clone()
+        arrow(mut p, v, a, b, MINT, 0.0, false)
+        arrow(mut q, v, a, b, MINT, 0.15, false)
+        if width == 45 {
+            assert p[4 * (22 * v.w + 37) + 1] > 120
+            assert p == q
+        } else {
+            assert q[4 * (20 * v.w + 16) + 2] > p[4 * (20 * v.w + 16) + 2]
+        }
+    }
+}
