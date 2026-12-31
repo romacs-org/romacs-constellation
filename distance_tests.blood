@@ -43,7 +43,8 @@ test "distance readout keeps local direction counts and pause when names do not 
     let brief = scope_summary(g, a, f, false)
     assert brief.text.contains("2 in · 0 out") && brief.text.contains("Paused")
     let full = scope_summary(g, a, f, true)
-    assert full.text.contains("Library Trade") && full.text.contains("m possible link")
+    assert full.text.contains("Library Trade") && full.text.contains("Click to select")
+    assert !full.text.contains("t trace") && !full.text.contains("m possible link")
 }
 
 test "distance readout teaches search and random paths before selection" {
@@ -63,10 +64,11 @@ test "distance readout separates a possible link from no match and no path" {
     a.exhausted = true
     for full in [true, false] {
         let none = scope_summary(g, a, f, full)
-        assert none.text.contains("No possible link") && !none.text.contains("History")
+        assert none.text.contains("No possible link found") && none.text.contains("2 links")
     }
     a.gap = false
-    assert scope_summary(g, a, f, true).text.contains("No path found")
+    assert scope_summary(g, a, f, true).text.contains("No other reachable note")
+    assert scope_summary(g, a, f, false).text.contains("2 links")
 }
 
 test "distance readout shows the visit target and ignores markup in multibyte names" {
@@ -98,6 +100,9 @@ priv fn compact_distance(b: LabelBrush, v: View) needs { LabelText } {
     let step = Active { start: 0, selected: 1, step: 1 }
     let item = label_readout(b, g, v, step, project(g, step), [], [], .Standard) ?? LabelRect {}
     assert item.w > 250 && item.w < 330 && LabelText.clipped(b.l) != 0
+    let failed = Active { start: 2, selected: 1, gap: true, exhausted: true, paused: true }
+    let notice = label_readout(b, g, v, failed, project(g, failed), [], [], .Standard) ?? LabelRect {}
+    assert notice.w > 150 && notice.w < 330 && LabelText.clipped(b.l) == 0
     let crowded = Active { start: 0, selected: 1, step: 1, gap: true, paused: true, depth: 1 }
     let local = project(g, crowded)
     local.path = [0, 2, 1]
@@ -140,4 +145,35 @@ test "distance readout counts links across reciprocal and longer paths" {
     assert long.text.contains("4 links / Game … Map")
     a.step = 3
     assert scope_summary(g, a, project(g, a), false).text.contains("4/5 · Isolate")
+}
+
+test "distance readout limits shortcuts to the displayed selection and its kind" {
+    let g = distance_graph()
+    for hover in [NONE, 0u64, 1, 2] {
+        let a = Active { selected: 0, hover }
+        let text = scope_summary(g, a, project(g, a), true).text
+        let selected = hover == NONE || hover == 0
+        assert text.contains("t trace") == selected
+        assert text.contains("m possible link") == selected
+    }
+    let book = Active { selected: 2 }
+    let text = scope_summary(g, book, project(g, book), true).text
+    assert text.contains("t trace") && !text.contains("m possible link")
+}
+
+test "distance readout distinguishes missing origins from exhausted searches" {
+    let g = distance_graph()
+    for a in [Active { gap: true, exhausted: true }, Active { selected: 2, gap: true, exhausted: true },
+              Active { start: 2, selected: 0, gap: true, exhausted: true }] {
+        for full in [true, false] {
+            let text = scope_summary(g, a, project(g, a), full).text
+            assert text.contains("Select a note first")
+            if a.start == 2 { assert text.contains("1 link") }
+        }
+    }
+    let a = Active { selected: 3, exhausted: true }
+    let f = project(g, a)
+    assert scope_summary(g, a, f, false).text == "No other reachable note"
+    a.gap = true
+    assert scope_summary(g, a, f, false).text == "No possible link found"
 }

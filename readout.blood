@@ -162,19 +162,28 @@ priv fn marker_status(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
     line
 }
 
-priv fn scope_summary(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
+priv fn exhausted_summary(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
+    let root = if a.start != NONE { a.start } else { a.selected }
     let line = Readout {}
-    if a.exhausted {
-        line.scope(if a.gap { "No possible link found" } else { "No path found" })
-        line.pause(a)
-        if full { line.action("0 clear") }
-        return line
-    }
+    if !a.gap { line.scope("No other reachable note") }
+    else if root >= g.books.len() || g.books[root] { line.scope("Select a note first") }
+    else { line.scope("No possible link found") }
+    if !f.path.is_empty() { line.scope(link_count(f.path.len() - 1)) }
+    line.pause(a)
+    if full { line.action("0 clear") }
+    line
+}
+
+priv fn scope_summary(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
+    if a.exhausted { return exhausted_summary(g, a, f, full) }
+    let line = Readout {}
     if a.start != NONE { return trace_summary(g, a, f, full) }
     if a.hover < g.names.len() || a.selected < g.names.len() {
         line = marker_status(g, a, f, full)
         if full {
-            if a.selected == NONE { line.action("Click to select") }
+            if a.selected >= g.names.len() || (a.hover < g.names.len() && a.hover != a.selected) {
+                line.action("Click to select")
+            } else if g.books[a.selected] { line.action("t trace · r random path · / search · 0 clear") }
             else { line.action("t trace · m possible link · r random path · / search · 0 clear") }
         }
         return line
