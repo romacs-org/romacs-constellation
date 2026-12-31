@@ -54,15 +54,22 @@ test "context: the title shortlist cannot cover another hub just because its nam
     for i in 5..305 {
         g.edges.push(Edge { a: if i < 105 { 0 } else { 1 + (i - 105) / 50 }, b: i })
     }
-    let f = project(g, Active {})
-    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, f) }
-    assert title_ink(p, v, 110, 150, 380, 100) > 40
-    for i in 1..5 {
-        let at = screen_point(pos[i], v)
-        let x = at.x.to_u64()
-        let y = at.y.to_u64()
-        for row in (y-3)..(y+4) {
-            for col in (x-3)..(x+4) { assert p[4*(row*v.w+col)+3] == 0 }
+    g.names[305] = "Unrelated"
+    pos[305] = Point { x: -1100.0, y: 440.0 }
+    for a in [Active {}, Active { hover: 305 }, Active { selected: 305 }] {
+        let p = provide { LabelText } { title_pixels(g, pos, v, a, project(g, a)) }
+        let painted = 0u64
+        for y in 150..250 {
+            for x in 110..490 { if p[4*(y*v.w+x)+3] > 120 { painted += 1 } }
+        }
+        assert painted > 400
+        for i in 1..5 {
+            let at = screen_point(pos[i], v)
+            let x = at.x.to_u64()
+            let y = at.y.to_u64()
+            for row in (y-3)..(y+4) {
+                for col in (x-3)..(x+4) { assert p[4*(row*v.w+col)+3] == 0 }
+            }
         }
     }
 }
@@ -76,4 +83,18 @@ test "context: small map names screen thin links behind the letters" {
         for x in 267..333 { if p[4*(y*v.w+x)+3] >= 100 { covered += 1 } }
     }
     assert covered >= 700
+}
+
+test "context: screening a title preserves ordinary dots between its words" {
+    let v = View { w: 600, h: 400, zoom: 1.0 }
+    let g = Catalog { names: Vec.filled(300, ""), books: Vec.filled(300, false), edges: [] }
+    g.names[0] = "Castle       records"
+    let pos = Vec.filled(300, Point { y: -900.0 })
+    pos[0] = Point {}
+    pos[1] = Point { y: 15.0 }
+    let p = provide { LabelText } { title_pixels(g, pos, v, Active {}, project(g, Active {})) }
+    assert title_ink(p, v, 240, 176, 120, 53) > 30
+    for y in 213..218 {
+        for x in 298..303 { assert p[4*(y*v.w+x)+3] == 0 }
+    }
 }

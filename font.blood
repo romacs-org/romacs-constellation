@@ -227,7 +227,8 @@ priv fn label_plate(b: LabelBrush, r: LabelRect, book: bool) needs { LabelText }
     LabelText.stroke(c)
 }
 
-priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect: LabelRect, ink: LabelRect, book: bool) needs { LabelText } {
+priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect: LabelRect, ink: LabelRect,
+                    book: bool, shield: bool = true) needs { LabelText } {
     let c = b.c
     let inset: i32 = if item.pinned { 17 } else if item.backed { 8 } else { 4 }
     let x = (box_rect.x + inset - ink.x).to_f64()
@@ -238,7 +239,7 @@ priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect
     } else {
         if !(item.direction is .None) {
             label_background(b, box_rect, .Endpoint, 1.0)
-        } else {
+        } else if shield {
             let strength = if item.backed { 0.78 } else { 0.62 }
             label_background(b, box_rect, .Caption, strength * item.fade)
         }
@@ -460,7 +461,7 @@ priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
         if minor && label_crowding(r, v, avoid.occupied) > 0 { return .None }
         if item.on_path { trail_guide(b, t, r, v, avoid, mut taken) }
         else if linked { taken.push(label_connect(b, r, book, anchor, v)) }
-        label_draw(b, b.l, item, r, t.ink, book)
+        label_draw(b, b.l, item, r, t.ink, book, item.backed || label_clear(r, avoid.keepouts))
         taken.push(r)
         return .Some(r)
     } else if linked && !minor {
@@ -579,6 +580,12 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     }
     for r in margins { taken.push(r) }
     let endpoints = plan_endpoints(brush, g, v, f, selection.endpoints, obstacles, mut taken)
+    // Only ordinary title placement sees these extra obstacles. Directed
+    // endpoints and the corner readouts have already claimed their space.
+    for marker in selection.bodies {
+        obstacles.keepouts.push(marker)
+        if overview_scale(g.names.len(), v) { obstacles.markers.push(marker) }
+    }
     let after = taken.len()
     label_remaining(brush, g, v, stack, status, trace, move avoid, move obstacles, mut taken, mut map)
     draw_endpoints(brush, g, v, space_endpoints(move endpoints, v, taken[after..]), mut map)
@@ -608,11 +615,7 @@ priv fn label_remaining(brush: LabelBrush, g: Catalog, v: View, stack: TitleStac
     // On a zoomed map, place the main titles before adding margins for lesser
     // markers. Their positions still contribute to crowding.
     let detail = !overview_scale(g.names.len(), v)
-    if !detail && stack.pins.is_empty() {
-        for marker in avoid { obstacles.keepouts.push(marker) }
-    }
-    if detail || stack.pins.is_empty() { obstacles.markers = avoid }
-    if !detail { reserve_minor(mut obstacles, stack.items, stack.gaps, ordinary_start) }
+    if detail { obstacles.markers = avoid } else { reserve_minor(mut obstacles, stack.items, stack.gaps, ordinary_start) }
     let routes = obstacles.preferred.len()
     if routes != 0 {
         for marker in obstacles.markers { obstacles.preferred.push(marker) }
