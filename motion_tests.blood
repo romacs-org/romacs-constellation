@@ -79,6 +79,7 @@ priv fn winds_plate(c: Chart, v: View, hover: u64) -> LabelRect needs { LabelTex
     let (placed, _) = label_active(b, c.g, v, stack, selection.active_obstacles, f, obstacles, false, mut hits)
     assert placed.len() == stack.pins.len()*2
     assert placed[0].w + placed[0].h > 2 && label_clear(placed[0], selection.active_obstacles)
+    assert label_clear(placed[0], obstacles.preferred)
     let box = placed[1]
     let pad = pin_clearance(LabelRect {})
     let r = LabelRect { x: box.x-pad.x, y: box.y-pad.y, w: box.w-pad.w, h: box.h-pad.h }
@@ -149,4 +150,36 @@ test "Stellar winds keeps the same side as hubs leave and reenter the group flig
 
 test "Stellar winds keeps the same side when the narrow view clips the group" {
     provide { LabelText } { check_clipped_winds(600, 354, Point { x: -1540.0, y: -200.0 }) }
+}
+
+test "Stellar winds stays left when only the default placement crosses a hovered link" {
+    let c = winds_chart()
+    c.positions[1] = Point { x: -160.0, y: 120.0 }
+    c.positions[2] = Point { x: 94.2, y: 120.0 }
+    c.positions[241] = Point { x: 40.0, y: 90.0 }
+    c.g.edges.push(Edge { a: 241, b: 4 })
+    let v = View { w: 1372, h: 845, zoom: 0.6874 }
+    let a = Active { browsing: 4, hover: 241 }
+    let routes = label_routes(c.g, c.positions, v, a, project(c.g, a))
+    provide { LabelText } {
+        let rest = winds_plate(c, v, NONE)
+        assert rest.x + rest.w < 686 && !routes.is_empty() && label_clear(rest, routes)
+        let hover = winds_plate(c, v, 241)
+        assert label_clear(hover, routes)
+        assert (rest.x-hover.x).abs() <= 2 && (rest.y-hover.y).abs() <= 2
+    }
+}
+
+test "Stellar winds counts clipped hubs but a dragged outlier cannot flip its side" {
+    let c = winds_chart()
+    let v = View { w: 1372, h: 845, zoom: 0.6874, center: Point { x: -978.0 } }
+    // Only hubs 1 and 4 are on screen. Move hub 0 from beyond the right edge
+    // of the frame to far outside the group on the left.
+    provide { LabelText } {
+        let before = winds_plate(c, v, NONE)
+        assert before.x + before.w < screen_point(c.positions[4], v).x.to_i32()
+        c.positions[0].x = -2200.0
+        let after = winds_plate(c, v, NONE)
+        assert before.x == after.x && before.y == after.y
+    }
 }
