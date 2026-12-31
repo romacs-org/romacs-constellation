@@ -285,8 +285,10 @@ priv fn finish_titles(move selection: LabelSelection, grid: TitleGrid, g: Catalo
                 item.fade = if area.size >= 50 { v.arrival } else { v.arrival * v.arrival }
             }
             if !direct.is_empty() {
-                item.opacity = if direct[g.groups.id[item.index]] { 1.0 } else { 0.62 }
-            } else if item.dim { item.opacity = 0.68 }
+                if !direct[g.groups.id[item.index]] { item.opacity = if v.palette.paper { 0.56 } else { 0.62 } }
+            } else if item.dim {
+                item.opacity = if v.palette.paper && group_preview(f, a, v) { 0.60 } else { 0.68 }
+            }
         }
     } else if overview { label_clusters(mut titles, g.edges, pos, v, f) }
     selection.titles = move titles

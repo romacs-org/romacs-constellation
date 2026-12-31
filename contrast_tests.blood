@@ -1,6 +1,6 @@
 namespace stars
 
-test "a directional plate keeps its ink readable over a bright marker" {
+test "directional labels fully cover the background through the text row" {
     let c = paths_chart(false)
     let v = c.camera.view
     for theme in [0u64, 0x2d353b, 0xeff1f5] {
@@ -47,5 +47,18 @@ test "on paper unrelated names stay legible but recede behind the two linked gro
         assert active > 550
         assert quiet * 100 >= 45 * active
         assert quiet * 100 <= 58 * active
+    }
+}
+
+test "the quieter paper preview keeps normal trace context when the path is active" {
+    let c = stem_chart()
+    c.positions[241] = Point { x: 1500.0 }
+    c.positions[240] = Point { x: 1620.0 }
+    let trace = Active { selected: 241, start: 240 }
+    assert project(c.g, trace).path.len() == 2
+    provide { LabelText } {
+        let active = paper_heading(c, Active {})
+        let context = paper_heading(c, trace)
+        assert context * 100 >= 65 * active
     }
 }
