@@ -337,8 +337,8 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
                     mut taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
     let .Some(t) = label_measure(b, g, v, item, gap) else { return .None }
     let book = g.books[item.index]
-    let caption = if item.direction is .None { side_caption(t, v, taken, avoid.markers, avoid) }
-                  else { endpoint_caption(g, v, t, taken, avoid) }
+    let caption = side_caption(t, v, taken, avoid.markers, avoid)
+    if !caption.is_some() && !(item.direction is .None) { caption = endpoint_caption(g, v, t, taken, avoid) }
     if caption is .Some(choice) {
         if item.direction is .None { landmark_line(b, item, choice.stem) }
         else { marker_line(b, item, choice.stem) }
@@ -537,13 +537,29 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     let endpoints = plan_endpoints(brush, g, v, f, selection.endpoints, obstacles, mut taken)
     let after = taken.len()
     label_remaining(brush, g, v, active, stack, status,
-                    move trace, move avoid, move obstacles, mut taken)
+                    move trace, move avoid, move obstacles, mut taken, mut map)
     draw_endpoints(brush, g, v, space_endpoints(move endpoints, v, plans, taken[after..]), mut map)
+}
+
+priv fn draw_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
+                   mut taken: Vec<LabelRect>, avoid: LabelObstacles, mut hits: LabelHits) needs { LabelText } {
+    if label_title(b, g, v, item, gap, mut taken, avoid) is .Some(rect) {
+        record_link(mut hits, item, rect)
+    } else if !(item.direction is .None) {
+        if label_title(compact_brush(b), g, v, item, gap, mut taken, avoid) is .Some(rect) {
+            record_link(mut hits, item, rect)
+            return
+        }
+        let plain = item
+        plain.direction = .None
+        let _ = label_title(b, g, v, plain, gap, mut taken, avoid)
+    }
 }
 
 priv fn label_remaining(brush: LabelBrush, g: Catalog, v: View, active: Active,
                         stack: TitleStack, status: Option<LabelRect>, move trace: Vec<LabelRect>,
-                        move avoid: Vec<LabelRect>, move obstacles: LabelObstacles, mut taken: Vec<LabelRect>) needs { LabelText } {
+                        move avoid: Vec<LabelRect>, move obstacles: LabelObstacles, mut taken: Vec<LabelRect>,
+                        mut hits: LabelHits) needs { LabelText } {
     // In a group, reserve room for the main titles before adding margins
     // for lesser markers. Their positions still contribute to crowding.
     let hub_start = stack.pins.len()
@@ -560,7 +576,7 @@ priv fn label_remaining(brush: LabelBrush, g: Catalog, v: View, active: Active,
     }
     for i in hub_start..ordinary_start {
         if stack.items[i].landmark { continue }
-        let _ = label_title(brush, g, v, stack.items[i], stack.gaps[i], mut taken, obstacles)
+        draw_title(brush, g, v, stack.items[i], stack.gaps[i], mut taken, obstacles, mut hits)
     }
     if active.browsing == NONE && status is .Some(plate) {
         let lanes = if routes == 0 { trace[..] } else { obstacles.preferred[..routes] }
@@ -574,7 +590,7 @@ priv fn label_remaining(brush: LabelBrush, g: Catalog, v: View, active: Active,
         reserve_minor(mut obstacles, stack.items, stack.gaps, ordinary_start)
     }
     for i in ordinary_start..stack.items.len() {
-        let _ = label_title(brush, g, v, stack.items[i], stack.gaps[i], mut taken, obstacles)
+        draw_title(brush, g, v, stack.items[i], stack.gaps[i], mut taken, obstacles, mut hits)
     }
 }
 

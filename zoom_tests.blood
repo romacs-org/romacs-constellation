@@ -1,0 +1,248 @@
+namespace stars
+
+priv fn zoom_chart(reverse: bool, a: Active) -> Chart {
+    let c = paths_chart(reverse)
+    c.camera.view.zoom = 1.0
+    c.positions[321].x = -330.0
+    c.positions[240].x = 330.0
+    c.positions[242] = Point { y: -150.0 }
+    c.camera.active = a
+    c.lens = project(c.g, a)
+    c
+}
+
+priv fn zoom_colors(p: Vec<u8>, v: View, r: LabelRect) -> (u64, u64) {
+    let blue = 0u64
+    let green = 0u64
+    for y in r.y..(r.y + r.h) {
+        for x in r.x..(r.x + r.w) {
+            let i = 4 * (y.to_u64() * v.w + x.to_u64())
+            if p[i+2] >= 150 { continue }
+            if p[i] > 180 && p[i].to_u64() > p[i+1].to_u64() + 25 { blue += 1 }
+            if p[i+1] > 180 && p[i+1] > p[i] { green += 1 }
+        }
+    }
+    (blue, green)
+}
+
+test "zoom reversal changes only the direction of the real backlink beside an unrelated pin" {
+    let a = Active { hover: 241, browsing: 242 }
+    for reverse in [false, true] {
+        let c = zoom_chart(reverse, a)
+        let v = c.camera.view
+        let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+        let hits = provide { LabelText } { labels(mut p, c.g, c.positions, v, a, c.lens) }
+        assert hits.links.len() == 2
+        for link in hits.links {
+            assert link.source == 241 && (link.index == 240 || link.index == 321)
+            let (blue, green) = zoom_colors(p, v, link.rect)
+            if link.index == 321 && !reverse { assert blue > 10 && green == 0 }
+            else { assert green > 10 && blue == 0 }
+        }
+    }
+}
+
+test "zoom hover links select and visit the painted target with a different selection" {
+    provide { LabelText } {
+        for target in [240u64, 321] {
+            let a = Active { hover: 241, selected: 240, paused: true }
+            let c = zoom_chart(false, a)
+            c.g.edges.push(Edge { a: 241, b: 321 })
+            c.lens = project(c.g, a)
+            assert c.lens.directions[321] is .Both
+            draw_chart(mut c)
+            assert c.camera.links.len() == 2
+            for hit in c.camera.links {
+                if hit.index != 321 { continue }
+                // The second word in Both ways is also in direction ink.
+                let word = hit.rect
+                word.x += 45
+                word.w = 32
+                let (_, green) = zoom_colors(c.pixels, c.camera.view, word)
+                assert green > 10
+            }
+            let p = link_input(c, target)
+            let _ = interact(mut c, "move", p, 5.0)
+            advance(mut c, 5.0)
+            assert c.camera.active.hover == 241
+            draw_chart(mut c)
+            let _ = interact(mut c, "down", p, 5.1)
+            advance(mut c, 5.1)
+            draw_chart(mut c)
+            assert interact(mut c, "up", p, 5.15) == NONE
+            assert c.camera.active.selected == target && c.camera.active.hover == NONE
+            advance(mut c, 5.15)
+            draw_chart(mut c)
+            for hit in c.camera.links { assert hit.source == target }
+            let _ = interact(mut c, "down", p, 5.2)
+            assert interact(mut c, "up", p, 5.25) == target
+            assert interact(mut c, "open", Input {}, 5.3) == target
+        }
+    }
+}
+
+test "zoom hover switches across exposed markers and invalidates the previous source" {
+    provide { LabelText } {
+        let c = zoom_chart(false, Active { browsing: 240, hover: 241, paused: true })
+        draw_chart(mut c)
+        assert c.camera.links.len() == 2
+        for i in [242u64, 321] {
+            let p = map_input(c, i)
+            let _ = interact(mut c, "move", p, 5.0)
+            advance(mut c, 5.0)
+            assert c.camera.active.hover == i
+            for hit in c.camera.links {
+                let at = link_input(c, hit.index)
+                assert !caption_at(c.camera, Point { x: at.x, y: at.y }).is_some()
+            }
+            draw_chart(mut c)
+            assert !c.camera.links.is_empty()
+            for hit in c.camera.links { assert hit.source == i }
+        }
+    }
+}
+
+test "zoom held caption disappears on the thirteenth link and release cannot follow" {
+    let a = Active { hover: 241, browsing: 240, paused: true }
+    let c = zoom_chart(false, a)
+    for i in 250..260 { c.g.edges.push(Edge { a: i, b: 241 }) }
+    c.lens = project(c.g, a)
+    assert c.lens.degree[241] == 12
+    provide { LabelText } {
+        draw_chart(mut c)
+        assert c.camera.links.len() == 2
+        let p = link_input(c, 321)
+        let _ = interact(mut c, "down", p, 3.0)
+        c.g.edges.push(Edge { a: 241, b: 260 })
+        c.lens = project(c.g, a)
+        draw_chart(mut c)
+        assert c.lens.degree[241] == 13 && c.camera.links.is_empty()
+        let _ = interact(mut c, "up", p, 3.1)
+        assert c.camera.active.selected == NONE
+    }
+}
+
+test "zoom captions stay plain for a trace, a local view or a small map" {
+    for a in [Active { hover: 241, selected: 240, start: 321 },
+              Active { hover: 241, selected: 241, depth: 1 }, Active { hover: 241 }] {
+        let c = zoom_chart(false, a)
+        if a.selected == NONE {
+            c.g = Catalog { names: ["A", "B"], books: [false, false], edges: [Edge { a: 0, b: 1 }] }
+            c.positions = [Point {}, Point { x: 180.0 }]
+            c.camera.active.hover = 0
+            c.lens = project(c.g, c.camera.active)
+        }
+        provide { LabelText } { draw_chart(mut c) }
+        assert c.camera.links.is_empty()
+    }
+}
+
+test "zoom marker click pins through a crossing and gradual travel to a backlink" {
+    let c = zoom_chart(false, Active { browsing: 240, hover: 241, paused: true })
+    c.positions[242] = Point { x: -160.0 }
+    provide { LabelText } {
+        draw_chart(mut c)
+        let note = map_input(c, 241)
+        let _ = interact(mut c, "down", note, 3.0)
+        let _ = interact(mut c, "up", note, 3.1)
+        let _ = interact(mut c, "leave", Input {}, 3.2)
+        advance(mut c, 3.2)
+        draw_chart(mut c)
+        assert c.camera.active.selected == 241 && c.camera.links.len() == 2
+        let p = link_input(c, 321)
+        let cross = map_input(c, 242)
+        for i in 0..7 {
+            let t = i.to_f64()/6.0
+            let q = Input { x: cross.x.lerp(p.x, t), y: cross.y.lerp(p.y, t) }
+            let _ = interact(mut c, "move", q, 4.0 + t)
+            advance(mut c, 4.0 + t)
+            draw_chart(mut c)
+            assert c.camera.active.hover == NONE && link_input(c, 321).x == p.x
+        }
+        let _ = interact(mut c, "down", p, 5.1)
+        let _ = interact(mut c, "up", p, 5.2)
+        assert interact(mut c, "open", Input {}, 5.3) == 321
+    }
+}
+
+test "zoom search pins only visible links and still accepts a click on another marker" {
+    let c = zoom_chart(false, Active { paused: true })
+    c.positions[240].x = 90.0
+    c.positions[242].y = -65.0
+    let _ = interact(mut c, "focus", Input { index: 241 }, 5.0)
+    provide { LabelText } {
+        for step in 1..65 { advance(mut c, 5.0 + step.to_f64()/60.0) }
+        draw_chart(mut c)
+        assert c.camera.active.selected == 241 && !c.camera.links.is_empty()
+        let p = map_input(c, 242)
+        let _ = interact(mut c, "move", p, 6.2)
+        advance(mut c, 6.2)
+        assert c.camera.active.hover == NONE
+        let _ = interact(mut c, "down", p, 6.3)
+        let _ = interact(mut c, "up", p, 6.4)
+        assert interact(mut c, "open", Input {}, 6.5) == 242
+    }
+}
+
+test "zoom shared hubs stay still on preview and become active targets after selection" {
+    let c = winds_chart()
+    c.camera.view = View { w: 1372, h: 845, zoom: 0.6874 }
+    c.positions[6] = Point { x: -250.0, y: -16.0 }
+    c.camera.active = Active { browsing: 4, hover: 6, paused: true }
+    c.lens = project(c.g, c.camera.active)
+    provide { LabelText } {
+        draw_chart(mut c)
+        assert c.camera.links.is_empty()
+        let p = map_input(c, 6)
+        let _ = interact(mut c, "down", p, 5.0)
+        let _ = interact(mut c, "up", p, 5.1)
+        advance(mut c, 5.2)
+        draw_chart(mut c)
+        assert c.camera.links.len() == 5
+        for link in c.camera.links { assert link.source == 6 && link.index < 5 }
+    }
+}
+
+test "zoom direct titles clear all six spokes including the pinned group leader" {
+    let c = shared_hubs()
+    c.g.edges.push(Edge { a: 6, b: 5 })
+    let v = View { w: 1372, h: 845, zoom: 1.0 }
+    let a = Active { browsing: 0, hover: 5 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 2000.0 })
+    for (i, x, y) in [(0u64, 695.0f64, 411.0f64), (1, 822.0, 394.0), (2, 664.0, 481.0),
+                      (3, 708.0, 330.0), (4, 751.0, 469.0), (5, 666.0, 370.0), (6, 507.0, 281.0)] {
+        pos[i] = Point { x: x - 686.0, y: y - 422.5 }
+        c.g.names[i] = ["Stellar winds", "Stellar evolution", "Spectral lines", "Helium flashes",
+                        "Hydrogen fusion", "Stellar evolution · 198", "Stellar evolution · 309"][i].clone()
+    }
+    let f = project(c.g, a)
+    let selection = label_scan(c.g, pos, v, a, f)
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let hits = provide { LabelText } { labels(mut pixels, c.g, pos, v, a, f) }
+    assert hits.links.len() == 6
+    for hit in hits.links {
+        assert hit.source == 5 && label_clear(hit.rect, selection.routes)
+        if hit.index == 0 {
+            let item = selection.titles[0]
+            assert item.index == 0
+            let stem = marker_stem(item, label_gap(item, c.g, v, f), hit.rect)
+            assert label_clear(stem_bounds(stem), selection.routes)
+            assert stem.w.abs() + stem.h.abs() >= LEADER
+            assert pixels[4 * (v.w * stem.y.to_u64() + stem.x.to_u64()) + 3] > 160
+        }
+    }
+}
+
+test "zoom search without a painted target leaves hover free to switch" {
+    let c = zoom_chart(false, Active { paused: true })
+    c.positions[240].x = 1200.0
+    c.positions[321].x = -1200.0
+    let _ = interact(mut c, "focus", Input { index: 241 }, 5.0)
+    for step in 1..65 { advance(mut c, 5.0 + step.to_f64()/60.0) }
+    provide { LabelText } { draw_chart(mut c) }
+    assert c.camera.active.selected == 241 && c.camera.links.is_empty()
+    let p = map_input(c, 242)
+    let _ = interact(mut c, "move", p, 6.2)
+    advance(mut c, 6.2)
+    assert c.camera.active.hover == 242
+}

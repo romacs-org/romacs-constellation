@@ -212,8 +212,9 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
     let mapped = !g.groups.id.is_empty()
     let overview = overview_scale(pos.len(), v) && (!mapped || a.depth == 0)
     let regional = overview && mapped
-    let focus = if regional && a.hover == NONE { a.selected } else { a.hover }
-    let direct = mapped && a.depth == 0 && a.start == NONE && focus < pos.len() && f.degree[focus] <= 12
+    let focus = lit_item(a, f)
+    let direct = mapped && pos.len() > LARGE_GRAPH && a.depth == 0 && a.start == NONE &&
+                 focus < pos.len() && f.degree[focus] <= ROUTE_LINKS
     let pitch = (v.w + 7) / 8
     let occupied = if overview || mapped { Vec.filled(pitch * ((v.h + 7) / 8), false) } else { [] }
     let selection = LabelSelection { occupied, routes: label_routes(g, pos, v, a, f) }
@@ -249,7 +250,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         item.on_path = !traced.is_empty() && traced[i]
         item.dim = active && !pinned && !f.nearby[i] && !item.on_path
         if mapped { item.tone = g.groups.regions[g.groups.id[i]].hue.to_u8() }
-        if regional && endpoint { item.direction = f.directions[i] }
+        if endpoint { item.direction = f.directions[i] }
         let slot = if pinned || regional { 0u64 } else {
             y.floor().to_u64() * grid.rows / v.h * grid.columns + x.floor().to_u64() * grid.columns / v.w
         }
@@ -290,6 +291,10 @@ priv fn finish_titles(move selection: LabelSelection, grid: TitleGrid, g: Catalo
     selection.titles = move titles
     if mapped && a.browsing < pos.len() && a.start == NONE && a.selected == NONE && (!overview || v.traveling) {
         face_outward(mut selection, g, pos, f, a)
+        // The entire shared hub arrangement stays unchanged during a preview.
+        if !overview && selection.fixed_sides {
+            for item in mut selection.titles { item.direction = .None }
+        }
     }
     selection
 }
