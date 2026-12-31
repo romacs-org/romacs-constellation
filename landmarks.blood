@@ -334,9 +334,9 @@ priv fn marker_preview(g: Catalog, a: Active, v: View) -> bool {
 
 priv const LIBRARY_PREFIX: str = "Library · "
 
-priv fn marker_name(g: Catalog, i: u64) -> str {
+priv fn marker_name(g: Catalog, i: u64) -> Readout {
     let kind = if g.books[i] { LIBRARY_PREFIX } else { "Note   " }
-    "$kind${g.names[i]}"
+    Readout { text: "$kind${g.names[i]}", attributes: "0 ${kind.len()} foreground $READOUT_ACTION" }
 }
 
 priv fn title_shape(l: LabelLayout, g: Catalog, item: LabelCandidate, width: i32) -> LabelRect needs { LabelText } {
@@ -416,7 +416,7 @@ priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filte
     let width = std.num.min(330i32, v.w.to_i32() - 40)
     if width < 140 { return .None }
     LabelText.select(l, b.strong)
-    let upper = label_shape(l, top, width)
+    let upper = label_shape(l, top.text, width)
     let lower = label_shape(l, bottom.text, width)
     title.size = LabelRect { w: std.num.max(upper.w, lower.w) + 24, h: upper.h + lower.h + 12 }
     let caption = marker_caption(g, v, title, taken, obstacles)
@@ -438,10 +438,12 @@ priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filte
     LabelText.show(b.c, l)
     LabelText.apply(l, 0)
     LabelText.select(l, b.strong)
-    let _ = label_shape(l, top, width)
+    let _ = label_shape(l, top.text, width)
+    readout_attributes(l, top.attributes, b.palette.paper)
     if g.books[i] { label_accent(b, true, 1.0) } else { text_tint(b, 0.95, 0.97, 1.0, 1.0) }
     LabelText.at(b.c, (r.x + 12 - upper.x).to_f64(), (r.y + 4 - upper.y).to_f64())
     LabelText.show(b.c, l)
+    LabelText.apply(l, 0)
     caption
 }
 

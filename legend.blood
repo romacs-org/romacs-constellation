@@ -3,24 +3,6 @@ namespace stars
 priv const LEGEND_THREAD: str = "Bridge notes"
 priv const LEGEND_SCALE: str = "Larger = more links"
 
-priv fn legend_place(v: View, status: LabelRect, width: i32, row: LegendRow,
-                     taken: Vec<LabelRect>, routes: [LabelRect]) -> Option<LabelRect> {
-    let right = v.w.to_i32() - width - 16
-    if right < 16 { return .None }
-    let opposite = v.h.to_i32() - status.h - status.y
-    // A shorter hover count can briefly free a corner beside the overview
-    // status. Give that row to the status when the key takes over half.
-    let separate = row is .Examples && v.zoom < 0.45 && width > right - 16
-    let rows = if separate { [opposite, status.y] } else { [status.y, opposite] }
-    for y in rows {
-        for x in [right, 16i32] {
-            let r = LabelRect { x, y, w: width, h: status.h }
-            if label_clear(r, taken) && label_clear(r, routes) { return .Some(r) }
-        }
-    }
-    .None
-}
-
 priv fn legend_key(b: LabelBrush, x: f64, y: f64, book: bool) needs { LabelText } {
     let c = b.c
     if book && b.palette.paper { paper_diamond(b) } else { label_accent(b, book, 1.0) }
@@ -82,13 +64,37 @@ priv struct LegendSpacing {
     first: i32, text: i32, gap: i32, space: i32, divider: i32, end: i32,
 }
 
-priv fn legend_spacing(row: LegendRow) -> LegendSpacing {
-    match row {
-        .Notes => LegendSpacing { first: 19, text: 31, gap: 12, space: 22, divider: 12, end: 16 },
-        .Groups => LegendSpacing { first: 19, text: 50, gap: 8, space: 12, divider: 8, end: 16 },
-        // Offsets run to the marker center. Allow five pixels for the visible rim.
-        .Examples => LegendSpacing { first: 24, text: 57, gap: 11, space: 21, divider: 16, end: 21 },
+priv fn LegendSpacing.width(pad: LegendSpacing, ink: i32, examples: bool) -> i32 {
+    let entry = pad.space + pad.gap
+    ink + pad.text + entry + (if examples { entry } else { 0 }) + 2 * pad.divider + pad.end
+}
+
+priv fn legend_place(v: View, status: LabelRect, ink: i32, row: LegendRow,
+                     taken: Vec<LabelRect>, routes: [LabelRect]) -> Option<(LabelRect, LegendSpacing)> {
+    // Offsets run to the marker center. Allow five pixels for the visible rim.
+    let roomy = LegendSpacing { first: 24, text: 57, gap: 11, space: 21, divider: 16, end: 21 }
+    let notes = LegendSpacing { first: 19, text: 31, gap: 12, space: 22, divider: 12, end: 16 }
+    let tight = LegendSpacing { first: 19, text: 50, gap: 8, space: 12, divider: 8, end: 16 }
+    let pads = [if row is .Notes { notes } else { roomy }, tight]
+    let count = if row is .Groups { 2u64 } else { 1 }
+    let available = v.w.to_i32() - 32
+    let opposite = v.h.to_i32() - status.h - status.y
+    // A shorter hover count can briefly free a corner beside the overview
+    // status. Give that row to the status when the key takes over half.
+    let separate = row is .Examples && v.zoom < 0.45 && 2 * roomy.width(ink, true) > available
+    let rows = if separate { [opposite, status.y] } else { [status.y, opposite] }
+    for y in rows {
+        for right in [true, false] {
+            for pad in pads[..count] {
+                let w = pad.width(ink, row is .Examples)
+                if w > available { continue }
+                let x = if right { available + 16 - w } else { 16 }
+                let r = LabelRect { x, y, w, h: status.h }
+                if label_clear(r, taken) && label_clear(r, routes) { return .Some((r, pad)) }
+            }
+        }
     }
+    .None
 }
 
 priv fn legend_draw(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelRect>,
@@ -119,15 +125,17 @@ priv fn legend_row(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelRe
     let key = if grouped { "Size by links" } else { LEGEND_SCALE }
     // The strong face grows on a zoomed map. The compact one keeps its size.
     let face = if grouped { b.compact } else { b.strong }
-    let pad = legend_spacing(row)
     LabelText.select(b.l, face)
-    let library = pad.text + label_shape(b.l, note, 256).w + pad.space
-    let library_end = library + pad.gap + label_shape(b.l, "Library", 256).w
-    let extra = if examples { pad.space + pad.gap + label_shape(b.l, LEGEND_THREAD, 256).w } else { 0 }
+    let first = label_shape(b.l, note, 256).w
+    let second = label_shape(b.l, "Library", 256).w
+    let third = if examples { label_shape(b.l, LEGEND_THREAD, 256).w } else { 0 }
     LabelText.select(b.l, b.normal)
-    let scale = library_end + extra + 2 * pad.divider
-    let width = scale + label_shape(b.l, key, 256).w + pad.end
-    let .Some(r) = legend_place(v, status, width, row, taken, routes) else { return .None }
+    let scale_width = label_shape(b.l, key, 256).w
+    let ink = first + second + third + scale_width
+    let .Some((r, pad)) = legend_place(v, status, ink, row, taken, routes) else { return .None }
+    let library = pad.text + first + pad.space
+    let library_end = library + pad.gap + second
+    let scale = r.w - pad.end - scale_width
     let y = r.y + r.h / 2
     label_background(b, r, .Status, 0.93)
     LabelText.select(b.l, face)
