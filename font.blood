@@ -170,7 +170,22 @@ priv fn label_accent(b: LabelBrush, book: bool, alpha: f64) needs { LabelText } 
     else { text_tint(b, 0.43, 0.95, 0.83, alpha) }
 }
 
-priv fn label_background(c: LabelContext, r: LabelRect) needs { LabelText } {
+@derive(Copy)
+priv enum LabelFill { Status, Caption, Hint, Group(u8), Rim(u8), Badge }
+
+priv fn label_background(b: LabelBrush, r: LabelRect, fill: LabelFill, alpha: f64) needs { LabelText } {
+    let c = b.c
+    match fill {
+        .Status => plate_tint(b, 0.065, 0.12, 0.18, alpha),
+        .Caption => plate_tint(b, 0.01, 0.035, 0.07, alpha),
+        .Hint => plate_tint(b, 0.02, 0.055, 0.105, alpha),
+        .Group(hue) => {
+            let ink = tint(NIGHT, note_ink(hue), 0.20)
+            plate_tint(b, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
+        },
+        .Rim(hue) => label_color(b, hue, alpha),
+        .Badge => text_tint(b, 0.41, 0.79, 1.0, alpha),
+    }
     let x = r.x.to_f64()
     let y = (r.y + r.h / 2).to_f64()
     let radius = (std.num.min(r.w, r.h) / 2 - 1).to_f64()
@@ -183,8 +198,7 @@ priv fn label_background(c: LabelContext, r: LabelRect) needs { LabelText } {
 
 priv fn label_plate(b: LabelBrush, r: LabelRect, book: bool, hue: u8) needs { LabelText } {
     let c = b.c
-    plate_tint(b, 0.065, 0.12, 0.18, 0.93)
-    label_background(c, r)
+    label_background(b, r, .Status, 0.93)
     let x = r.x.to_f64()
     let y = (r.y + r.h / 2).to_f64()
     if book || hue == 0 { label_accent(b, book, 1.0) }
@@ -205,8 +219,7 @@ priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect
         text_tint(b, 0.96, 0.99, 1.0, 1.0)
     } else {
         if item.backed {
-            plate_tint(b, 0.01, 0.035, 0.07, 0.78)
-            label_background(c, box_rect)
+            label_background(b, box_rect, .Caption, 0.78)
         }
         LabelText.at(c, x, y + 1.0)
         plate_tint(b, 0.01, 0.035, 0.07, 0.94 * item.fade)

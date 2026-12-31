@@ -255,8 +255,7 @@ priv fn readout_attributes(l: LabelLayout, description: str) needs { LabelText }
 }
 
 priv fn overview_badge(b: LabelBrush, r: LabelRect) needs { LabelText } {
-    text_tint(b, 0.41, 0.79, 1.0, 0.96)
-    label_background(b.c, LabelRect { x: r.x + 7, y: r.y + 4, w: 24, h: 24 })
+    label_background(b, LabelRect { x: r.x + 7, y: r.y + 4, w: 24, h: 24 }, .Badge, 0.96)
     let zero = label_shape(b.l, "0", 22)
     text_tint(b, 0.035, 0.09, 0.16, 1.0)
     LabelText.at(b.c, (r.x + 19 - zero.w / 2 - zero.x).to_f64(), (r.y + 16 - zero.h / 2 - zero.y).to_f64())
@@ -287,8 +286,7 @@ priv fn place_readout(b: LabelBrush, v: View, a: Active, taken: Vec<LabelRect>, 
             }
             if !grouped { label_plate(b, r, false, 0) }
             else {
-                plate_tint(b, 0.065, 0.12, 0.18, 0.93)
-                label_background(c, r)
+                label_background(b, r, .Status, 0.93)
             }
             if a.start != NONE { text_tint(b, 0.84, 0.75, 1.0, 1.0) }
             else { text_tint(b, 0.77, 0.89, 0.92, 0.97) }

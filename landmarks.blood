@@ -265,14 +265,11 @@ priv fn landmark_plate(b: LabelBrush, plan: PlannedLandmark, ink: LabelRect, hov
     let c = b.c
     let fade = item.fade
     if hovered {
-        label_color(b, item.tone, 0.68 * fade)
-        label_background(c, r)
-        let fill = tint(NIGHT, note_ink(item.tone), 0.20)
-        plate_tint(b, fill.r / 255.0, fill.g / 255.0, fill.b / 255.0, fade)
-        label_background(c, LabelRect { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 })
+        label_background(b, r, .Rim(item.tone), 0.68 * fade)
+        let inner = LabelRect { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 }
+        label_background(b, inner, .Group(item.tone), fade)
     } else {
-        plate_tint(b, 0.01, 0.035, 0.07, fade * if item.opacity < 1.0 { 0.44 } else { 0.95 })
-        label_background(c, r)
+        label_background(b, r, .Caption, fade * if item.opacity < 1.0 { 0.44 } else { 0.95 })
     }
     let x = (r.x + (if plan.compact { 6 } else { 8 }) - ink.x).to_f64()
     let y = (r.y + (r.h - ink.h) / 2 - ink.y).to_f64()
@@ -425,8 +422,7 @@ priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filte
     let .Some(choice) = caption else { return .None }
     let r = choice.rect
     marker_line(b, t.item, choice.stem)
-    text_tint(b, 0.02, 0.055, 0.105, 0.98)
-    label_background(b.c, r)
+    label_background(b, r, .Hint, 0.98)
     label_color(b, area.hue.to_u8(), 1.0)
     LabelText.at(b.c, (r.x + 12 - lower.x).to_f64(), (r.y + 8 + upper.h - lower.y).to_f64())
     LabelText.show(b.c, l)

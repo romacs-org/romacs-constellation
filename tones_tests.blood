@@ -48,3 +48,27 @@ test "themed group preview tints every title fill regardless of group color" {
         }
     }
 }
+
+test "the two-line hover card follows the same theme switch as group titles" {
+    let c = shared_hubs()
+    let v = View { w: 1100, h: 800, zoom: 0.2 }
+    let a = Active { hover: 241 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 4200.0 })
+    c.g.groups.regions[c.g.groups.id[241]].center = Point {}
+    pos[241] = Point {}
+    let f = project(c.g, a)
+    let tinted = v
+    tinted.palette = chart_palette(0x2d353b)
+    provide { LabelText } {
+        let stock = title_pixels(c.g, pos, v, a, f)
+        let forest = title_pixels(c.g, pos, tinted, a, f)
+        let changed = 0u64
+        for y in 200..600 {
+            for x in 320..780 {
+                let i = (v.w * y + x) * 4
+                if stock[i + 3] > 240 && forest[i + 2] > stock[i + 2] + 4 { changed += 1 }
+            }
+        }
+        assert changed > 500
+    }
+}
