@@ -1,0 +1,55 @@
+namespace stars
+
+// Five reference hubs relative to the center of the synthetic Stellar winds group.
+priv fn winds_chart() -> Chart {
+    let c = shared_at(1372, 845)
+    c.camera.view = View { w: 1372, h: 845, zoom: 0.13636, center: Point { x: 1367.0, y: -1201.0 } }
+    c.camera.camera = .Fixed
+    c.g.groups.regions[c.g.groups.id[4]] = Region { size: 240, radius: 602.3, leader: 4 }
+    c.g.names[4] = "Stellar winds"
+    c.positions = Vec.filled(c.g.names.len(), Point { x: 10000.0 })
+    c.positions[0] = Point { x: 197.8, y: -41.5 }
+    c.positions[1] = Point { x: -31.7, y: 85.7 }
+    c.positions[2] = Point { x: 94.2, y: 67.5 }
+    c.positions[3] = Point { x: 31.8, y: -134.6 }
+    c.positions[4] = Point { x: 12.5, y: -16.0 }
+    c.g.books[5] = true
+    c.positions[5] = Point { x: -270.5, y: -65.0 }
+    c
+}
+
+test "Stellar winds stays left across the group zoom transition before secondary titles return" {
+    let c = winds_chart()
+    provide { LabelText } { draw_chart(mut c) }
+    assert c.camera.captions.len() == 1
+    let r = c.camera.captions[0].rect
+    let p = Input { x: (r.x + r.w/2).to_f64()/1372.0, y: (r.y + r.h/2).to_f64()/845.0 }
+    let _ = interact(mut c, "down", p, 5.0)
+    let _ = interact(mut c, "up", p, 5.0)
+    assert c.camera.active.browsing == 4
+    for ms in [38u64, 50, 53, 67, 83, 200, 500, 1000] {
+        advance(mut c, 5.0 + ms.to_f64()/1000.0)
+        let v = c.camera.view
+        v.traveling = c.dirty
+        let a = c.camera.active
+        let items = label_scan(c.g, c.positions, v, a, c.lens).titles
+        assert items[0].index == 4
+        if ms < 1000 { assert v.traveling && items.len() == 1 }
+        else { assert !v.traveling && items.len() >= 5 }
+        let pixels = provide { LabelText } { title_pixels(c.g, c.positions, v, a, c.lens) }
+        let x = items[0].x.to_u64()
+        let y = items[0].y.to_u64()
+        assert title_ink(pixels, v, x-165, y-12, 125, 24) > 80
+    }
+}
+
+test "a Library marker can block the outward side during a group flight" {
+    let c = winds_chart()
+    let v = View { w: 1100, h: 800, center: c.positions[4], zoom: 0.6, traveling: true }
+    let a = Active { browsing: 4 }
+    c.positions[5] = Point { x: -120.0, y: c.positions[4].y }
+    let pixels = provide { LabelText } { title_pixels(c.g, c.positions, v, a, c.lens) }
+    assert title_ink(pixels, v, 385, 385, 125, 30) == 0
+    assert title_ink(pixels, v, 385, 320, 330, 160) > 80
+    assert pixels[4 * (400 * v.w + 470) + 3] == 0
+}

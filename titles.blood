@@ -168,6 +168,12 @@ priv fn shortlist_item(mut grid: TitleGrid, mut selection: LabelSelection, g: Ca
                        a: Active, f: Filter, item: LabelCandidate, overview: bool, slot: u64) {
     let i = item.index
     let mapped = !g.groups.id.is_empty()
+    // Hidden hub titles still define the outward side of the pin during group flight.
+    if mapped && a.browsing < f.visible.len() && f.degree[i] >= 50 &&
+       g.groups.id[a.browsing] == g.groups.id[i] && (item.pinned || !g.names[i].is_empty()) {
+        grid.core_x += item.x.to_i64()
+        grid.core_count += 1
+    }
     if overview && mapped {
         if item.pinned {
             selection.titles.push(item)
@@ -193,10 +199,6 @@ priv fn shortlist_item(mut grid: TitleGrid, mut selection: LabelSelection, g: Ca
     }
     if mapped && a.hover == NONE && a.selected == NONE && !item.pinned && !g.books[i] &&
        a.browsing == NONE && v.zoom < 1.1 && f.degree[i] < 3 { return }
-    if mapped && a.browsing < f.visible.len() && f.degree[i] >= 50 && g.groups.id[a.browsing] == g.groups.id[i] {
-        grid.core_x += item.x.to_i64()
-        grid.core_count += 1
-    }
     if mapped && item.dim && a.depth == 0 { return }
     if item.rank >= HUB_RANK { selection.titles.push(item) }
     if item.pinned { grid.pins += 1 }
@@ -280,9 +282,10 @@ priv fn finish_titles(move selection: LabelSelection, grid: TitleGrid, g: Catalo
                 item.opacity = if direct[g.groups.id[item.index]] { 1.0 } else { 0.5 }
             } else if item.dim { item.opacity = 0.68 }
         }
-    } else if mapped && a.browsing < pos.len() && a.start == NONE && a.selected == NONE && !v.traveling {
-        face_outward(mut titles, g, f, a.browsing, grid.core_x, grid.core_count)
     } else if overview { label_clusters(mut titles, g.edges, pos, v, f) }
+    if mapped && a.browsing < pos.len() && a.start == NONE && a.selected == NONE && (!overview || v.traveling) {
+        face_outward(mut titles, g, f, a.browsing, grid.core_x, grid.core_count)
+    }
     selection.titles = move titles
     selection
 }
