@@ -80,7 +80,7 @@ priv fn winds_placement(c: Chart, v: View, hover: u64) -> (LabelRect, bool) need
     defer LabelText.unref(l)
     let font = LabelText.font(c"Noto Sans Semi-Bold 14px")
     defer LabelText.free(font)
-    let b = LabelBrush { c: ctx, l, normal: font, strong: font }
+    let b = LabelBrush { c: ctx, l, normal: font, strong: font, compact: font }
     let hits = LabelHits {}
     let (placed, _) = label_active(b, c.g, v, stack, selection.active_obstacles, f, obstacles, false, mut hits)
     assert placed.len() == stack.pins.len()*2

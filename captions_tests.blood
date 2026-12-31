@@ -103,7 +103,7 @@ test "the endpoint return covers all its text and is absent on failure" {
         defer LabelText.unref(l)
         let font = LabelText.font(c"Noto Sans Semi-Bold 13px")
         defer LabelText.free(font)
-        let brush = LabelBrush { c: ctx, l, normal: font, strong: font }
+        let brush = LabelBrush { c: ctx, l, normal: font, strong: font, compact: font }
         let avoid = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2, preferred: selection.routes }
         let taken: Vec<LabelRect> = []
         let ink = 0u64

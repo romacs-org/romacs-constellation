@@ -16,7 +16,7 @@ test "a single line marker keeps the footer and legend below the map beside a ta
         defer LabelText.unref(l)
         let font = LabelText.font(c"Noto Sans Semi-Bold 13px")
         defer LabelText.free(font)
-        let b = LabelBrush { c: ctx, l, normal: font, strong: font }
+        let b = LabelBrush { c: ctx, l, normal: font, strong: font, compact: font }
         let selection = label_scan(c.g, c.positions, v, a, c.lens)
         let stack = title_stack(selection.titles, c.g, v, c.lens)
         let avoid: Vec<LabelRect> = [LabelRect { w: 1100, h: 282 }, LabelRect { y: 318, w: 1100, h: 282 }]

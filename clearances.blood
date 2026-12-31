@@ -37,12 +37,12 @@ priv fn hidden_length(rect: LabelRect, paths: Vec<Vec<Point>>) -> u64 {
 
 priv fn compact_brush(b: LabelBrush) -> LabelBrush {
     let small = b
-    small.strong = b.normal
+    small.strong = b.compact
     small
 }
 
-// Try another anchor with the original type, then with the ordinary note
-// font. Move only if the new plate hides less than half as much of the route.
+// Try another anchor with the usual padding, then a smaller plate.
+// Move only if the new plate hides less than half as much of the route.
 priv fn clearer_title(plan: PlannedLandmark, small: LabelRect, v: View, fixed: Vec<LabelRect>,
                       avoid: LabelObstacles, lost: u64) -> PlannedLandmark {
     let result = plan
@@ -80,7 +80,8 @@ priv fn clear_landmarks(b: LabelBrush, g: Catalog, mut plans: Vec<PlannedLandmar
             fixed.push(stem_bounds(plans[j].caption.stem))
         }
         let .Some(t) = label_measure(compact_brush(b), g, v, plans[i].item, 0) else { continue }
-        // The small font needs one less pixel of padding on each side vertically.
+        // Keep the text centered and leave room for the chevron.
+        t.size.w -= 4
         t.size.h -= 2
         plans[i] = clearer_title(plans[i], t.size, v, fixed, retry, lost)
     }

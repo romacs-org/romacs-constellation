@@ -203,7 +203,7 @@ priv fn marker_line(b: LabelBrush, item: LabelCandidate, stem: LabelRect) needs 
 }
 
 priv fn landmark_line(b: LabelBrush, item: LabelCandidate, line: LabelRect) needs { LabelText } {
-    label_color(b.c, item.tone, item.fade * if item.dim { 0.4 } else { 0.9 })
+    label_color(b.c, item.tone, item.fade * if item.opacity < 1.0 { 0.23 } else if item.dim { 0.4 } else { 0.9 })
     LabelText.weight(b.c, 2.0)
     LabelText.at(b.c, line.x.to_f64(), line.y.to_f64())
     LabelText.line(b.c, (line.x + line.w).to_f64(), (line.y + line.h).to_f64())
@@ -259,8 +259,42 @@ priv fn rim_stem(center: Point, rim: f64, rect: LabelRect) -> LabelRect {
                 h: (center.y + dy * end / distance).round().to_i32() - sy }
 }
 
+priv fn landmark_plate(b: LabelBrush, plan: PlannedLandmark, ink: LabelRect, hovered: bool) needs { LabelText } {
+    let item = plan.item
+    let r = plan.caption.rect
+    let c = b.c
+    let fade = item.fade
+    if hovered {
+        label_color(c, item.tone, 0.68 * fade)
+        label_background(c, r)
+        let fill = tint(NIGHT, note_ink(item.tone), 0.20)
+        LabelText.color(c, fill.r / 255.0, fill.g / 255.0, fill.b / 255.0, fade)
+        label_background(c, LabelRect { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 })
+    } else {
+        LabelText.color(c, 0.01, 0.035, 0.07, fade * if item.opacity < 1.0 { 0.44 } else { 0.95 })
+        label_background(c, r)
+    }
+    let x = (r.x + (if plan.compact { 6 } else { 8 }) - ink.x).to_f64()
+    let y = (r.y + (r.h - ink.h) / 2 - ink.y).to_f64()
+    LabelText.at(c, x, y + 1.0)
+    LabelText.color(c, 0.01, 0.035, 0.07, 0.94 * fade)
+    LabelText.show(c, b.l)
+    label_color(c, item.tone, fade * item.opacity)
+    LabelText.at(c, x, y)
+    LabelText.show(c, b.l)
+    let tip = (r.x + r.w - 10).to_f64()
+    let middle = (r.y + r.h / 2).to_f64()
+    if hovered { LabelText.color(c, 0.96, 0.99, 1.0, fade) }
+    LabelText.weight(c, if hovered { 2.0 } else { 1.5 })
+    LabelText.at(c, tip - 3.0, middle - 3.0)
+    LabelText.line(c, tip, middle)
+    LabelText.line(c, tip - 3.0, middle + 3.0)
+    LabelText.stroke(c)
+}
+
 priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLandmark>, outlines: Vec<Region>,
-                       margins: Vec<LabelRect>, mut taken: Vec<LabelRect>, mut map: Vec<Landmark>) needs { LabelText } {
+                       focus: u64, margins: Vec<LabelRect>, routes: Vec<LabelRect>,
+                       mut taken: Vec<LabelRect>, mut map: Vec<Landmark>) needs { LabelText } {
     for plan in plans {
         let item = plan.item
         let rect = plan.caption.rect
@@ -270,8 +304,9 @@ priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLan
         let brush = if plan.compact { compact_brush(b) } else { b }
         let .Some(t) = label_measure(brush, g, v, item, 0) else { continue }
         let stem = stem_bounds(line)
-        if (line.w != 0 || line.h != 0) && label_clear(stem, taken) && label_clear(stem, margins) { landmark_line(b, item, line) }
-        label_draw(b.c, b.l, item, rect, t.ink, g.books[item.index])
+        if (line.w != 0 || line.h != 0) && label_clear(stem, taken) && label_clear(stem, margins) &&
+           label_clear(stem, routes) { landmark_line(b, item, line) }
+        landmark_plate(b, plan, t.ink, focus == item.index)
         let area = g.groups.regions[g.groups.id[item.index]]
         map.push(Landmark { index: item.index, rect, center: area.center, radius: area.radius })
         taken.push(rect)
