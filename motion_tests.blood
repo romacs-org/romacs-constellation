@@ -53,3 +53,100 @@ test "a Library marker can block the outward side during a group flight" {
     assert title_ink(pixels, v, 385, 320, 330, 160) > 80
     assert pixels[4 * (400 * v.w + 470) + 3] == 0
 }
+
+// Measure the actual pin and leader reservations returned by the drawing pass.
+priv fn winds_plate(c: Chart, v: View, hover: u64) -> LabelRect needs { LabelText } {
+    let a = Active { browsing: 4, hover }
+    let f = project(c.g, a)
+    let selection = label_scan(c.g, c.positions, v, a, f)
+    let stack = title_stack(selection.titles, c.g, v, f)
+    assert stack.items[0].index == 4 && stack.items[0].pinned
+    assert stack.pins.len() == if hover == NONE { 1u64 } else { 2u64 }
+    let obstacles = label_obstacles(stack.items, stack.gaps, [], 2, selection.occupied)
+    obstacles.preferred = selection.routes
+    obstacles.fixed_sides = fixed_sides(stack.items, a, f)
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let surface = LabelText.image(mut pixels, 0, v.w.to_i32(), v.h.to_i32(), v.w.to_i32()*4)
+    defer LabelText.drop_surface(surface)
+    let ctx = LabelText.create(surface)
+    defer LabelText.destroy(ctx)
+    let l = label_layout(ctx)
+    defer LabelText.unref(l)
+    let font = LabelText.font(c"Noto Sans Semi-Bold 14px")
+    defer LabelText.free(font)
+    let b = LabelBrush { c: ctx, l, normal: font, strong: font }
+    let hits = LabelHits {}
+    let (placed, _) = label_active(b, c.g, v, stack, selection.active_obstacles, f, obstacles, false, mut hits)
+    assert placed.len() == stack.pins.len()*2
+    assert placed[0].w + placed[0].h > 2 && label_clear(placed[0], selection.active_obstacles)
+    let box = placed[1]
+    let pad = pin_clearance(LabelRect {})
+    let r = LabelRect { x: box.x-pad.x, y: box.y-pad.y, w: box.w-pad.w, h: box.h-pad.h }
+    assert label_clear(r, selection.active_obstacles) && label_clear(r, stack.pins)
+    if hover != NONE { assert label_clear(r, [placed[3]]) }
+    LabelText.flush(surface)
+    assert title_ink(pixels, v, r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64()) > 80
+    r
+}
+
+priv fn check_winds_landing(hover: u64, side: i32) needs { LabelText } {
+    let c = winds_chart()
+    c.positions[5] = Point { x: -118.5, y: -44.0 }
+    if side > 0 { for p in mut c.positions { p.x = -p.x } }
+    let v = View { w: 1372, h: 845, zoom: 0.6873, traveling: true }
+    let flight = winds_plate(c, v, NONE)
+    if side < 0 { assert flight.x + flight.w < 686 } else { assert flight.x > 686 }
+    v.traveling = hover != NONE
+    v.zoom = 0.6874
+    let next = winds_plate(c, v, hover)
+    assert (flight.x-next.x).abs() <= 2 && (flight.y-next.y).abs() <= 2
+    assert flight.w == next.w && flight.h == next.h
+}
+
+test "Stellar winds holds its side when a grazing Library marker remains at landing" {
+    provide { LabelText } { check_winds_landing(NONE, -1) }
+}
+
+test "Stellar winds holds its side when a hover adds a second pin mid-flight" {
+    provide { LabelText } { check_winds_landing(0, -1) }
+}
+
+test "a right-facing group title also holds its side through hover and landing" {
+    provide { LabelText } {
+        check_winds_landing(0, 1)
+        check_winds_landing(NONE, 1)
+    }
+}
+
+priv fn check_clipped_winds(w: u64, h: u64, start: Point) needs { LabelText } {
+    let c = winds_chart()
+    c.camera.view = View { w, h, center: start, zoom: 0.13636 }
+    c.camera.active.browsing = 4
+    c.camera.camera = .Explore(Point {}, 602.3)
+    c.camera.frame = .Some(5.0)
+    for step in 1..5 {
+        advance(mut c, 5.0 + step.to_f64()/60.0)
+        let v = c.camera.view
+        v.traveling = c.dirty
+        assert v.traveling
+        let other = screen_point(c.positions[2], v)
+        assert (other.x >= w.to_f64()) == (step == 2)
+        let a = c.camera.active
+        let items = label_scan(c.g, c.positions, v, a, c.lens).titles
+        assert items.len() == 1 && items[0].index == 4 && items[0].side == -1
+        if step >= 2 {
+            let pixels = title_pixels(c.g, c.positions, v, a, c.lens)
+            let x = items[0].x.to_u64()
+            let y = items[0].y.to_u64()
+            assert title_ink(pixels, v, x-165, y-15, 125, 30) > 80
+        }
+    }
+}
+
+test "Stellar winds keeps the same side as hubs leave and reenter the group flight" {
+    provide { LabelText } { check_clipped_winds(1372, 845, Point { x: -3150.0, y: -600.0 }) }
+}
+
+test "Stellar winds keeps the same side when the narrow view clips the group" {
+    provide { LabelText } { check_clipped_winds(600, 354, Point { x: -1540.0, y: -200.0 }) }
+}

@@ -152,7 +152,6 @@ priv fn label_nominate(mut cell: LabelCell, item: LabelCandidate, overview: bool
 priv struct TitleGrid {
     columns: u64, rows: u64, cells: Vec<LabelCell>,
     visible: u64 = 0, pins: u64 = 0,
-    core_x: i64 = 0, core_count: i64 = 0,
 }
 
 priv fn title_grid(v: View, a: Active, mapped: bool, overview: bool) -> TitleGrid {
@@ -168,12 +167,6 @@ priv fn shortlist_item(mut grid: TitleGrid, mut selection: LabelSelection, g: Ca
                        a: Active, f: Filter, item: LabelCandidate, overview: bool, slot: u64) {
     let i = item.index
     let mapped = !g.groups.id.is_empty()
-    // Hidden hub titles still define the outward side of the pin during group flight.
-    if mapped && a.browsing < f.visible.len() && f.degree[i] >= 50 &&
-       g.groups.id[a.browsing] == g.groups.id[i] && (item.pinned || !g.names[i].is_empty()) {
-        grid.core_x += item.x.to_i64()
-        grid.core_count += 1
-    }
     if overview && mapped {
         if item.pinned {
             selection.titles.push(item)
@@ -284,7 +277,7 @@ priv fn finish_titles(move selection: LabelSelection, grid: TitleGrid, g: Catalo
         }
     } else if overview { label_clusters(mut titles, g.edges, pos, v, f) }
     if mapped && a.browsing < pos.len() && a.start == NONE && a.selected == NONE && (!overview || v.traveling) {
-        face_outward(mut titles, g, f, a.browsing, grid.core_x, grid.core_count)
+        face_outward(mut titles, g, pos, f, a.browsing)
     }
     selection.titles = move titles
     selection

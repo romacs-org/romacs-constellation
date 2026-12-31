@@ -23,21 +23,21 @@ priv fn title_readout(l: LabelLayout, name: str) -> PinReadout needs { LabelText
     if name.len() <= 1024 && LabelText.clipped(l) == 0 { .Titled } else { .Standard }
 }
 
-// A change of font size can put one edge against a marker. Slide the plate
-// while it still straddles the pin's row before giving up its outward side.
-priv fn pin_positions(titles: Vec<LabelTitle>, v: View, stack: TitleStack, avoid: Vec<LabelRect>,
-                      obstacles: LabelObstacles) -> Vec<Option<LabelRect>> {
-    if v.traveling && titles.len() == 1 && titles[0].item.side != 0 {
-        let t = titles[0]
-        for i in 0..t.size.h {
-            let shift = if i % 2 == 0 { i / 2 } else { -(i + 1) / 2 }
-            t.item.y = titles[0].item.y + shift
-            if side_caption(t, v, stack.pins, avoid, obstacles) is .Some(choice) {
-                return [.Some(choice.rect)]
-            }
-        }
+// Slide the plate while it still straddles the pin's row. The leader
+// starts at the real marker, even when the plate moves to clear a neighbor.
+priv fn pin_side(t: LabelTitle, v: View, reserved: Vec<LabelRect>, avoid: Vec<LabelRect>,
+                 obstacles: LabelObstacles) -> Option<LabelRect> {
+    let candidate = t
+    for i in 0..t.size.h {
+        let shift = if i % 2 == 0 { i / 2 } else { -(i + 1) / 2 }
+        candidate.item.y = t.item.y + shift
+        let .Some(choice) = side_caption(candidate, v, reserved, avoid, obstacles) else { continue }
+        let stem = stem_bounds(marker_stem(t.item, t.gap, choice.rect))
+        if !label_clear(stem, reserved[1..]) || !label_clear(stem, avoid) { continue }
+        if !obstacles.fixed_sides && !label_clear(stem, obstacles.preferred) { continue }
+        return .Some(choice.rect)
     }
-    active_positions(titles, v, stack, avoid, obstacles)
+    .None
 }
 
 priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
@@ -58,7 +58,7 @@ priv fn label_active(b: LabelBrush, g: Catalog, v: View, stack: TitleStack,
             return ([pin_clearance(choice.rect), stem_bounds(choice.stem)], title_readout(b.l, g.names[t.item.index]))
         }
     }
-    let positions = pin_positions(titles, v, stack, avoid, obstacles)
+    let positions = active_positions(titles, v, stack, avoid, obstacles)
     let placed: Vec<LabelRect> = []
     let hint = PinReadout.Standard
     for i in 0..titles.len() {

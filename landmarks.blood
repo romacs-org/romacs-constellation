@@ -366,13 +366,23 @@ priv fn endpoint_name(g: Catalog, i: u64, direction: Direction) -> str {
     "$prefix   $title"
 }
 
-// In a group with several major references, face their names away from
-// the core. The core comes from the same markers with or without a hover.
-priv fn face_outward(mut items: Vec<LabelCandidate>, g: Catalog, f: Filter, root: u64, x: i64, count: i64) {
+// A pan can clip a hub, and a flight can suppress its title. Neither
+// changes which side of the group's core a reference lies on.
+priv fn face_outward(mut items: Vec<LabelCandidate>, g: Catalog, pos: Vec<Point>, f: Filter, root: u64) {
+    let group = g.groups.id[root]
+    let x = 0.0
+    let count = 0u64
+    for i in 0..pos.len() {
+        if f.visible[i] && f.degree[i] >= 50 && g.groups.id[i] == group && !g.names[i].is_empty() {
+            x += pos[i].x
+            count += 1
+        }
+    }
     if count < 3 { return }
+    let center = x / count.to_f64()
     for item in mut items {
-        if f.degree[item.index] >= 50 && g.groups.id[item.index] == g.groups.id[root] {
-            item.side = if item.x.to_i64() * count < x { -1 } else { 1 }
+        if f.degree[item.index] >= 50 && g.groups.id[item.index] == group {
+            item.side = if pos[item.index].x < center { -1 } else { 1 }
         }
     }
 }
@@ -455,13 +465,16 @@ priv fn active_positions(titles: Vec<LabelTitle>, v: View, stack: TitleStack, av
     if !obstacles.preferred.is_empty() {
         let clear = avoid.clone()
         for rect in obstacles.preferred { clear.push(rect) }
+        let displaced = !positions.is_empty() && positions[0] is .Some(r) && !label_clear(r, obstacles.preferred)
         label_retry(titles, v, stack.pins, clear, obstacles.inset, true, mut positions)
+        // Keep a successful route adjustment unless the same reference hubs light up.
+        if displaced && !obstacles.fixed_sides && positions[0] is .Some(r) && label_clear(r, clear) { return positions }
     }
     if !titles.is_empty() && titles[0].item.side != 0 {
         let reserved = stack.pins.clone()
         if titles.len() == 2 && positions[1] is .Some(second) { reserved.push(pin_clearance(second)) }
-        if side_caption(titles[0], v, reserved, avoid, obstacles) is .Some(choice) {
-            positions[0] = .Some(choice.rect)
+        if pin_side(titles[0], v, reserved, avoid, obstacles) is .Some(rect) {
+            positions[0] = .Some(rect)
         }
     }
     positions
