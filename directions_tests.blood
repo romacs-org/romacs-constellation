@@ -118,7 +118,7 @@ priv fn expected_footer(v: View, a: Active, text: str) -> Vec<u8> needs { LabelT
     defer LabelText.unref(l)
     let font = LabelText.font(c"Noto Sans Semi-Bold 13px")
     defer LabelText.free(font)
-    let brush = LabelBrush { c: ctx, l, normal: font, strong: font }
+    let brush = LabelBrush { c: ctx, l, normal: font, strong: font, compact: font }
     assert place_readout(brush, v, a, [], [], true, text, .Full).is_some()
     LabelText.flush(surface)
     pixels
