@@ -281,11 +281,19 @@ priv enum LinkRole { Plain, Rare, Trail }
 priv const RARE_LINKS: u64 = 4
 priv const RARE_SHARE: u64 = 8
 
+priv fn visible_spoke(e: Edge, focus: u64, f: Filter) -> bool {
+    e.a != e.b && (e.a == focus || e.b == focus) && f.visible[e.a] && f.visible[e.b]
+}
+
 // A hub with a crowd of links one way hides the few that go the other way.
+priv fn rare_direction(spokes: u64, alike: u64) -> bool {
+    spokes > CROWDED_SPOKES && alike <= RARE_LINKS && alike * RARE_SHARE <= spokes
+}
+
 priv fn rare_link(a: Star, b: Star) -> bool {
     let spokes = std.num.max(a.spokes, b.spokes)
     let alike = if a.spokes > b.spokes { a.spokes - a.incoming } else { b.incoming }
-    spokes > CROWDED_SPOKES && alike <= RARE_LINKS && alike * RARE_SHARE <= spokes
+    rare_direction(spokes, alike)
 }
 
 // A trace is bold all the way and outranks the other links of its notes.
@@ -432,7 +440,7 @@ priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u6
     }
     if focus != NONE {
         for e in g.edges {
-            if e.a == e.b || (e.a != focus && e.b != focus) || !f.visible[e.a] || !f.visible[e.b] { continue }
+            if !visible_spoke(e, focus, f) { continue }
             stars[e.a].spokes += 1
             stars[e.b].spokes += 1
             stars[e.b].incoming += 1
