@@ -5,9 +5,10 @@ priv struct Ink { r: f64, g: f64, b: f64 }
 
 // The whole grouped map turns quiet while one note shows its links.
 // With only a few links, their far ends light up as well. At rest a few
-// connector notes stand out instead.
+// connector notes stand out instead. A rare link marks its far end, since
+// the rings of two close hubs can hide its whole arrow.
 @derive(Copy)
-priv enum Stage { Open, Connector, Quiet, Endpoint }
+priv enum Stage { Open, Connector, Quiet, Endpoint, Rare(Direction) }
 
 @derive(Copy)
 priv struct Star {
@@ -21,6 +22,7 @@ priv const NIGHT: Ink = Ink { r: 5.0, g: 10.0, b: 22.0 }
 priv const MINT: Ink = Ink { r: 79.0, g: 235.0, b: 210.0 }
 priv const AMBER: Ink = Ink { r: 255.0, g: 184.0, b: 68.0 }
 priv const PEARL: Ink = Ink { r: 247.0, g: 254.0, b: 255.0 }
+priv const SKY: Ink = Ink { r: 98.0, g: 185.0, b: 255.0 }
 priv const VIOLET: Ink = Ink { r: 185.0, g: 141.0, b: 255.0 }
 
 priv fn note_ink(hue: u8) -> Ink {
@@ -367,7 +369,7 @@ priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, discs: Vec<Disc>, e: 
     let trail = a.path != NONE && b.path != NONE && (a.path + 1 == b.path || b.path + 1 == a.path)
     let lit = trail || !(direction is .None)
     let c = if trail { VIOLET }
-            else if direction is .Incoming { Ink { r: 98.0, g: 185.0, b: 255.0 } }
+            else if direction is .Incoming { SKY }
             else if direction is .Outgoing { MINT }
             else if a.group != b.group { Ink { r: 122.0, g: 169.0, b: 211.0 } }
             else if a.group != std.u16.MAX { note_ink(a.hue) }
@@ -453,6 +455,14 @@ priv fn star_opacity(s: Star, v: View, quiet: bool) -> f64 {
     1.0
 }
 
+// A pinned end swaps its faint outer ring for this one.
+priv fn rare_ring(mut p: Vec<u8>, v: View, s: Star) {
+    let .Rare(direction) = s.stage else { return }
+    let rim = if s.active { ring_radius(s.radius, s.book) + SELECTED_RING_GAP }
+              else { marker_extent(s.radius + marker_outline(s.degree, v.zoom), s.book) + 1.5 }
+    ring(mut p, v, s.at, rim, if direction is .Incoming { SKY } else { MINT }, 0.96)
+}
+
 priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
     if s.radius == 0.0 { return }
     let degree = s.degree.to_f64()
@@ -470,14 +480,26 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
                 else if s.active { core } else { VIOLET }
         let rim = ring_radius(s.radius, s.book)
         ring(mut p, v, s.at, rim, c, if quiet { 0.46 } else { 0.96 })
-        if s.selected { ring(mut p, v, s.at, rim + SELECTED_RING_GAP, core, if quiet { 0.18 } else { 0.35 }) }
+        if s.selected && !(s.stage is .Rare(_)) { ring(mut p, v, s.at, rim + SELECTED_RING_GAP, core, if quiet { 0.18 } else { 0.35 }) }
     }
+    if !s.active { rare_ring(mut p, v, s) }
 }
 
 priv fn spotlight(mut stars: Vec<Star>, focus: u64) {
     let sparse = stars[focus].spokes <= CROWDED_SPOKES
     for s in mut stars {
         s.stage = if sparse && !s.dim && !s.active && s.path == NONE { .Endpoint } else { .Quiet }
+    }
+}
+
+priv fn mark_rare_ends(mut stars: Vec<Star>, focus: u64) {
+    let hub = stars[focus]
+    if hub.spokes <= CROWDED_SPOKES { return }
+    for i in 0..stars.len() {
+        let s = stars[i]
+        if i == focus || s.spokes == 0 { continue }
+        if s.incoming > 0 && rare_link(hub, s) { stars[i].stage = .Rare(.Outgoing) }
+        else if s.incoming < s.spokes && rare_link(s, hub) { stars[i].stage = .Rare(.Incoming) }
     }
 }
 
@@ -527,6 +549,8 @@ priv fn paint_stars(mut p: Vec<u8>, v: View, stars: Vec<Star>, browsing: u64, fo
             if !s.active && star_layer(s) == layer { draw_star(mut p, v, s, quiet && layer == 0) }
         }
     }
+    // Pins are drawn over the hub, so their rare rings go down before it.
+    for i in [browsing, selected] { if i < stars.len() && stars[i].active { rare_ring(mut p, v, stars[i]) } }
     if browsing < stars.len() && browsing != focus && browsing != selected {
         draw_star(mut p, v, stars[browsing], focus != NONE)
     }
@@ -551,6 +575,7 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
             BridgeEmphasis.Landmark(g.groups.id[active.landmark])
         } else if focus != NONE { BridgeEmphasis.Dim } else { BridgeEmphasis.Rest }
         if focus != NONE { spotlight(mut stars, focus) }
+        if focus != NONE && filter.path.is_empty() { mark_rare_ends(mut stars, focus) }
         let settled = Grouping { regions: settled_regions(g, pos, filter.degree, view.zoom),
                                  bridges: g.groups.bridges.clone() }
         paint_bridges(mut pixels, view, settled, emphasis)

@@ -138,3 +138,78 @@ test "minority: only a few links against a crowd count as rare" {
         assert rare_link(leaf, hub) == rare
     }
 }
+
+// The fitted overview of a hub with 120 links in and one out: its only
+// destination is a hub as well, 17 pixels away, and both rings meet.
+priv const FIT_VIEW: View = View { w: 400, h: 400, zoom: 0.13636 }
+priv const FIT_END: Point = Point { x: 210.83, y: 186.73 }
+
+priv fn fitted(alone: u64, outward: bool, a: Active, zoom: f64) -> Vec<u8> {
+    let v = FIT_VIEW
+    v.zoom = zoom
+    let edges = crowd_edges(Crowd { alone, outward })
+    for i in 0..111 { edges.push(Edge { a: i + 130, b: 1 }) }
+    let g = Catalog {
+        names: Vec.filled(400, "Note"), books: Vec.filled(400, false), edges,
+        groups: Grouping { id: Vec.filled(400, 0), regions: [Region { size: 400, hue: 1, radius: 10.0 }] },
+    }
+    let pos = Vec.from_fn(400) { i =>
+        let angle = i.to_f64() * 6.283185 / 121.0
+        Point { x: 150.0 / zoom * std.f64.cos(angle), y: 150.0 / zoom * std.f64.sin(angle) }
+    }
+    pos[0] = Point {}
+    pos[1] = Point { x: (FIT_END.x - 200.0) / zoom, y: (FIT_END.y - 200.0) / zoom }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut p, g, pos, v, a, project(g, a), 0.0)
+    p
+}
+
+// Pixels in direction ink around the far marker, on the side away from the hub.
+priv fn accent(p: Vec<u8>, mint: bool) -> u64 {
+    let count = 0u64
+    for y in 172..190 {
+        for x in 208..226 {
+            let i = 4 * (y * FIT_VIEW.w + x)
+            let (r, g, b) = (p[i + 2].to_u64(), p[i + 1].to_u64(), p[i].to_u64())
+            if point_distance(Point { x: x.to_f64(), y: y.to_f64() }, FIT_END) < 6.5 { continue }
+            if mint && g > 150 && g > b && r < 120 { count += 1 }
+            if !mint && b > 170 && g > 120 && b > g + 40 && r < 115 { count += 1 }
+        }
+    }
+    count
+}
+
+test "minority: the end of a rare link wears its direction ink in the fitted overview" {
+    let radius = star_radius(121, FIT_VIEW.zoom)
+    assert point_distance(FIT_END, Point { x: 200.0, y: 200.0 }) < 2.0 * ring_radius(radius, false)
+    for a in [Active { hover: 0 }, Active { selected: 0 }, Active { hover: 0, selected: 1 }] {
+        assert accent(fitted(1, true, a, FIT_VIEW.zoom), true) > 15
+        assert accent(fitted(1, false, a, FIT_VIEW.zoom), false) > 15
+    }
+}
+
+test "minority: reversed, balanced, traced and closer views have no accent at the far marker" {
+    let a = Active { hover: 0 }
+    for p in [fitted(0, true, a, FIT_VIEW.zoom), fitted(60, true, a, FIT_VIEW.zoom),
+              fitted(1, true, Active {}, FIT_VIEW.zoom), fitted(1, true, a, 1.0),
+              fitted(1, true, Active { selected: 0, start: 40 }, FIT_VIEW.zoom)] {
+        assert accent(p, true) == 0
+    }
+}
+
+test "minority: the accent of a pinned end stays under the hovered hub" {
+    let plain = fitted(1, true, Active { hover: 0 }, FIT_VIEW.zoom)
+    let p = fitted(1, true, Active { hover: 0, selected: 1 }, FIT_VIEW.zoom)
+    let away = 0u64
+    for y in 194..207 {
+        for x in 194..207 {
+            let far = point_distance(Point { x: x.to_f64(), y: y.to_f64() }, FIT_END)
+            // The pin's own white ring already crosses the hub at 9.6 pixels.
+            if far < 12.0 || point_distance(Point { x: x.to_f64(), y: y.to_f64() }, Point { x: 200.0, y: 200.0 }) > 4.5 { continue }
+            let i = 4 * (y * FIT_VIEW.w + x)
+            for k in i..(i + 3) { assert p[k] == plain[k] }
+            away += 1
+        }
+    }
+    assert away > 30
+}
