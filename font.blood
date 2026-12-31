@@ -365,17 +365,14 @@ priv fn leader_bounds(line: LabelRect) -> LabelRect {
 priv fn leader_clear(stem: LabelRect, item: LabelCandidate, v: View, hubs: [LabelRect]) -> bool {
     if label_clear(stem, hubs) { return true }
     if !ordinary_caption(item, v) { return false }
-    // A diagonal starts inside its own marker's square. Markers follow
-    // route tiles, so keep even a coincident tile in the clearance check.
-    for j in 0..hubs.len() {
-        let i = hubs.len() - 1 - j
-        let r = hubs[i]
-        if r.w != r.h || r.w > item.cluster * 2 { continue }
-        if r.x * 2 + r.w == item.x * 2 && r.y * 2 + r.h == item.y * 2 {
-            return label_clear(stem, hubs[..i]) && label_clear(stem, hubs[i+1..])
-        }
+    // The marker and the last route tile can share the same center.
+    // A diagonal may leave both squares, but must clear the next tile.
+    for r in hubs {
+        if r.w == r.h && r.w <= item.cluster * 2 &&
+           r.x * 2 + r.w == item.x * 2 && r.y * 2 + r.h == item.y * 2 { continue }
+        if !label_clear(stem, [r]) { return false }
     }
-    false
+    true
 }
 
 priv fn label_connect(b: LabelBrush, r: LabelRect, book: bool, item: LabelCandidate, v: View) -> LabelRect needs { LabelText } {

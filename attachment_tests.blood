@@ -1,12 +1,16 @@
 namespace stars
 
-// Crossing lanes leave the four diagonal slots open around the marker.
-priv fn corner_title(blockers: Vec<LabelRect>) -> (LabelRect, Vec<LabelRect>, Vec<u8>) needs { LabelText } {
+priv fn corner_title(blockers: Vec<LabelRect>, routes: Vec<LabelRect> = []) -> (LabelRect, Vec<LabelRect>, Vec<u8>) needs { LabelText } {
     let v = View { w: 320, h: 200 }
     let item = LabelCandidate { index: 0, x: 160, y: 100, backed: true }
     let g = Catalog { names: ["Sextant"], books: [false], edges: [], groups: Grouping { id: [0] } }
     let own = label_marker(item, 8)
-    let lanes: Vec<LabelRect> = [own, LabelRect { x: 159, w: 2, h: 200 }, LabelRect { y: 99, w: 320, h: 2 }]
+    let lanes = routes.clone()
+    if lanes.is_empty() {
+        lanes.push(LabelRect { x: 159, w: 2, h: 200 })
+        lanes.push(LabelRect { y: 99, w: 320, h: 2 })
+    }
+    lanes.push(own)
     let avoid = LabelObstacles { markers: [own], groups: [], preferred: lanes,
                                  occupied: Vec.filled(40 * 25, false), inset: 2 }
     let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
@@ -41,4 +45,26 @@ test "secondary leader retries on the other side when only the diagonal is block
     assert r.x == 174 && r.y + r.h == 86
     assert pixels[4 * (90 * 320 + 169) + 3] > 100
     assert label_clear(block, taken[1..])
+}
+
+test "secondary leader leaves a rare route endpoint without crossing the shaft or a nearby route" {
+    let v = View { w: 320, h: 200 }
+    let routes: Vec<LabelRect> = []
+    let blockers: Vec<LabelRect> = [LabelRect { x: 152, y: 62, w: 16, h: 16 },
+                                    LabelRect { x: 152, y: 122, w: 16, h: 16 },
+                                    LabelRect { x: 104, y: 92, w: 16, h: 16 }]
+    for y in [100.0f64, 90.0] {
+        reserve_segment(mut routes, Point { x: 160.0, y }, Point { x: 310.0, y }, v)
+        let (r, taken, pixels) = provide { LabelText } { corner_title(blockers, routes) }
+        assert r.x + r.w == 146
+        assert label_clear(r, routes)
+        assert label_clear(taken[blockers.len()], routes[1..])
+        if y == 100.0 {
+            assert r.y + r.h == 86
+            assert pixels[4 * (90 * 320 + 150) + 3] > 100
+        } else {
+            assert r.y == 114
+            assert pixels[4 * (109 * 320 + 150) + 3] > 100
+        }
+    }
 }
