@@ -182,22 +182,47 @@ test "a subsequent click elsewhere, after a delay or after hiding uses the new m
 
 test "a click right after arming a trace still follows the painted name" {
     provide { LabelText } {
-        for covered in [false, true] {
-            let c = follow_chart(true, false)
-            let p = link_input(c, 321)
-            let point = Point { x: p.x, y: p.y }
-            if covered {
-                let v = c.camera.view
-                let d = gesture_offset(v, point)
-                c.positions[242] = Point { x: d.x/v.zoom, y: d.y/v.zoom }
-                assert gesture_pick(v, point, c.positions, c.g.books, c.lens) == 242
+        for key in ["", "next", "previous"] {
+            for covered in [false, true] {
+                let c = follow_chart(true, false)
+                let p = link_input(c, 321)
+                let point = Point { x: p.x, y: p.y }
+                if covered {
+                    let v = c.camera.view
+                    let d = gesture_offset(v, point)
+                    c.positions[242] = Point { x: d.x/v.zoom, y: d.y/v.zoom }
+                    assert gesture_pick(v, point, c.positions, c.g.books, c.lens) == 242
+                }
+                // All events can be dispatched before the surface redraws.
+                let _ = interact(mut c, "trace", Input {}, 6.0)
+                if key != "" { let _ = interact(mut c, key, Input {}, 6.005) }
+                let _ = interact(mut c, "down", p, 6.01)
+                let _ = interact(mut c, "up", p, 6.02)
+                assert c.lens.path == [241u64, 321]
+                assert interact(mut c, "open", Input {}, 6.03) == 321
             }
-            // All three events can be dispatched before the surface redraws.
-            let _ = interact(mut c, "trace", Input {}, 6.0)
-            let _ = interact(mut c, "down", p, 6.01)
-            let _ = interact(mut c, "up", p, 6.02)
-            assert c.lens.path == [241u64, 321]
-            assert interact(mut c, "open", Input {}, 6.03) == 321
         }
+    }
+}
+
+test "a wheel-held preview and its captions stay together on the trace key" {
+    provide { LabelText } {
+        let c = zoom_chart(false, Active { hover: 241, selected: 242, paused: true })
+        draw_chart(mut c)
+        let at = link_input(c, 321)
+        at.delta = 1.0
+        let _ = interact(mut c, "wheel", at, 5.0)
+        for i in 1..46 {
+            advance(mut c, 5.0 + i.to_f64() / 60.0)
+            draw_chart(mut c)
+            if c.camera.camera is .Fixed { break }
+        }
+        assert c.camera.camera is .Fixed && c.camera.pointer is .Preview(_)
+        let p = link_input(c, 321)
+        let _ = interact(mut c, "trace", Input {}, 6.0)
+        let _ = interact(mut c, "down", p, 6.01)
+        let _ = interact(mut c, "up", p, 6.02)
+        assert c.camera.active.start == 242 && c.camera.active.selected == 321
+        assert interact(mut c, "open", Input {}, 6.03) == 321
     }
 }

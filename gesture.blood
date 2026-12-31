@@ -260,6 +260,20 @@ priv fn gesture_pointer(mut c: Controls, mut pos: Vec<Point>, books: [bool], fil
     NONE
 }
 
+// A trace toggle can share an input batch with a click. Keep the
+// painted names and the pointer that owns them until the next draw.
+// A press begun before the toggle is still cancelled.
+priv fn prepare_command(mut c: Controls, kind: str) {
+    let preserve = kind == "pause" || kind == "open" || (kind == "trace" && c.press.is_none())
+    gesture_clear(mut c)
+    if preserve { return }
+    if c.pointer is .Preview(_) {
+        c.pointer = .Away
+        c.active.hover = NONE
+    }
+    if kind != "fit" { c.links = [] }
+}
+
 pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filter, kind: str, data: Input, now: f64) -> u64 {
     c.moved = NONE
     if kind == "resize" {
@@ -272,22 +286,19 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
     if kind == "down" || kind == "move" || kind == "up" || kind == "wheel" {
         return gesture_pointer(mut c, mut pos, books, filter, kind, data, now)
     }
-    if c.pointer is .Preview(_) && kind != "pause" && kind != "open" {
-        c.pointer = .Away
-        c.active.hover = NONE
-    }
     let selected = c.active.selected
-    // A trace toggle leaves the same targets on screen until the next draw.
-    // It still cancels a press that began before the key.
-    let keep_links = kind == "trace" && c.press.is_none()
-    gesture_clear(mut c)
-    if !keep_links && kind != "pause" && kind != "open" && kind != "fit" { c.links = [] }
+    let step = kind == "next" || kind == "previous"
+    let local = kind == "one" || kind == "two"
+    if step && !has_trail(filter) { return NONE }
+    if local && selected >= pos.len() { return NONE }
+    if kind == "focus" && data.index >= pos.len() { return NONE }
+    prepare_command(mut c, kind)
     if kind == "leave" || kind == "cancel" || kind == "resize" {
         c.pointer = .Away
         c.active.hover = NONE
     } else if kind == "pause" {
         c.active.paused = !c.active.paused
-    } else if kind == "next" || kind == "previous" {
+    } else if step {
         inspect_step(mut c, filter.path, kind == "next", now)
     } else if kind == "trace" {
         clear_suggestion(mut c.active)
@@ -296,7 +307,7 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
     } else if kind == "open" && selected < pos.len() {
         if c.active.step < filter.path.len() { return filter.path[c.active.step] }
         return selected
-    } else if kind == "focus" && data.index < pos.len() {
+    } else if kind == "focus" {
         clear_suggestion(mut c.active)
         c.pointer = .Away
         c.active.hover = NONE
@@ -304,7 +315,7 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
         c.active.selected = data.index
         c.camera = if c.active.start == NONE { .Focus(data.index) } else { .Route }
         c.frame = .Some(now)
-    } else if kind == "global" || kind == "fit" || ((kind == "one" || kind == "two") && selected < pos.len()) {
+    } else if kind == "global" || kind == "fit" || local {
         change_view(mut c, kind, now)
     }
     NONE

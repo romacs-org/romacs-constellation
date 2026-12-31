@@ -36,7 +36,6 @@ priv fn find_connection(mut c: Controls, g: Catalog, gap: bool, roll: u64, now: 
 // Inspect a path without changing either endpoint. Returning from a visit
 // restores the same route, even when the inspected step is a Library item.
 priv fn inspect_step(mut c: Controls, path: Vec<u64>, next: bool, now: f64) {
-    if path.len() < 2 { return }
     let step = c.active.step
     if step >= path.len() { step = if next { 0 } else { path.len() - 2 } }
     else if next && step + 1 < path.len() { step += 1 }
