@@ -57,25 +57,37 @@ test "a pair of links on the shortlist stays well behind the strongest connectio
 
 // Twenty-five separate links, one more than the shortlist holds. A column
 // through a flat stroke adds up to its opacity wherever its pixels fall.
-priv fn threads_ladder(last: u64) -> Vec<u64> {
+priv fn threads_ladder(last: u64, radius: f64, half: f64, column: u64) -> Vec<u64> {
     let v = View { w: 800, h: 1040, zoom: 0.2 }
-    let regions = Vec.from_fn(50) { i => Region { radius: 80.0,
-        center: Point { x: if i % 2 == 0 { -1000.0 } else { 1000.0 }, y: (i / 2).to_f64() * 200.0 - 2500.0 } } }
+    let regions = Vec.from_fn(50) { i => Region { radius,
+        center: Point { x: if i % 2 == 0 { -half } else { half }, y: (i / 2).to_f64() * 200.0 - 2500.0 } } }
     let bridges = Vec.from_fn(25) { i => Bridge { a: 2 * i, b: 2 * i + 1, weight: if i == 24 { last } else { 65 } } }
     let p = threads_canvas(v)
     paint_bridges(mut p, v, Grouping { regions, bridges }, .Rest)
     Vec.from_fn(25) { i =>
         let sum = 0u64
-        for y in (20 + 40 * i)..(60 + 40 * i) { sum += green_at(p, v, 400, y).to_u64() }
+        for y in (20 + 40 * i)..(60 + 40 * i) { sum += green_at(p, v, column, y).to_u64() }
         sum
     }
 }
 
 test "the end of the shortlist never makes a weaker or equal link look stronger" {
-    let weaker = threads_ladder(64)
-    let tied = threads_ladder(65)
+    let weaker = threads_ladder(64, 80.0, 1000.0, 400)
+    let tied = threads_ladder(65, 80.0, 1000.0, 400)
     assert weaker[0] > 80 && weaker[23] + 3 > weaker[24] && weaker[24] > 80
     assert tied[23] <= tied[24] + 3 && tied[24] <= tied[23] + 3
+}
+
+test "links between close groups are as even as long ones at the end of the shortlist" {
+    // Here a whole link is about twenty pixels, so its segments are under two.
+    let long = threads_ladder(65, 80.0, 1000.0, 400)
+    for column in 396..405 {
+        let weaker = threads_ladder(64, 40.0, 75.0, column)
+        let tied = threads_ladder(65, 40.0, 75.0, column)
+        assert weaker[23] + 3 > weaker[24]
+        assert tied[23] <= tied[24] + 3 && tied[24] <= tied[23] + 3
+        assert tied[23] <= long[0] + 3 && tied[23] + 3 >= long[0]
+    }
 }
 
 test "resting opacity rises with weight and stays under a preview" {

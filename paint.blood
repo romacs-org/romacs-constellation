@@ -602,6 +602,22 @@ priv fn preview_link(mut p: Vec<u8>, v: View, path: Vec<Point>, ink: Ink, opacit
     path_stroke(mut p, v, path, ink, opacity, false)
 }
 
+priv fn apart(a: Point, b: Point) -> bool {
+    (b.x - a.x).abs().max((b.y - a.y).abs()) > 2.0
+}
+
+// Between close groups a curve's points share pixels, and every shared joint
+// would brighten the link. Keep both ends and only points that stand apart.
+priv fn resting_stroke(mut p: Vec<u8>, v: View, path: Vec<Point>, ink: Ink, opacity: f64) {
+    let end = path[path.len() - 1]
+    let spaced: Vec<Point> = [path[0]]
+    for at in path {
+        if apart(spaced[spaced.len() - 1], at) && apart(at, end) { spaced.push(at) }
+    }
+    spaced.push(end)
+    path_stroke(mut p, v, spaced, ink, opacity, false)
+}
+
 priv fn resting_link(mut p: Vec<u8>, v: View, g: Grouping, link: Bridge, ink: Ink, opacity: f64) {
     let a = g.regions[link.a]
     let b = g.regions[link.b]
@@ -617,7 +633,7 @@ priv fn resting_link(mut p: Vec<u8>, v: View, g: Grouping, link: Bridge, ink: In
         Point { x: from.x + t * (to.x - from.x) - arc * (to.y - from.y),
                 y: from.y + t * (to.y - from.y) + arc * (to.x - from.x) }
     }
-    path_stroke(mut p, v, path, ink, opacity, false)
+    resting_stroke(mut p, v, path, ink, opacity)
 }
 
 priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmphasis) {
@@ -638,8 +654,8 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmph
             preview_link(mut p, v, bridge_path(v, g.regions, discs, link), ink,
                          bridge_opacity(link.weight, strongest, emphasis, true))
         } else if is_prominent(link, shortlist) {
-            path_stroke(mut p, v, bridge_path(v, g.regions, discs, link), ink,
-                        bridge_opacity(link.weight, strongest, emphasis, false), false)
+            resting_stroke(mut p, v, bridge_path(v, g.regions, discs, link), ink,
+                           bridge_opacity(link.weight, strongest, emphasis, false))
         } else {
             resting_link(mut p, v, g, link, ink, bridge_opacity(link.weight, strongest, emphasis, false))
         }
