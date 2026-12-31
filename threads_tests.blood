@@ -304,7 +304,7 @@ test "the cross-group key stays beside status across note hover in a tight corne
             defer LabelText.free(strong)
             let normal = LabelText.font(c"Noto Sans 12px")
             defer LabelText.free(normal)
-            let b = LabelBrush { c: ctx, l, normal, strong }
+            let b = LabelBrush { c: ctx, l, normal, strong, compact: strong }
             let r = legend_draw(b, v, status, [status, caption], [], true, connectors) ?? LabelRect {}
             assert r.y == status.y && r.x + r.w == 1084
             assert label_clear(r, [status, caption])
