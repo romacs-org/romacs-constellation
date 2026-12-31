@@ -508,7 +508,7 @@ test "the detail readout assigns the degree to the hovered note and the populati
     let a = Active { browsing: 0, hover: 5 }
     let text = scope_text(c.g, a, project(c.g, a))
     assert text.contains("System 5") && text.contains("System 0")
-    assert text.contains("5 links") && text.contains("240")
+    assert text.contains("0 in · 5 out") && text.contains("240 items")
 }
 
 test "long titles use compact counts in group detail even when all corners are clear" {
@@ -530,7 +530,7 @@ test "the selected group representative reports its own links separately from gr
     let a = Active { selected: 240 }
     let status = scope_text(c.g, a, project(c.g, a))
     assert status.contains("80 items")
-    assert status.contains("81 links on this note")
+    assert status.contains("This note · 80 in · 1 out")
 }
 
 test "the persistent group ring leaves room for a short incoming arrow during hover" {

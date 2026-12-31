@@ -323,9 +323,11 @@ priv fn marker_preview(g: Catalog, a: Active, v: View) -> bool {
         a.hover < g.names.len() && a.start == NONE && a.depth == 0
 }
 
+priv const LIBRARY_PREFIX: str = "Library · "
+
 priv fn marker_name(g: Catalog, i: u64) -> str {
-    let kind = if g.books[i] { "Library" } else { "Note" }
-    "$kind   ${g.names[i]}"
+    let kind = if g.books[i] { LIBRARY_PREFIX } else { "Note   " }
+    "$kind${g.names[i]}"
 }
 
 priv fn title_shape(l: LabelLayout, g: Catalog, item: LabelCandidate, width: i32) -> LabelRect needs { LabelText } {
@@ -333,27 +335,18 @@ priv fn title_shape(l: LabelLayout, g: Catalog, item: LabelCandidate, width: i32
     label_shape(l, endpoint_name(g, item.index, item.direction), width)
 }
 
-// Apply the foreground to the prefix bytes in the original shaped line.
-priv fn accent_direction(l: LabelLayout, direction: Direction, paper: bool) needs { LabelText } {
-    let attributes = match direction {
-        .Incoming => LabelText.attributes(if paper { c"0 4 foreground #005489" } else { c"0 4 foreground #82caff" }),
-        .Outgoing => LabelText.attributes(if paper { c"0 2 foreground #006451" } else { c"0 2 foreground #70f4d0" }),
-        .Both => LabelText.attributes(if paper { c"0 9 foreground #006451" } else { c"0 9 foreground #70f4d0" }),
-        .None => return,
-    }
-    LabelText.apply(l, attributes)
-    LabelText.drop_attributes(attributes)
-}
-
-priv fn endpoint_name(g: Catalog, i: u64, direction: Direction) -> str {
-    let prefix = match direction {
+priv fn direction_prefix(direction: Direction) -> str {
+    match direction {
         .Incoming => "From",
         .Outgoing => "To",
         .Both => "Both ways",
         .None => "",
     }
-    let title = if g.books[i] { "Library   ${g.names[i]}" } else { g.names[i] }
-    "$prefix   $title"
+}
+
+priv fn endpoint_name(g: Catalog, i: u64, direction: Direction) -> str {
+    let kind = if g.books[i] { LIBRARY_PREFIX } else { "" }
+    "${direction_prefix(direction)}   $kind${g.names[i]}"
 }
 
 // Use the same members as the group outline. Clipping and title suppression
@@ -405,9 +398,8 @@ priv fn side_caption(t: LabelTitle, v: View, taken: Vec<LabelRect>, avoid: Vec<L
 priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filter,
                      taken: Vec<LabelRect>, obstacles: LabelObstacles) -> Option<Caption> needs { LabelText } {
     let i = t.item.index
-    let area = g.groups.regions[g.groups.id[i]]
     let top = marker_name(g, i)
-    let bottom = "${f.incoming} incoming   ·   ${f.degree[i] - f.incoming} outgoing"
+    let bottom = preview_counts(f, i, b.palette.paper)
     let l = label_layout(b.c)
     defer LabelText.unref(l)
     LabelText.ellipsis(l, 2)
@@ -416,7 +408,7 @@ priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filte
     if width < 140 { return .None }
     LabelText.select(l, b.strong)
     let upper = label_shape(l, top, width)
-    let lower = label_shape(l, bottom, width)
+    let lower = label_shape(l, bottom.text, width)
     title.size = LabelRect { w: std.num.max(upper.w, lower.w) + 24, h: upper.h + lower.h + 12 }
     let caption = marker_caption(g, v, title, taken, obstacles)
     if !caption.is_some() {
@@ -431,9 +423,11 @@ priv fn preview_hint(b: LabelBrush, g: Catalog, v: View, t: LabelTitle, f: Filte
     let r = choice.rect
     marker_line(b, t.item, choice.stem)
     label_background(b, r, .Hint, 0.98)
-    label_color(b, area.hue.to_u8(), 1.0)
+    text_tint(b, 0.77, 0.89, 0.92, 0.97)
+    readout_attributes(l, bottom.attributes, b.palette.paper)
     LabelText.at(b.c, (r.x + 12 - lower.x).to_f64(), (r.y + 8 + upper.h - lower.y).to_f64())
     LabelText.show(b.c, l)
+    LabelText.apply(l, 0)
     LabelText.select(l, b.strong)
     let _ = label_shape(l, top, width)
     if g.books[i] { label_accent(b, true, 1.0) } else { text_tint(b, 0.95, 0.97, 1.0, 1.0) }
