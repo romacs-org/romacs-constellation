@@ -580,8 +580,8 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     }
     for r in margins { taken.push(r) }
     let endpoints = plan_endpoints(brush, g, v, f, selection.endpoints, obstacles, mut taken)
-    // Only ordinary title placement sees these extra obstacles. Directed
-    // endpoints and the corner readouts have already claimed their space.
+    // The corner readouts and planned overview endpoints already have space.
+    // Keep the remaining labels clear of the dots underneath.
     for marker in selection.bodies {
         obstacles.keepouts.push(marker)
         if overview_scale(g.names.len(), v) { obstacles.markers.push(marker) }

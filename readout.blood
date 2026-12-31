@@ -115,10 +115,13 @@ priv fn Readout.path_detail(mut line: Readout, g: Catalog, a: Active, f: Filter)
 
 priv fn trace_distance(a: Active, f: Filter) -> str {
     let count = link_count(f.path.len() - 1)
-    if !f.visible[a.start] {
-        // Every suffix of this shortest path is itself a shortest path to the selection.
-        return "${a.depth} of $count in local view"
+    // A second click can still arrive on the previous local layout.
+    // Count the same visible pairs as the renderer, even during that wait.
+    let shown = 0u64
+    for i in 1..f.path.len() {
+        if f.visible[f.path[i - 1]] && f.visible[f.path[i]] { shown += 1 }
     }
+    if shown < f.path.len() - 1 { return "$shown of $count in local view" }
     if a.gap { "$count apart" } else { count }
 }
 

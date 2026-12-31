@@ -98,3 +98,27 @@ test "context: screening a title preserves ordinary dots between its words" {
         for x in 298..303 { assert p[4*(y*v.w+x)+3] == 0 }
     }
 }
+
+test "the local count follows the visible legs while a second click could still arrive" {
+    let c = Chart {}
+    let g = Catalog { names: ["A", "B", "C", "D"], books: Vec.filled(4, false),
+                      edges: Vec.from_fn(3) { i => Edge { a: i, b: i + 1 } } }
+    chart_init(mut c, move g, 1000, 680)
+    let _ = interact(mut c, "pause", Input {}, 0.1)
+    let _ = interact(mut c, "focus", Input { index: 0 }, 0.2)
+    let _ = interact(mut c, "trace", Input {}, 0.3)
+    let _ = interact(mut c, "focus", Input { index: 3 }, 0.4)
+    let _ = interact(mut c, "two", Input {}, 0.5)
+    advance(mut c, 1.5)
+    assert c.lens.path == [0u64, 1, 2, 3] && !c.lens.visible[0]
+    let at = screen_point(c.positions[1], c.camera.view)
+    let cursor = Input { x: at.x / 1000.0, y: at.y / 680.0 }
+    let _ = interact(mut c, "down", cursor, 2.0)
+    let _ = interact(mut c, "up", cursor, 2.02)
+    advance(mut c, 2.1)
+    assert c.lens.path == [0u64, 1] && !c.lens.visible[0]
+    assert trace_header(c.camera.active, c.lens).text == "0 of 1 link in local view"
+    advance(mut c, 3.0)
+    assert c.lens.visible[0]
+    assert trace_header(c.camera.active, c.lens).text == "1 link"
+}
