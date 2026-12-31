@@ -278,16 +278,6 @@ priv fn draw_landmarks(b: LabelBrush, g: Catalog, v: View, plans: Vec<PlannedLan
     }
 }
 
-priv fn draw_endpoints(brush: LabelBrush, g: Catalog, v: View, f: Filter,
-                       items: Vec<LabelCandidate>, obstacles: LabelObstacles,
-                       mut taken: Vec<LabelRect>, mut hits: LabelHits) needs { LabelText } {
-    for item in items {
-        if label_title(brush, g, v, item, label_gap(item, g, v, f), mut taken, obstacles) is .Some(rect) {
-            record_link(mut hits, item, rect)
-        }
-    }
-}
-
 priv fn item_links(links: str, book: bool) -> str {
     if book { "$links on this source" } else { "$links on this note" }
 }

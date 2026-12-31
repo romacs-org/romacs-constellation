@@ -331,15 +331,15 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
     let .Some(t) = label_measure(b, g, v, item, gap) else { return .None }
     let book = g.books[item.index]
     let caption = if item.direction is .None { side_caption(t, v, taken, avoid.markers, avoid) }
-                  else { marker_caption(g, v, t, taken, avoid) }
+                  else { endpoint_caption(g, v, t, taken, avoid) }
     if caption is .Some(choice) {
         if item.direction is .None { landmark_line(b, item, choice.stem) }
         else { marker_line(b, item, choice.stem) }
         label_draw(b.c, b.l, item, choice.rect, t.ink, book)
-        taken.push(choice.rect)
-        taken.push(stem_bounds(choice.stem))
+        reserve_caption(mut taken, choice)
         return .Some(choice.rect)
     }
+    if !(item.direction is .None) { return .None }
     if item.cluster > gap {
         for offset in [item.cluster + LEADER, item.cluster] {
             let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.groups, avoid.inset, avoid.occupied) else { continue }
@@ -358,6 +358,23 @@ priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, ga
     draw_anchored(b, g, v, t, mut taken, avoid)
 }
 
+priv fn anchor_target(anchor: LabelCandidate, size: LabelRect, clearance: i32, v: View,
+                      taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> {
+    let target: Option<LabelRect> = .None
+    if !avoid.preferred.is_empty() {
+        target = label_anchors(anchor, size, clearance, v, taken, avoid.preferred, avoid.inset, avoid.occupied)
+        if !target.is_some() {
+            let other = anchor
+            other.diagonal = true
+            target = label_anchors(other, size, clearance, v, taken, avoid.preferred, avoid.inset, avoid.occupied)
+        }
+    }
+    if !target.is_some() {
+        target = label_anchors(anchor, size, clearance, v, taken, avoid.markers, avoid.inset, avoid.occupied)
+    }
+    target
+}
+
 priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
                       mut taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
     let item = t.item
@@ -368,27 +385,10 @@ priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
     let anchor = item
     if linked { anchor.cluster = std.num.max(8i32, gap) }
     let clearance = if linked { anchor.cluster + LEADER } else { gap }
-    let target: Option<LabelRect> = .None
-    if !avoid.preferred.is_empty() {
-        target = label_anchors(anchor, t.size, clearance, v, taken, avoid.preferred, avoid.inset, avoid.occupied)
-        if !target.is_some() {
-            let other = anchor
-            other.diagonal = true
-            target = label_anchors(other, t.size, clearance, v, taken, avoid.preferred, avoid.inset, avoid.occupied)
-        }
-    }
-    if !target.is_some() {
-        target = label_anchors(anchor, t.size, clearance, v, taken, avoid.markers, avoid.inset, avoid.occupied)
-    }
+    let target = anchor_target(anchor, t.size, clearance, v, taken, avoid)
     if target is .Some(r) {
         if minor && label_crowding(r, v, avoid.occupied) > 0 { return .None }
-        if !(item.direction is .None) {
-            let stem = marker_stem(item, gap, r)
-            if label_clear(stem_bounds(stem), taken) {
-                marker_line(b, item, stem)
-                taken.push(stem_bounds(stem))
-            }
-        } else if linked {
+        if linked {
             let stem = label_leader(anchor, r)
             label_connect(b.c, stem, book, anchor)
             taken.push(stem)
@@ -507,11 +507,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     if preview { taken[0] = preview_bounds(stack.items[0], g, v, f) }
     for r in placed { taken.push(r) }
     if active.browsing == NONE { for marker in stack.hubs { taken.push(marker) } }
-    let margins: Vec<LabelRect> = if preview { [stack.pins[0]] } else { [] }
-    for item in selection.endpoints {
-        taken.push(preview_bounds(item, g, v, f))
-        margins.push(label_marker(item, label_gap(item, g, v, f)))
-    }
+    let margins = endpoint_margins(selection.endpoints, g, v, f, preview, stack.pins, mut taken)
     let status = landmark_readout(brush, g, v, active, f, taken, trace, obstacles.preferred, plans, hint)
     if status is .Some(r) { taken.push(r) }
     else if hint is .Deferred(r) {
@@ -531,9 +527,11 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     let outlines = if group_preview(f, active, v) { selection.outlines } else { [] }
     draw_landmarks(brush, g, v, plans, outlines, margins, mut taken, mut map.landmarks)
     for r in margins { taken.push(r) }
-    draw_endpoints(brush, g, v, f, selection.endpoints, obstacles, mut taken, mut map)
+    let endpoints = plan_endpoints(brush, g, v, f, selection.endpoints, obstacles, mut taken)
+    let after = taken.len()
     label_remaining(brush, g, v, active, stack, status,
                     move trace, move avoid, move obstacles, mut taken)
+    draw_endpoints(brush, g, v, space_endpoints(move endpoints, v, plans, taken[after..]), mut map)
 }
 
 priv fn label_remaining(brush: LabelBrush, g: Catalog, v: View, active: Active,
