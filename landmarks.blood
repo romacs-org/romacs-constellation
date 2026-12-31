@@ -287,10 +287,9 @@ priv fn group_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
     let area = g.groups.regions[g.groups.id[a.landmark]]
     let status = linked_groups(f)
     if full {
-        let size = if area.size == 1 { "1 item" } else { "${area.size} items" }
-        status = "${g.names[area.leader]}   ·   $size   ·   $status     /     Click to zoom"
+        status = "Group ${g.names[area.leader]} | ${item_count(area.size)} | $status | Click to zoom"
     }
-    if a.paused { "$status   ·   Paused" } else { status }
+    if a.paused { "$status | Paused" } else { status }
 }
 
 priv fn marker_preview(g: Catalog, a: Active, v: View) -> bool {

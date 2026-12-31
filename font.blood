@@ -683,7 +683,7 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
     }
     if marker {
         LabelText.ellipsis(b.l, 3)
-        let compact = "$counts   ·   ${g.names[a.hover]}"
+        let compact = "$counts   |   ${g.names[a.hover]}"
         let plate = place_readout(b, v, a, taken, trace, true, compact, .Compact)
         if plate.is_some() { return plate }
     }

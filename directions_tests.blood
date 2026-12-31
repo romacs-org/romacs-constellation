@@ -74,3 +74,35 @@ test "direction counts survive zoom and compact fallback with another selection"
         }
     }
 }
+
+test "mixed hub shafts stay sky blue and mint beyond sixteen visible links" {
+    let p = spokes(Fan { incoming: 25 }, 0.0)
+    let incoming = 4u64 * (128 * 256 + 194)
+    let outgoing = 4u64 * (128 * 256 + 62)
+    assert p[incoming] > 140 && p[incoming].to_u64() > p[incoming+1].to_u64() + 40
+    assert p[outgoing+1] > 130 && p[outgoing+1] > p[outgoing]
+}
+
+test "mixed hub with 121 grouped links keeps blue inward wings and mint outward wings" {
+    let v = View { w: 800, h: 800 }
+    let g = Catalog {
+        names: Vec.filled(122, "Note"), books: Vec.filled(122, false),
+        groups: Grouping { id: Vec.filled(122, 0), regions: [Region { size: 122, hue: 1 }] },
+        edges: Vec.from_fn(121) { i =>
+            if i < 61 { Edge { a: i + 1, b: 0 } } else { Edge { a: 0, b: i + 1 } }
+        },
+    }
+    let pos: Vec<Point> = [Point {}]
+    for i in 0..121 {
+        let angle = (i.to_f64() - 30.0) * 6.283185 / 122.0
+        pos.push(Point { x: 340.0 * std.f64.cos(angle), y: 340.0 * std.f64.sin(angle) })
+    }
+    let a = Active { selected: 0, paused: true }
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut p, g, pos, v, a, project(g, a), 0.0)
+    // Two pixels below the horizontal links, outside both shafts.
+    let incoming = 4 * (402 * v.w + 528)
+    let outgoing = 4 * (402 * v.w + 68)
+    assert p[incoming] > 110 && p[incoming].to_u64() > p[incoming+1].to_u64() + 35
+    assert p[outgoing+1] > 120 && p[outgoing+1] > p[outgoing]
+}
