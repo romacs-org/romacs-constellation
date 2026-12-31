@@ -3,7 +3,6 @@ namespace stars
 priv struct Readout {
     text: str = "",
     attributes: str = "",
-    key: bool = false,
 }
 
 priv const READOUT_IN: str = "#82caff"
@@ -12,10 +11,7 @@ priv const READOUT_NAME: str = "#f5f9ff"
 priv const READOUT_ACTION: str = "#a7bdcd"
 
 @derive(Copy)
-priv enum HoverContext { Group, Action, Counts }
-
-@derive(Copy)
-priv enum ReadoutFit { Context, Full, Compact }
+priv enum ReadoutFit { Full, Compact }
 
 priv fn Readout.scope(mut line: Readout, text: str) {
     if !line.text.is_empty() { line.text.push(" / ") }
@@ -64,27 +60,8 @@ priv fn Readout.action(mut line: Readout, action: str) {
     line.tint(action, READOUT_ACTION)
 }
 
-priv fn Readout.item(mut line: Readout, g: Catalog, i: u64, show_kind: bool) {
-    line.scope(if g.books[i] { "Library " } else if show_kind { "Note " } else { "" })
-    line.tint(g.names[i], READOUT_NAME)
-}
-
-priv fn Readout.group(mut line: Readout, name: str) {
-    line.scope("Group ")
-    line.tint(name, READOUT_NAME)
-}
-
 priv fn Readout.pause(mut line: Readout, a: Active) {
     if a.paused { line.scope("Paused") }
-}
-
-priv fn linked_groups(f: Filter) -> str {
-    let count = 0u64
-    for related in f.related { if related { count += 1 } }
-    // The preview includes its own group.
-    if count <= 1 { "No linked groups" }
-    else if count == 2 { "1 linked group" }
-    else { "${count - 1} linked groups" }
 }
 
 priv fn item_count(n: u64) -> str {
@@ -95,171 +72,204 @@ priv fn link_count(n: u64) -> str {
     if n == 1 { "1 link" } else { "$n links" }
 }
 
-priv fn group_status(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
-    let area = g.groups.regions[g.groups.id[a.landmark]]
+priv fn Readout.name(mut line: Readout, g: Catalog, i: u64) {
+    if g.books[i] { line.text.push("Library ") }
+    let title = g.names[i]
+    if title.is_empty() { line.tint("Untitled", READOUT_NAME); return }
+    let end = title.floor_char_boundary(std.num.min(title.len(), 1024))
+    line.tint(title[..end], READOUT_NAME)
+}
+
+// A shortest path can follow a link in either direction.
+priv fn path_arrow(edges: Vec<Edge>, from: u64, to: u64) -> str {
+    let forward = false
+    let reverse = false
+    for edge in edges {
+        if edge.a == from && edge.b == to { forward = true }
+        if edge.b == from && edge.a == to { reverse = true }
+        if forward && reverse { return " ↔ " }
+    }
+    if forward { " → " } else if reverse { " ← " } else { " — " }
+}
+
+priv fn Readout.route(mut line: Readout, g: Catalog, path: Vec<u64>) {
+    line.scope("")
+    line.name(g, path[0])
+    if path.len() > 4 {
+        line.text.push(" … ")
+        line.name(g, path[path.len() - 1])
+        return
+    }
+    for i in 1..path.len() {
+        line.text.push(path_arrow(g.edges, path[i - 1], path[i]))
+        line.name(g, path[i])
+    }
+}
+
+priv fn Readout.path_detail(mut line: Readout, g: Catalog, a: Active, f: Filter) {
+    if a.step < f.path.len() {
+        line.scope("${a.step + 1}/${f.path.len()} · ")
+        line.name(g, f.path[a.step])
+    } else { line.route(g, f.path) }
+}
+
+priv fn trace_summary(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
     let line = Readout {}
-    if full {
-        line.group(g.names[area.leader])
-        line.scope("${item_count(area.size)} · ${linked_groups(f)}")
-        line.action("Click to zoom")
-    } else { line.scope(linked_groups(f)) }
+    if a.gap {
+        line.scope("Possible link")
+        if full { line.scope("No direct link") }
+    } else if full { line.scope("Trace") }
+    let n = f.path.len()
+    let stepping = a.step < n
+    if a.start == a.selected || a.selected == NONE {
+        line.scope("Pick a destination")
+        if full { line.name_after(g, a.start) }
+    } else if n == 0 {
+        line.scope("No path")
+        if full { line.name_after(g, a.start); line.name_after(g, a.selected) }
+    } else {
+        line.scope(link_count(n - 1))
+        if !f.visible[a.start] { line.scope("outside local view") }
+        if !full { line.pause(a) }
+        line.path_detail(g, a, f)
+        if full { line.action(if stepping { "[ ] step · RET visit · 0 clear" } else { "[ ] step · 0 clear" }) }
+        else { return line }
+    }
     line.pause(a)
     line
+}
+
+priv fn Readout.name_after(mut line: Readout, g: Catalog, i: u64) {
+    line.scope("")
+    line.name(g, i)
 }
 
 priv fn marker_status(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
+    let i = if a.hover < g.names.len() { a.hover } else { a.selected }
     let line = Readout {}
-    if full { line.item(g, a.hover, true) }
-    else { line.scope(if g.books[a.hover] { "Library" } else { "Note" }) }
-    line.scope("${link_count(f.degree[a.hover])} · ")
-    line.directions(f, a.hover)
+    if full {
+        if a.depth != 0 && a.selected != NONE {
+            let visible = 0u64
+            for on in f.visible { if on { visible += 1 } }
+            let area = if a.depth == 1 { "1 hop" } else { "2 hops" }
+            line.scope("$area · $visible of ${item_count(g.names.len())}")
+        }
+        line.name_after(g, i)
+    } else { line.scope(if g.books[i] { "Library" } else { "Note" }) }
+    line.scope("${link_count(f.degree[i])} · ")
+    line.directions(f, i)
     line.pause(a)
     line
-}
-
-priv fn marker_context(g: Catalog, a: Active, f: Filter, hint: PinReadout, context: HoverContext) -> Readout {
-    let area = g.groups.regions[g.groups.id[a.hover]]
-    let line = Readout {}
-    if !(hint is .Hint) {
-        if !(hint is .Titled) { line.item(g, a.hover, true) }
-        else if g.books[a.hover] { line.scope("Library") }
-        line.scope("")
-        line.directions(f, a.hover)
-    }
-    if context is .Group && area.leader != a.hover { line.group(g.names[area.leader]) }
-    if !(context is .Counts) || hint is .Hint { line.action("Click to select") }
-    line.pause(a)
-    line
-}
-
-priv fn detail_target(g: Catalog, a: Active) -> u64 {
-    if g.groups.id.is_empty() || a.start != NONE || a.depth != 0 { return NONE }
-    if a.hover == NONE && a.browsing < g.names.len() { return NONE }
-    let target = if a.hover != NONE { a.hover } else { a.selected }
-    if target < g.names.len() { target } else { NONE }
-}
-
-priv fn detail_summary(mut line: Readout, g: Catalog, a: Active, f: Filter, target: u64, full: bool) {
-    let area = g.groups.regions[g.groups.id[target]]
-    let size = item_count(area.size)
-    if !full {
-        line.scope("")
-        line.directions(f, target)
-        line.scope(size)
-        return
-    }
-    line.group(g.names[area.leader])
-    line.text.push(" · $size")
-    if target == area.leader { line.scope(if g.books[target] { "This source" } else { "This note" }) }
-    else { line.item(g, target, false) }
-    line.text.push(" · ")
-    line.directions(f, target)
-    if a.hover != NONE && a.browsing == NONE { line.action("Scroll to zoom") }
-}
-
-priv fn local_summary(mut line: Readout, g: Catalog, a: Active, f: Filter, full: bool) {
-    let visible = 0u64
-    for on in f.visible { if on { visible += 1 } }
-    let area = if a.depth == 1 { "1 hop" } else { "2 hops" }
-    line.scope("$area · $visible of ${item_count(g.names.len())}")
-    if full && a.start == NONE {
-        let i = if a.hover < g.names.len() { a.hover } else { a.selected }
-        line.item(g, i, false)
-        line.scope("")
-        line.directions(f, i)
-    }
 }
 
 priv fn scope_summary(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
-    let count = g.names.len()
-    let grouped = !g.groups.id.is_empty()
-    let target = detail_target(g, a)
-    let key = grouped && (a.browsing != NONE || a.selected != NONE || a.depth != 0)
-    let line = Readout { key }
-    if key { line.scope("Overview") }
-    if a.start != NONE {
-        let path = if a.start == a.selected || a.selected == NONE { "Pick a destination" }
-            else if f.path.is_empty() { "No path in view" }
-            else { link_count(f.path.len() - 1) }
-        line.scope("Trace / $path")
+    let line = Readout {}
+    if a.exhausted {
+        line.scope(if a.gap { "No possible link found" } else { "No path found" })
+        line.pause(a)
+        if full { line.action("0 clear") }
+        return line
     }
-    if grouped && a.browsing < count && a.hover == NONE && a.start == NONE {
-        let size = item_count(g.groups.regions[g.groups.id[a.browsing]].size)
+    if a.start != NONE { return trace_summary(g, a, f, full) }
+    if a.hover < g.names.len() || a.selected < g.names.len() {
+        line = marker_status(g, a, f, full)
         if full {
-            line.group(g.names[a.browsing])
-            line.text.push(" · $size")
-        } else { line.scope(size) }
-    } else if target != NONE {
-        detail_summary(mut line, g, a, f, target, full)
-    } else if a.depth != 0 && a.selected != NONE {
-        local_summary(mut line, g, a, f, full)
-    } else {
-        let groups = if grouped { " · ${g.groups.regions.len()} groups" } else { "" }
-        line.scope("${item_count(count)}$groups · ${g.edges.len()} links")
+            if a.selected == NONE { line.action("Click to select") }
+            else { line.action("t trace · m possible link · r random path · / search · 0 clear") }
+        }
+        return line
     }
+    line.scope("${item_count(g.names.len())} · ${link_count(g.edges.len())}")
     line.pause(a)
+    if full { line.action("r random path · / search") }
     line
 }
 
-priv fn hover_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
-                      taken: Vec<LabelRect>, trace: Vec<LabelRect>, hint: PinReadout) -> Option<LabelRect> needs { LabelText } {
-    if a.selected == NONE && v.w >= 900 {
-        let context = marker_context(g, a, f, hint, .Group)
-        if place_readout(b, v, a, taken, trace, true, context, .Context) is .Some(r) { return .Some(r) }
+priv fn trace_header(a: Active, f: Filter) -> Readout {
+    let line = Readout {}
+    if a.gap { line.text.push("Possible link · ") }
+    line.text.push(link_count(f.path.len() - 1))
+    if !f.visible[a.start] { line.scope("outside local view") }
+    line
+}
+
+priv fn trace_detail(g: Catalog, a: Active, f: Filter) -> Readout {
+    let line = Readout {}
+    line.pause(a)
+    line.path_detail(g, a, f)
+    line
+}
+
+priv fn stacked_trace(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
+                      taken: Vec<LabelRect>, trace: Vec<LabelRect>) -> Option<LabelRect> needs { LabelText } {
+    let limit = v.w.to_i32() - 80
+    let top = b
+    top.l = label_layout(b.c)
+    defer LabelText.unref(top.l)
+    LabelText.select(top.l, b.compact)
+    LabelText.select(b.l, b.compact)
+    let header = trace_header(a, f)
+    let upper = label_shape(top.l, header.text, limit)
+    let detail = trace_detail(g, a, f)
+    let lower = label_shape(b.l, detail.text, limit)
+    if a.step >= f.path.len() && f.path.len() == 3 && LabelText.clipped(b.l) != 0 {
+        detail = Readout {}
+        detail.pause(a)
+        detail.scope("via ")
+        detail.name(g, f.path[1])
+        lower = label_shape(b.l, detail.text, limit)
     }
-    if hint is .Hint || hint is .Titled {
-        let brief = marker_context(g, a, f, hint, if v.w >= 900 { .Action } else { .Counts })
-        return place_readout(b, v, a, taken, trace, true, brief, .Compact)
+    let width = std.num.max(upper.w, lower.w) + 36
+    let .Some(r) = readout_area(v, width, 54, taken, trace) else { return .None }
+    label_background(b, r, .Status, 0.93)
+    text_tint(b, 0.84, 0.75, 1.0, 1.0)
+    show_readout(top, header, upper, r.x + 18, r.y + 17)
+    show_readout(b, detail, lower, r.x + 18, r.y + 37)
+    .Some(r)
+}
+
+priv fn compact_trace(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
+                      taken: Vec<LabelRect>, trace: Vec<LabelRect>) -> Option<LabelRect> needs { LabelText } {
+    let brief = scope_summary(g, a, f, false)
+    if a.exhausted || f.path.len() < 2 { return place_readout(b, v, a, taken, trace, false, brief, .Compact) }
+    if place_readout(b, v, a, taken, trace, false, brief, .Full) is .Some(r) { return .Some(r) }
+    if stacked_trace(b, g, v, a, f, taken, trace) is .Some(r) { return .Some(r) }
+    if a.step < f.path.len() {
+        let step = trace_detail(g, a, f)
+        return place_readout(b, v, a, taken, trace, false, step, .Compact)
     }
-    let full = marker_status(g, a, f, true)
-    if place_readout(b, v, a, taken, trace, true, full, .Full) is .Some(r) { return .Some(r) }
-    if hint is .Deferred(_) {
-        let name = Readout {}
-        name.item(g, a.hover, true)
-        return place_readout(b, v, a, taken, trace, true, name, .Compact)
+    let summary = trace_header(a, f)
+    summary.pause(a)
+    if f.path.len() == 3 {
+        summary.scope("via ")
+        summary.name(g, f.path[1])
     }
-    let counts = marker_status(g, a, f, false)
-    // Reserve room for the separator and a readable fragment before allowing an ellipsis.
-    LabelText.select(b.l, b.strong)
-    if label_shape(b.l, counts.text, v.w.to_i32()).w + 48 <= v.w.to_i32() - 80 {
-        let compact = counts.clone()
-        compact.scope("")
-        compact.tint(g.names[a.hover], READOUT_NAME)
-        LabelText.ellipsis(b.l, 3)
-        if place_readout(b, v, a, taken, trace, true, compact, .Compact) is .Some(r) { return .Some(r) }
-    }
-    if place_readout(b, v, a, taken, trace, true, counts, .Full) is .Some(r) { return .Some(r) }
-    let split = Readout { text: if g.books[a.hover] { "Library / " } else { "Note / " } }
-    split.directions(f, a.hover)
-    split.pause(a)
-    place_readout(b, v, a, taken, trace, true, split, .Compact)
+    place_readout(b, v, a, taken, trace, false, summary, .Compact)
 }
 
 priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
                       taken: Vec<LabelRect>, trace: Vec<LabelRect>, hint: PinReadout) -> Option<LabelRect> needs { LabelText } {
     if v.w < 360 || v.h < 240 { return .None }
-    if marker_preview(g, a, v) { return hover_readout(b, g, v, a, f, taken, trace, hint) }
-    let grouped = !g.groups.id.is_empty()
-    let preview = group_preview(f, a, v)
-    let line = if preview { group_status(g, a, f, true) } else { scope_summary(g, a, f, true) }
-    if a.start != NONE || (!grouped && a.depth == 0) {
-        return place_readout(b, v, a, taken, trace, grouped, line, .Compact)
+    let full = scope_summary(g, a, f, true)
+    if hint is .Hint && a.start == NONE && !a.exhausted {
+        full = Readout {}
+        full.action("Click to select")
+        full.pause(a)
     }
-    if place_readout(b, v, a, taken, trace, grouped, line, .Full) is .Some(r) { return .Some(r) }
-    let counts = if preview { group_status(g, a, f, false) } else { scope_summary(g, a, f, false) }
-    let target = detail_target(g, a)
-    if target == NONE { return place_readout(b, v, a, taken, trace, grouped, counts, .Compact) }
-    if place_readout(b, v, a, taken, trace, true, counts, .Full) is .Some(r) { return .Some(r) }
-    if counts.key {
-        let split = Readout { key: true, text: "Overview / " }
-        split.directions(f, target)
-        split.pause(a)
-        if place_readout(b, v, a, taken, trace, true, split, .Full) is .Some(r) { return .Some(r) }
-    }
-    let essential = Readout { key: counts.key }
-    essential.directions(f, target)
-    essential.pause(a)
-    place_readout(b, v, a, taken, trace, true, essential, .Compact)
+    if place_readout(b, v, a, taken, trace, true, full, .Full) is .Some(r) { return .Some(r) }
+    if a.exhausted || a.start != NONE { return compact_trace(b, g, v, a, f, taken, trace) }
+    let brief = scope_summary(g, a, f, false)
+    let i = if a.hover < g.names.len() { a.hover } else { a.selected }
+    if i >= g.names.len() { return place_readout(b, v, a, taken, trace, true, brief, .Compact) }
+    let named = marker_status(g, a, f, true)
+    if place_readout(b, v, a, taken, trace, true, named, .Full) is .Some(r) { return .Some(r) }
+    let split = Readout {}
+    split.directions(f, i)
+    split.pause(a)
+    if hint is .Deferred(_) {
+        split.name_after(g, i)
+    } else if place_readout(b, v, a, taken, trace, true, brief, .Full) is .Some(r) { return .Some(r) }
+    place_readout(b, v, a, taken, trace, false, split, .Compact)
 }
 
 priv fn readout_attributes(l: LabelLayout, attributes: str, paper: bool) needs { LabelText } {
@@ -274,50 +284,36 @@ priv fn readout_attributes(l: LabelLayout, attributes: str, paper: bool) needs {
     }
 }
 
-priv fn overview_badge(b: LabelBrush, r: LabelRect) needs { LabelText } {
-    label_background(b, LabelRect { x: r.x + 7, y: r.y + 4, w: 24, h: 24 }, .Badge, 0.96)
-    let zero = label_shape(b.l, "0", 22)
-    text_tint(b, 0.035, 0.09, 0.16, 1.0)
-    LabelText.at(b.c, (r.x + 19 - zero.w / 2 - zero.x).to_f64(), (r.y + 16 - zero.h / 2 - zero.y).to_f64())
+priv fn readout_area(v: View, w: i32, h: i32, taken: Vec<LabelRect>, trace: Vec<LabelRect>) -> Option<LabelRect> {
+    for x in [16i32, v.w.to_i32() - w - 16] {
+        for y in [v.h.to_i32() - h - 16, 16i32] {
+            let r = LabelRect { x, y, w, h }
+            if label_clear(r, taken) && label_clear(r, trace) { return .Some(r) }
+        }
+    }
+    .None
+}
+
+priv fn show_readout(b: LabelBrush, line: Readout, ink: LabelRect, x: i32, y: i32) needs { LabelText } {
+    readout_attributes(b.l, line.attributes, b.palette.paper)
+    defer LabelText.apply(b.l, 0)
+    LabelText.at(b.c, (x - ink.x).to_f64(), (y - ink.h / 2 - ink.y).to_f64())
     LabelText.show(b.c, b.l)
 }
 
 priv fn place_readout(b: LabelBrush, v: View, a: Active, taken: Vec<LabelRect>, trace: Vec<LabelRect>,
-                      grouped: bool, line: Readout, fit: ReadoutFit) -> Option<LabelRect> needs { LabelText } {
-    let c = b.c
+                      strong: bool, line: Readout, fit: ReadoutFit) -> Option<LabelRect> needs { LabelText } {
     let l = b.l
-    LabelText.select(l, b.strong)
-    let pad = if line.key { 24i32 } else { 0i32 }
-    let expanded = !(fit is .Compact)
-    let limit = if fit is .Context { v.w.to_i32() / 2 - 36 } else { v.w.to_i32() - 80 - pad }
-    if expanded && line.text.len() > 1024 { return .None }
-    readout_attributes(l, line.attributes, b.palette.paper)
-    defer LabelText.apply(l, 0)
-    let ink = label_shape(l, line.text, if expanded { limit + 16 } else { limit })
-    if expanded && (ink.w > limit || LabelText.clipped(l) != 0) { return .None }
-    ink.w += pad
-    for x in [16i32, v.w.to_i32() - ink.w - 52] {
-        for y in [v.h.to_i32() - 48, 16i32] {
-            let r = LabelRect { x, y, w: ink.w + 36, h: 32 }
-            if !label_clear(r, taken) || !label_clear(r, trace) {
-                if fit is .Context { return .None }
-                continue
-            }
-            if !grouped { label_plate(b, r, false, 0) }
-            else {
-                label_background(b, r, .Status, 0.93)
-            }
-            if a.start != NONE { text_tint(b, 0.84, 0.75, 1.0, 1.0) }
-            else { text_tint(b, 0.77, 0.89, 0.92, 0.97) }
-            let left = if !grouped { 20i32 } else { 18i32 + pad }
-            LabelText.at(c, (x + left).to_f64(), (y + (r.h - ink.h) / 2 - ink.y).to_f64())
-            LabelText.show(c, l)
-            if line.key {
-                LabelText.apply(l, 0)
-                overview_badge(b, r)
-            }
-            return .Some(r)
-        }
-    }
-    .None
+    LabelText.select(l, if strong { b.strong } else { b.compact })
+    LabelText.ellipsis(l, 3)
+    let limit = v.w.to_i32() - 80
+    if fit is .Full && line.text.len() > 1024 { return .None }
+    let ink = label_shape(l, line.text, if fit is .Full { limit + 16 } else { limit })
+    if fit is .Full && (ink.w > limit || LabelText.clipped(l) != 0) { return .None }
+    let .Some(r) = readout_area(v, ink.w + 36, 32, taken, trace) else { return .None }
+    label_background(b, r, .Status, 0.93)
+    if a.start != NONE { text_tint(b, 0.84, 0.75, 1.0, 1.0) }
+    else { text_tint(b, 0.77, 0.89, 0.92, 0.97) }
+    show_readout(b, line, ink, r.x + 18, r.y + 16)
+    .Some(r)
 }
