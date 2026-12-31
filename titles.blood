@@ -100,10 +100,12 @@ priv fn preview_bounds(item: LabelCandidate, g: Catalog, v: View, f: Filter) -> 
     label_marker(item, reach.round().to_i32())
 }
 
-priv fn hover_ring(item: LabelCandidate, g: Catalog, v: View, f: Filter) -> LabelRect {
+// Even a marker just beyond the viewport can light up at the edge.
+priv fn reserve_ring(mut rings: Vec<LabelRect>, item: LabelCandidate, g: Catalog, v: View, f: Filter) {
     let at = item
     at.pinned = true
-    preview_bounds(at, g, v, f)
+    let r = preview_bounds(at, g, v, f)
+    if r.x + r.w > 0 && r.y + r.h > 0 && r.x < v.w.to_i32() && r.y < v.h.to_i32() { rings.push(r) }
 }
 
 priv fn label_in_view(x: f64, y: f64, v: View, i: u64, a: Active, book: bool, degree: u64) -> bool {
@@ -244,10 +246,10 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
                 selection.active_obstacles.push(label_marker(at, gap))
             }
         }
-        if !label_in_view(x, y, v, i, a, g.books[i], f.degree[i]) { continue }
         item.x = x.round().to_i32()
         item.y = y.round().to_i32()
-        if regional { selection.rings.push(hover_ring(item, g, v, f)) }
+        if regional { reserve_ring(mut selection.rings, item, g, v, f) }
+        if !label_in_view(x, y, v, i, a, g.books[i], f.degree[i]) { continue }
         item.on_path = !traced.is_empty() && traced[i]
         item.dim = active && !pinned && !f.nearby[i] && !item.on_path
         if mapped { item.tone = g.groups.regions[g.groups.id[i]].hue.to_u8() }
