@@ -87,12 +87,50 @@ test "note names: each distant name is drawn beside its marker and clear of the 
     assert named >= 15
 }
 
-test "note names: a collection without hubs still gets a few distant names" {
+// Four hundred notes in an even grid, linked in pairs or not at all.
+priv fn names_grid(linked: bool) -> (Catalog, Vec<Point>) {
     let g = Catalog { names: Vec.from_fn(400) { i => "Note $i" }, books: Vec.filled(400, false),
-                      edges: Vec.from_fn(200) { i => Edge { a: 2 * i, b: 2 * i + 1 } } }
-    let pos = Vec.from_fn(400) { i => Point { x: (i % 20).to_f64() * 250.0 - 2375.0, y: (i / 20).to_f64() * 160.0 - 1520.0 } }
+                      edges: Vec.from_fn(if linked { 200u64 } else { 0 }) { i => Edge { a: 2 * i, b: 2 * i + 1 } } }
+    (g, Vec.from_fn(400) { i => Point { x: (i % 20).to_f64() * 250.0 - 2375.0, y: (i / 20).to_f64() * 160.0 - 1520.0 } })
+}
+
+test "note names: a collection without hubs still gets a few distant names" {
+    let (g, pos) = names_grid(true)
     let titles = names_scan(names_chart(g, pos, NAMES_FAR, Active {})).titles
     assert titles.len() >= 8 && titles.len() <= 48
+}
+
+test "note names: a better linked note beyond the frame does not cost the others their names" {
+    let (g, pos) = names_grid(true)
+    g.edges.push(Edge { a: 0, b: 2 })
+    g.edges.push(Edge { a: 0, b: 4 })
+    let v = NAMES_FAR
+    // The first row, with every note of more than one link, leaves the frame.
+    v.center.y = 320.0
+    let c = names_chart(g, pos, v, Active {})
+    assert c.lens.degree[0] == 3 && screen_point(pos[0], v).y < 0.0
+    let titles = names_scan(c).titles
+    assert titles.len() >= 8 && titles.len() <= 48
+    for t in titles { assert c.lens.degree[t.index] == 1 }
+}
+
+test "note names: an unnamed hub in the frame does not cost the others their names" {
+    let (g, pos) = names_grid(true)
+    for i in 1..20 { g.edges.push(Edge { a: 210, b: 10 * i }) }
+    g.names[210] = ""
+    let titles = names_scan(names_chart(g, pos, NAMES_FAR, Active {})).titles
+    assert titles.len() >= 8
+}
+
+test "note names: notes without any links get distant names, alone or in a crowd" {
+    let (g, pos) = names_grid(false)
+    for crowded in [false, true] {
+        if crowded { for i in 0..400 { pos[i] = pos[i / 8 * 8] } }
+        let c = names_chart(g, pos, NAMES_FAR, Active {})
+        let titles = names_scan(c).titles
+        assert titles.len() >= 8 && titles.len() <= 48
+        names_at_markers(c, titles)
+    }
 }
 
 priv fn names_pair_sky(n: u64) -> (Catalog, Vec<Point>) {

@@ -160,19 +160,24 @@ priv struct TitleScope {
     trail: Vec<u64>,
 }
 
-priv fn title_scope(v: View, a: Active, f: Filter) -> TitleScope {
+priv fn title_scope(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> TitleScope {
     let large = f.visible.len() > LARGE_GRAPH
     let overview = overview_scale(f.visible.len(), v) && a.depth == 0
     let focus = lit_item(a, f)
     let direct = focus != NONE && !f.directions.is_empty() && f.degree[focus] <= ROUTE_LINKS
     let usual = if overview { OVERVIEW_DEGREE } else if large && focus == NONE && v.zoom < 1.1 { 3 } else { 0 }
-    TitleScope { overview, large, focus, direct, floor: title_floor(f, usual), trail: trail_order(a, f) }
+    TitleScope { overview, large, focus, direct, floor: title_floor(g, pos, v, f, usual), trail: trail_order(a, f) }
 }
 
-// A collection without hubs still names its best linked notes.
-priv fn title_floor(f: Filter, usual: u64) -> u64 {
+// A view without hubs still names its best linked notes. A note beyond the
+// frame, or one without a name, cannot raise the bar for the others.
+priv fn title_floor(g: Catalog, pos: Vec<Point>, v: View, f: Filter, usual: u64) -> u64 {
+    if usual == 0 { return 0 }
     let most = 0u64
-    for i in 0..f.visible.len() { if f.visible[i] { most = std.num.max(most, f.degree[i]) } }
+    for i in 0..pos.len() {
+        if f.degree[i] <= most || !f.visible[i] || g.names[i].is_empty() { continue }
+        if on_screen(screen_point(pos[i], v), v, 0.0) { most = f.degree[i] }
+    }
     std.num.min(usual, (most + 1) / 2)
 }
 
@@ -263,7 +268,7 @@ priv fn protects_marker(item: LabelCandidate, g: Catalog, a: Active, scope: Titl
 }
 
 priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> LabelSelection {
-    let scope = title_scope(v, a, f)
+    let scope = title_scope(g, pos, v, a, f)
     let cells = cell_grid(v)
     let selection = LabelSelection {
         occupied: if scope.large { Vec.filled(cells.pitch * cells.rows, false) } else { [] },
@@ -286,7 +291,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         }
         shortlist_item(mut grid, mut selection, g, v, a, f, item, scope, slot)
     }
-    selection.titles = label_shortlist(selection.titles, grid.cells, f, scope.overview,
+    selection.titles = label_shortlist(selection.titles, grid.cells, f, scope,
                                        grid.pins + title_budget(v, f, scope.overview))
     if scope.overview { label_clusters(mut selection.titles, g.edges, pos, v, f) }
     selection
@@ -371,11 +376,13 @@ priv fn trail_routes(pos: Vec<Point>, v: View, f: Filter) -> Vec<LabelRect> {
 }
 
 priv fn label_shortlist(move result: Vec<LabelCandidate>, cells: Vec<LabelCell>, f: Filter,
-                        overview: bool, limit: u64) -> Vec<LabelCandidate> {
+                        scope: TitleScope, limit: u64) -> Vec<LabelCandidate> {
+    // Among hubs, a weak name must not stand for a crowd. Without any, it may.
+    let selective = scope.overview && scope.floor == OVERVIEW_DEGREE
     for cell in cells {
         for item in [cell.best, cell.highest_degree] {
             if item.index == NONE || item.rank >= HUB_RANK { break }
-            if overview && cell.count > 2 * f.degree[item.index] { continue }
+            if selective && cell.count > 2 * f.degree[item.index] { continue }
             result.push(item)
             break
         }
@@ -383,7 +390,7 @@ priv fn label_shortlist(move result: Vec<LabelCandidate>, cells: Vec<LabelCell>,
     result.sort_by { left, right =>
         if left.rank == right.rank { left.index.cmp(right.index) } else { right.rank.cmp(left.rank) }
     }
-    if overview { return spread_titles(result, limit) }
+    if scope.overview { return spread_titles(result, limit) }
     if result.len() > limit { result = Vec.from_fn(limit) { i => result[i] } }
     result
 }
