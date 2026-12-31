@@ -242,14 +242,14 @@ test "cross-group key follows the overview cue and falls back to the compact leg
     provide { LabelText } {
         assert !threads_key(title_pixels(c.g, c.positions, v, Active {}, project(c.g, Active {})), v)
         c.g.edges.push(Edge { a: 321, b: 241 })
-        for a in [Active {}, Active { landmark: 240 }, Active { hover: 241 }] {
+        for a in [Active {}, Active { landmark: 240 }, Active { hover: 241 }, Active { browsing: 240 }] {
             let p = title_pixels(c.g, c.positions, v, a, project(c.g, a))
             assert threads_key(p, v)
         }
-        for a in [Active { selected: 241 }, Active { hover: 241, selected: 241 }, Active { browsing: 240 }] {
+        for a in [Active { selected: 241 }, Active { hover: 241, selected: 241 }] {
             assert !threads_key(title_pixels(c.g, c.positions, v, a, project(c.g, a)), v)
         }
-        v.w = 450
+        v.w = 434
         let small = title_pixels(c.g, c.positions, v, Active {}, project(c.g, Active {}))
         assert !threads_key(small, v) && title_ink(small, v, 16, 16, 418, 32) > 160
     }
@@ -313,7 +313,9 @@ test "the cross-group key stays beside status across note hover in a tight corne
             defer LabelText.free(strong)
             let normal = LabelText.font(c"Noto Sans 12px")
             defer LabelText.free(normal)
-            let b = LabelBrush { c: ctx, l, normal, strong, compact: strong }
+            let compact = LabelText.font(c"Noto Sans Semi-Bold 12px")
+            defer LabelText.free(compact)
+            let b = LabelBrush { c: ctx, l, normal, strong, compact }
             let r = legend_draw(b, v, status, [status, caption], [], true, connectors) ?? LabelRect {}
             assert r.y == status.y && r.x + r.w == 1084
             assert label_clear(r, [status, caption])

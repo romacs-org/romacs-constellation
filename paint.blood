@@ -472,10 +472,11 @@ priv fn star_opacity(s: Star, v: View, quiet: bool) -> f64 {
     let map = s.group != std.u16.MAX && v.zoom < 0.45
     if s.dim && !s.active {
         // A faded hub is no more opaque than its neighbors, so a lit link shows through.
+        if s.stage is .Connector && !map { return 0.48 }
         if s.stage is .Connector && s.degree < OVERVIEW_DEGREE { return 0.34 }
         return if !(s.stage is .Open) { 0.19 } else if s.group == std.u16.MAX { 0.25 } else if map { 0.31 } else { 0.48 }
     }
-    if quiet && !s.book && s.degree < OVERVIEW_DEGREE { return 0.70 }
+    if quiet && !s.book && s.degree < OVERVIEW_DEGREE && !(s.stage is .Connector) { return 0.70 }
     if map && !(s.stage is .Connector) && !(s.stage is .Endpoint) && !s.book && !s.active && s.path == NONE {
         return 0.64 + 0.36 * (s.degree.to_f64() / 30.0).min(1.0)
     }
@@ -614,11 +615,7 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     // Give the landmark a double ring without reserving arrow space for a selection.
     if active.browsing < stars.len() { stars[active.browsing].selected = true }
     let quiet = active.browsing < stars.len() && focus == NONE && !bundle
-    if thread_scope(g, view, active) {
-        let notes = if group_preview(filter, active, view) { example_notes(g, filter.degree, g.groups.id[active.landmark]) }
-                    else { thread_notes(g, filter.degree) }
-        mark_threads(mut stars, notes, focus != NONE)
-    }
+    mark_threads(mut stars, sample_notes(g, view, active, filter), focus != NONE)
     paint_stars(mut pixels, view, stars, active.browsing, focus, selected, quiet)
 }
 

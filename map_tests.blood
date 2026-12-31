@@ -522,7 +522,11 @@ test "long titles use compact counts in group detail even when all corners are c
     c.g.names[240] = "A reference group with a long title about celestial maps and the positions of stars"
     let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
     assert title_ink(p, v, 16, 306, 250, 32) > 60
-    assert title_ink(p, v, 384, 306, 180, 32) == 0
+    // The right corner holds the key alone, the same one as without a hover.
+    let rest = Active { browsing: 240 }
+    let q = provide { LabelText } { title_pixels(c.g, pos, v, rest, project(c.g, rest)) }
+    assert title_ink(p, v, 384, 306, 180, 32) > 60
+    for y in 306..338 { for i in (4 * (y * v.w + 300))..(4 * (y * v.w + 600)) { assert p[i] == q[i] } }
 }
 
 test "the selected group representative reports its own links separately from group size" {
