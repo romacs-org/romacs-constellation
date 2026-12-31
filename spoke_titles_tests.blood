@@ -5,7 +5,6 @@ namespace stars
 priv fn navigation_chart(depth: u64) -> Chart {
     let g = Catalog {
         names: Vec.filled(420, ""), books: Vec.filled(420, false),
-        groups: Grouping { id: Vec.filled(420, 0), regions: [Region { size: 257, leader: 347 }] },
         edges: [Edge { a: 347, b: 348 }, Edge { a: 355, b: 347 }],
     }
     for i in 0..119 { g.edges.push(Edge { a: i, b: 347 }) }
@@ -59,7 +58,7 @@ test "spoke titles: the local pin leaves its rare outgoing shaft clear" {
     provide { LabelText } { check_navigation_shaft(navigation_chart(1)) }
 }
 
-test "spoke titles: only a visible trace takes priority over the rare local link" {
+test "spoke titles: a trace takes priority even when its start lies outside the local view" {
     let c = navigation_chart(1)
     let v = c.camera.view
     c.camera.active.start = 355
@@ -68,9 +67,13 @@ test "spoke titles: only a visible trace takes priority over the rare local link
     assert label_routes(c.g, c.positions, v, c.camera.active, trace).is_empty()
     c.camera.active.start = 230
     let limited = project(c.g, c.camera.active)
-    assert limited.path.is_empty() && !limited.visible[230]
+    assert limited.path == [230, 355, 347] && !limited.visible[230]
+    assert limited.visible[355] && limited.visible[347]
+    assert label_routes(c.g, c.positions, v, c.camera.active, limited).is_empty()
+    c.camera.active.start = NONE
+    let restored = project(c.g, c.camera.active)
     provide { LabelText } { check_navigation_shaft(c) }
-    assert !label_routes(c.g, c.positions, v, c.camera.active, limited).is_empty()
+    assert !label_routes(c.g, c.positions, v, c.camera.active, restored).is_empty()
 }
 
 test "spoke titles: reversing the sole outgoing or balancing 61 to 60 reserves nothing" {
@@ -88,7 +91,7 @@ test "spoke titles: reversing the sole outgoing or balancing 61 to 60 reserves n
 test "spoke titles: only visible nonself links decide rarity, also for a hovered hub" {
     let c = navigation_chart(0)
     let v = c.camera.view
-    let a = Active { hover: 347, browsing: 348 }
+    let a = Active { hover: 347, selected: 348 }
     for i in 0..6 {
         c.g.edges.push(Edge { a: 347, b: i })
         c.g.edges.push(Edge { a: 347, b: 347 })

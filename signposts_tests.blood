@@ -1,12 +1,7 @@
 namespace stars
 
-// Ten groups of forty notes, one note to a cell, so every marker can be read.
 priv fn signposts_map(edges: Vec<Edge>) -> Catalog {
-    let id = Vec.from_fn(400) { i => i / 40 }
-    let regions = Vec.from_fn(10) { i => Region { center: Point { x: 9000.0 }, size: 40, leader: 40 * i, hue: 1 + i % 2 } }
-    let bridges = group_bridges(edges, id)
-    Catalog { names: Vec.from_fn(400) { i => "Note $i" }, books: Vec.filled(400, false), edges: edges.clone(),
-              groups: Grouping { id, regions, bridges } }
+    Catalog { names: Vec.from_fn(400) { i => "Note $i" }, books: Vec.filled(400, false), edges: edges.clone() }
 }
 
 priv fn signposts_view() -> View { View { w: 840, h: 420, zoom: 0.2 } }
@@ -26,148 +21,49 @@ priv fn signposts_paint(g: Catalog, pos: Vec<Point>, v: View, a: Active) -> Vec<
     p
 }
 
-priv fn signposts_least(p: Vec<u8>, v: View, at: Point, dx: u64) -> u8 {
-    let i = 4 * (at.y.to_u64() * v.w + at.x.to_u64() + dx)
-    std.num.min(p[i], std.num.min(p[i + 1], p[i + 2]))
-}
-
-// One pixel off its center an ordinary small note already shows its group color.
-priv fn signposts_marked(g: Catalog, a: Active) -> Vec<u64> {
+test "each clickable caption identifies a distinct direct neighbor including Library items" {
+    let g = signposts_map([Edge { a: 45, b: 5 }, Edge { a: 45, b: 5 }, Edge { a: 5, b: 45 },
+                           Edge { a: 90, b: 45 }, Edge { a: 90, b: 130 }, Edge { a: 45, b: 45 }])
+    g.books[90] = true
     let v = signposts_view()
-    let p = signposts_paint(g, signposts_places(v), v, a)
-    let marked: Vec<u64> = []
-    for i in 0..400 { if signposts_least(p, v, signposts_cell(i), 1) > 190 { marked.push(i) } }
-    marked
-}
-
-// The first three groups win every resting place in group 0 and in group 4.
-// One link from note 30 to note 190 is all that joins those two.
-priv fn signposts_crowded() -> Vec<Edge> {
-    let edges: Vec<Edge> = [Edge { a: 30, b: 190 }]
-    for i in 1..4 {
-        for k in 0..2 { edges.push(Edge { a: 40 * i + 20 + k, b: 2 * i + k }) }
-        edges.push(Edge { a: 40 * i + 25, b: 160 + i })
-    }
-    edges
-}
-
-test "preview names a fourth destination and its only note even though rest leaves both out" {
-    let g = signposts_map(signposts_crowded())
-    let rest = signposts_marked(g, Active {})
-    assert !rest.is_empty() && !rest.contains(30) && !rest.contains(190)
-    for landmark in [0u64, 160] {
-        let marked = signposts_marked(g, Active { landmark })
-        assert marked.contains(30) && marked.contains(190)
-        assert marked.len() == 8
+    let pos = Vec.filled(400, Point { y: 9000.0 })
+    pos[45] = Point {}
+    pos[5] = Point { x: -1350.0 }
+    pos[90] = Point { x: 1350.0 }
+    pos[130] = Point { y: 500.0 }
+    for a in [Active { hover: 45 }, Active { selected: 45 }, Active { selected: 45, depth: 1 }] {
+        let f = project(g, a)
+        assert f.directions.len() == g.names.len()
+        assert f.directions[5] is .Both && f.directions[90] is .Incoming
+        let c = Chart { g: g.clone(), positions: pos.clone(), camera: Controls { view: v, active: a }, lens: f }
+        provide { LabelText } { draw_chart(mut c) }
+        assert c.camera.links.len() == 2
+        let _ = link_input(c, 5)
+        let _ = link_input(c, 90)
+        for hit in c.camera.links { assert hit.source == 45 }
+        g.edges.reverse()
     }
 }
 
-test "every previewed note is one end of a real link with that group" {
-    let edges = signposts_crowded()
-    // Neither a Library citation nor a link between two other groups is an example.
-    edges.push(Edge { a: 10, b: 399 })
-    edges.push(Edge { a: 210, b: 250 })
-    let g = signposts_map(edges)
-    g.books[399] = true
-    for landmark in [0u64, 40, 160, 200, 360] {
-        let group = landmark / 40
-        let marked = signposts_marked(g, Active { landmark })
-        for note in marked {
-            let real = false
-            for e in edges {
-                let ends = marked.contains(e.a) && marked.contains(e.b)
-                let ours = (e.a / 40 == group) != (e.b / 40 == group)
-                real = real || (ends && ours && (e.a == note || e.b == note))
-            }
-            assert real && note != 399 && note != 10
-        }
-        assert marked.is_empty() == (group == 9)
-    }
-}
-
-test "preview stops at six groups and takes the most strongly linked ones" {
-    // Group i has i links with group 0, and catalog order runs the other way.
-    let edges: Vec<Edge> = []
-    for i in 1..10 { for k in 0..i { edges.push(Edge { a: 40 * i + 5 + k, b: (i * (i - 1) / 2 + k) % 40 }) } }
-    let marked = signposts_marked(signposts_map(edges), Active { landmark: 0 })
-    let count = Vec.filled<u64>(10, 0)
-    for note in marked { count[note / 40] += 1 }
-    for i in 1..10 { assert count[i] == (if i >= 4 { 1u64 } else { 0 }) }
-    assert marked.len() == 12
-    edges.reverse()
-    assert signposts_marked(signposts_map(edges), Active { landmark: 0 }) == marked
-}
-
-test "a linked note keeps its own light while cues around it fade" {
+test "a nearby unrelated note cannot obscure a lit endpoint in either theme" {
     let v = signposts_view()
     let pos = signposts_places(v)
     let g = signposts_map([Edge { a: 45, b: 5 }, Edge { a: 90, b: 130 }])
-    let quiet = signposts_map([Edge { a: 45, b: 5 }])
     let a = Active { hover: 45 }
-    assert signposts_marked(g, Active {}).contains(5) && signposts_marked(g, Active {}).contains(90)
-    // Slide a faded cue against the lit neighbor. The neighbor keeps every pixel of its body.
-    pos[90] = Point { x: pos[5].x + 15.0, y: pos[5].y }
-    let p = signposts_paint(g, pos, v, a)
-    let q = signposts_paint(quiet, pos, v, a)
     let at = signposts_cell(5)
     let center = at.y.to_u64() * v.w + at.x.to_u64()
-    for i in [center, center - 1, center + 1, center - v.w, center + v.w] {
-        for k in 0..3 { assert p[4 * i + k] == q[4 * i + k] }
-    }
-    let other = signposts_cell(130)
-    let faded = signposts_least(p, v, other, 1)
-    assert faded > signposts_least(q, v, other, 1) + 15 && faded < 130
-}
-
-test "a cue is a ring in both themes at the size of a small note and of a hub" {
-    let v = signposts_view()
-    let edges: Vec<Edge> = [Edge { a: 45, b: 5 }]
-    for i in 0..30 { edges.push(Edge { a: 321 + i, b: 320 }) }
-    for i in 0..30 { edges.push(Edge { a: 361 + i, b: 360 }) }
-    edges.push(Edge { a: 320, b: 80 })
-    let g = signposts_map(edges)
-    let pos = signposts_places(v)
-    for color in [0u64, 0x20242a, 0xeff1f5] {
+    for color in [0u64, 0x121212, 0x2d353b, 0xeff1f5] {
         v.palette = chart_palette(color)
-        let p = signposts_paint(g, pos, v, Active {})
-        for (note, rim) in [(5u64, 2u64), (45, 2), (320, 4)] {
-            let at = signposts_cell(note)
-            // Pale inside, colored at the rim. The center is open sky on paper.
-            assert signposts_least(p, v, at, 0) > 215 && signposts_least(p, v, at, 1) > 170
-            assert signposts_least(p, v, at, rim) + 45 < signposts_least(p, v, at, 0)
-        }
-        if v.palette.paper { assert signposts_least(p, v, signposts_cell(360), 0) < 60 }
-    }
-}
-
-priv fn signposts_corner(c: Chart, v: View, a: Active) -> Vec<u8> needs { LabelText } {
-    let p = title_pixels(c.g, c.positions, v, a, project(c.g, a))
-    let corner: Vec<u8> = []
-    for y in (v.h - 48)..(v.h - 16) {
-        for i in (4 * (y * v.w + v.w - 430))..(4 * (y * v.w + v.w)) { corner.push(p[i]) }
-    }
-    corner
-}
-
-test "the key keeps every pixel between rest, a note and a group title" {
-    let c = threads_chart([Edge { a: 321, b: 241 }])
-    let v = View { w: 1250, h: 400, zoom: 0.2 }
-    for color in [0u64, 0xeff1f5] {
-        v.palette = chart_palette(color)
-        provide { LabelText } {
-            let rest = signposts_corner(c, v, Active {})
-            let ink = 0u64
-            for x in rest { if x != 0 { ink += 1 } }
-            assert ink > 30000
-            for a in [Active { hover: 241 }, Active { hover: 242 }, Active { hover: 321 }, Active { landmark: 240 }] {
-                assert signposts_corner(c, v, a) == rest
-            }
+        pos[90] = Point { x: 9000.0 }
+        let clear = signposts_paint(g, pos, v, a)
+        pos[90] = Point { x: pos[5].x + 3.0 / v.zoom, y: pos[5].y }
+        let p = signposts_paint(g, pos, v, a)
+        for i in [center, center - 1, center + 1, center - v.w, center + v.w] {
+            for k in 0..3 { assert p[4 * i + k] == clear[4 * i + k] }
         }
     }
 }
 
-// Note 0 has seventeen links out and one in, from leaf 60. Hub 200 has no part
-// in them. Its one link to another group makes it a cue unless 250 is a source.
 priv fn signposts_rare(source: bool) -> Catalog {
     let edges: Vec<Edge> = [Edge { a: 60, b: 0 }, Edge { a: 250, b: 200 }]
     for i in 1..18 { edges.push(Edge { a: 0, b: i }) }
@@ -193,82 +89,14 @@ priv fn signposts_cover(g: Catalog, v: View) -> u64 {
     most
 }
 
-test "a faded hub cue never covers the ring of a rare link" {
+test "an unrelated hub keeps its layer over a rare ring regardless of citation type" {
     let v = signposts_view()
-    let cue = signposts_rare(false)
-    assert project(cue, Active {}).degree[200] == OVERVIEW_DEGREE
-    assert thread_notes(cue, project(cue, Active {}).degree).contains(200)
-    assert !thread_notes(signposts_rare(true), project(cue, Active {}).degree).contains(200)
-    for color in [0u64, 0xeff1f5] {
-        v.palette = chart_palette(color)
-        assert signposts_cover(cue, v) <= 4
-        // An ordinary hub keeps its place in front.
-        assert signposts_cover(signposts_rare(true), v) > 10
-    }
-}
-
-test "a small bridge note has a clear center and colored rim on all four sides" {
-    let v = signposts_view()
-    let g = signposts_map([Edge { a: 45, b: 5 }])
-    let at = signposts_cell(5)
-    let center = at.y.to_u64() * v.w + at.x.to_u64()
-    for color in [0u64, 0x121212, 0x2d353b, 0xeff1f5] {
-        v.palette = chart_palette(color)
-        let p = signposts_paint(g, signposts_places(v), v, Active {})
-        for step in [1u64, v.w] {
-            for i in [center - step, center + step] {
-                for k in 0..3 { assert p[4 * i + k] > 225 }
-            }
-            for i in [center - 2 * step, center + 2 * step] {
-                // Group zero is blue. Both sky and pearl are nearly neutral.
-                assert p[4 * i].to_u64() > p[4 * i + 2].to_u64() + 55
-            }
-            // The third pixel is reserved for a direct endpoint's glow.
-            for i in [center - 3 * step, center + 3 * step] {
-                assert p[4 * i].to_u64() < p[4 * i + 2].to_u64() + 30
-            }
-        }
-    }
-}
-
-test "a small bridge note opens wider at night and keeps its thick rim on paper" {
-    let v = signposts_view()
-    let g = signposts_map([Edge { a: 45, b: 5 }])
-    let at = signposts_cell(5)
-    for color in [0u64, 0x121212, 0x2d353b, 0xeff1f5] {
-        v.palette = chart_palette(color)
-        let p = signposts_paint(g, signposts_places(v), v, Active {})
-        for dy in [-1.0f64, 1.0] {
-            let corner = signposts_least(p, v, Point { x: at.x + 1.0, y: at.y + dy }, 0)
-            assert if v.palette.paper { corner < 200 } else { corner > 225 }
-        }
-    }
-}
-
-test "a bridge note stays clear of a crowding neighbor without a larger footprint" {
-    let v = signposts_view()
-    let g = signposts_map([Edge { a: 45, b: 5 }])
-    let at = signposts_cell(5)
-    for color in [0u64, 0x121212, 0x2d353b, 0xeff1f5] {
-        v.palette = chart_palette(color)
-        let pos = signposts_places(v)
-        // An unlinked note, painted first, sits right under the edge of the ring.
-        pos[4] = Point { x: pos[5].x + 3.0 / v.zoom, y: pos[5].y + 2.0 / v.zoom }
-        let p = signposts_paint(g, pos, v, Active {})
-        pos[5] = Point { x: 9000.0 }
-        let bare = signposts_paint(g, pos, v, Active {})
-        let i = 4 * ((at.y.to_u64() + 2) * v.w + at.x.to_u64() + 3)
-        let edge = if v.palette.paper { paper_ink(NIGHT) } else { NIGHT }
-        // Three quarters of the neighbor's blue gives way to the edge.
-        assert (p[i].to_f64() - edge.b).abs() * 4.0 < (bare[i].to_f64() - edge.b).abs()
-        for y in 0..13 {
-            for x in 0..13 {
-                let dx = x.to_f64() - 6.0
-                let dy = y.to_f64() - 6.0
-                if dx * dx + dy * dy < 16.0 { continue }
-                let j = 4 * ((at.y.to_u64() + y - 6) * v.w + at.x.to_u64() + x - 6)
-                for k in 0..3 { assert p[j + k] == bare[j + k] }
-            }
+    for source in [false, true] {
+        let g = signposts_rare(source)
+        assert project(g, Active {}).degree[200] == OVERVIEW_DEGREE
+        for color in [0u64, 0xeff1f5] {
+            v.palette = chart_palette(color)
+            assert signposts_cover(g, v) > 10
         }
     }
 }

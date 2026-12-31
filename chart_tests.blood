@@ -43,10 +43,13 @@ test "chart reprojection preserves a double click on a neighbour before the came
     }
     let _ = interact(mut c, "down", cursor, 2.0)
     let _ = interact(mut c, "up", cursor, 2.02)
-    assert c.lens.visible == [true, true, true]
+    // The local map changes only once a second click can no longer land.
+    assert c.lens.visible == [true, true, false]
     advance(mut c, 2.1)
     let _ = interact(mut c, "down", cursor, 2.11)
     assert interact(mut c, "up", cursor, 2.12) == 1
+    advance(mut c, 3.0)
+    assert c.lens.visible == [true, true, true]
 }
 
 priv fn same_picture(mut c: Chart, at: f64) -> bool needs { LabelText } {
@@ -78,7 +81,8 @@ test "overview keeps graph geometry legible while active titles and trace status
     let a = Active { selected: 1, start: 0 }
     let f = project(g, a)
     let labels = label_candidates(g, pos, v, a, f)
-    assert labels.len() == 1 && labels[0].index == 1
+    assert !labels.is_empty() && labels[0].index == 1
+    for item in labels { assert f.path.contains(item.index) }
     assert scope_text(g, a, f).contains("1 link ")
     a.selected = 2
     assert scope_text(g, a, project(g, a)).contains("No path")
@@ -156,11 +160,13 @@ test "hover and drag grab painted source tips but leave background outside the d
 
 test "global clears a traced local selection and restores every star and link" {
     let c = tiny_chart()
+    let before = c.positions.clone()
     let _ = interact(mut c, "pause", Input {}, 0.1)
     let _ = interact(mut c, "focus", Input { index: 1 }, 0.2)
     let _ = interact(mut c, "trace", Input {}, 0.3)
     let _ = interact(mut c, "focus", Input { index: 0 }, 0.4)
     let _ = interact(mut c, "one", Input {}, 0.5)
+    advance(mut c, 0.55)
     assert c.lens.path == [1, 0] && !c.lens.visible[2]
     let _ = interact(mut c, "move", Input { x: 0.5, y: 0.5 }, 0.6)
     let _ = interact(mut c, "global", Input {}, 0.7)
@@ -169,6 +175,9 @@ test "global clears a traced local selection and restores every star and link" {
     assert a.selected == NONE && a.hover == NONE && a.start == NONE && a.depth == 0
     assert a.paused && c.lens.visible == [true, true, true] && c.lens.path.is_empty()
     assert interact(mut c, "open", Input {}, 2.1) == NONE
+    for i in 0..before.len() {
+        assert c.positions[i].x == before[i].x && c.positions[i].y == before[i].y
+    }
     let restored = Vec.filled<u8>(1000 * 680 * 4, 0)
     let original = restored.clone()
     paint(mut restored, c.g, c.positions, c.camera.view, a, c.lens, c.phase)

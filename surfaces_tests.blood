@@ -35,21 +35,19 @@ priv fn surfaces_ink(p: Vec<u8>, v: View, r: LabelRect) -> f64 {
     best
 }
 
-test "a dark theme lifts its group titles off the sky in its own hue" {
-    let c = clearance_chart()
-    c.camera.active = Active {}
-    c.lens = project(c.g, c.camera.active)
+test "a dark theme lifts its direction captions off the sky in its own hue" {
+    let c = paths_chart(false)
     for theme in [0x2d353bu64, 0x121212, 0x1e1e2e, 0x282828, 0x3a2a1e] {
         c.background = theme
         provide { LabelText } { draw_chart(mut c) }
         let v = c.camera.view
-        let own = ground(chart_palette(theme))
-        assert c.camera.captions.len() == 2
-        for hit in c.camera.captions {
+        let own = raised(chart_palette(theme), CARD_LIFT)
+        assert c.camera.links.len() == 2
+        for hit in c.camera.links {
             let r = hit.rect
             let fill = surfaces_fill(c.pixels, v, r)
             let sky = surfaces_at(c.pixels, v, r.x + 14, r.y - 4)
-            assert (surfaces_cast(fill) - surfaces_cast(own)).abs() <= 0.15
+            assert (surfaces_cast(fill) - surfaces_cast(own)).abs() <= 0.04
             assert surfaces_light(fill) > surfaces_light(sky)
             assert surfaces_contrast(fill, sky) >= 1.08
             assert surfaces_ink(c.pixels, v, r) >= 7.0
@@ -57,43 +55,24 @@ test "a dark theme lifts its group titles off the sky in its own hue" {
     }
 }
 
-test "the title under the pointer stands out from the resting surface in every hue" {
-    let c = clearance_chart()
-    let v = c.camera.view
-    let group = c.g.groups.id[240]
-    provide { LabelText } {
-        for theme in [0x2d353bu64, 0x121212, 0x282828] {
-            v.palette = chart_palette(theme)
-            for hue in 0..9 {
-                c.g.groups.regions[group].hue = hue
-                for hit in target_map(c, Active { landmark: 240 }) {
-                    if hit.index != 240 { continue }
-                    let a = Active { landmark: 240 }
-                    let rest = title_pixels(c.g, c.positions, v, Active {}, project(c.g, Active {}))
-                    let over = title_pixels(c.g, c.positions, v, a, project(c.g, a))
-                    assert surfaces_contrast(surfaces_fill(over, v, hit.rect), surfaces_fill(rest, v, hit.rect)) >= 1.15
-                    assert surfaces_ink(over, v, hit.rect) >= 5.5
-                }
-            }
-        }
-    }
-}
-
-test "a bright link behind an unrelated title barely reaches its plate on any palette" {
-    let c = stem_chart()
-    c.positions[241] = Point { x: 1500.0 }
+test "bright links behind direction captions barely reach their plates on any palette" {
+    let c = paths_chart(false)
     let v = c.camera.view
     provide { LabelText } {
-        let rest = target_map(c, Active {})
-        assert rest.len() == 1
+        let rest = target_map(c, c.camera.active)
+        assert rest.len() == 2
         for theme in [0u64, 0x2d353b, 0x121212, 0xeff1f5] {
             v.palette = chart_palette(theme)
-            let fills = Vec.from_fn(2) { i =>
+            let frames = Vec.from_fn(2) { i =>
                 let p = Vec.filled<u8>(v.w * v.h * 4, if i == 0 { 0 } else { 255 })
-                check_targets(rest, labels(mut p, c.g, c.positions, v, c.camera.active, c.lens).landmarks)
-                surfaces_fill(p, v, rest[0].rect)
+                check_targets(rest, labels(mut p, c.g, c.positions, v, c.camera.active, c.lens).links)
+                p
             }
-            assert fills[1].g - fills[0].g <= 32.0
+            for hit in rest {
+                let dark = surfaces_fill(frames[0], v, hit.rect)
+                let light = surfaces_fill(frames[1], v, hit.rect)
+                assert light.g - dark.g <= 32.0
+            }
         }
     }
 }

@@ -26,7 +26,6 @@ priv fn crowd(c: Crowd) -> Vec<u8> {
     v.zoom = c.zoom
     let g = Catalog {
         names: Vec.filled(400, "Note"), books: Vec.filled(400, false), edges: crowd_edges(c),
-        groups: Grouping { id: Vec.filled(400, 0), regions: [Region { size: 400, hue: 1, radius: 10.0 }] },
     }
     let pos = Vec.filled(400, Point { x: 9000.0 / c.zoom })
     pos[0] = Point {}
@@ -68,8 +67,10 @@ test "minority: one outgoing link among 120 incoming is bright mint at every zoo
     for (zoom, depth) in [(0.2f64, 0u64), (1.0, 0), (2.5, 0), (1.0, 1)] {
         let p = crowd(Crowd { zoom, depth })
         for x in [480u64, 560, 640] { assert is_mint(p, x, 400) }
-        assert wing(p, 660, 700, true) > 0
-        assert wing(p, 405, 660, true) == 0
+        // The markers and the rare endpoint ring are mint too.
+        let hub = ring_radius(star_radius(121, zoom), false) + SELECTED_RING_GAP + RING_EDGE
+        assert wing(p, 660, 694, true) > 0
+        assert wing(p, 400 + hub.ceil().to_u64(), 660, true) == 0
     }
 }
 
@@ -100,7 +101,7 @@ test "minority: reversing the only outgoing link leaves no bright spoke" {
 test "minority: a pair that links both ways shows both heads whichever link comes first" {
     let p = crowd(Crowd { both: 0 })
     assert p == crowd(Crowd { both: 1 })
-    assert is_mint(p, 480, 400) && wing(p, 660, 700, true) > 0
+    assert is_mint(p, 480, 400) && wing(p, 660, 694, true) > 0
     let blue = 0u64
     for x in 420..660 {
         let (_, g, b) = crowd_ink(p, x, 402)
@@ -151,7 +152,6 @@ priv fn fitted(alone: u64, outward: bool, a: Active, zoom: f64) -> Vec<u8> {
     for i in 0..111 { edges.push(Edge { a: i + 130, b: 1 }) }
     let g = Catalog {
         names: Vec.filled(400, "Note"), books: Vec.filled(400, false), edges,
-        groups: Grouping { id: Vec.filled(400, 0), regions: [Region { size: 400, hue: 1, radius: 10.0 }] },
     }
     let pos = Vec.from_fn(400) { i =>
         let angle = i.to_f64() * 6.283185 / 121.0
@@ -165,13 +165,14 @@ priv fn fitted(alone: u64, outward: bool, a: Active, zoom: f64) -> Vec<u8> {
 }
 
 // Pixels in direction ink around the far marker, on the side away from the hub.
-priv fn accent(p: Vec<u8>, mint: bool) -> u64 {
+priv fn accent(p: Vec<u8>, mint: bool, zoom: f64) -> u64 {
+    let edge = marker_extent(star_radius(112, zoom), false).max(6.5)
     let count = 0u64
     for y in 172..190 {
         for x in 208..226 {
             let i = 4 * (y * FIT_VIEW.w + x)
             let (r, g, b) = (p[i + 2].to_u64(), p[i + 1].to_u64(), p[i].to_u64())
-            if point_distance(Point { x: x.to_f64(), y: y.to_f64() }, FIT_END) < 6.5 { continue }
+            if point_distance(Point { x: x.to_f64(), y: y.to_f64() }, FIT_END) < edge { continue }
             if mint && g > 150 && g > b && r < 120 { count += 1 }
             if !mint && b > 170 && g > 120 && b > g + 40 && r < 115 { count += 1 }
         }
@@ -183,18 +184,19 @@ test "minority: the end of a rare link wears its direction ink in the fitted ove
     let radius = star_radius(121, FIT_VIEW.zoom)
     assert point_distance(FIT_END, Point { x: 200.0, y: 200.0 }) < 2.0 * ring_radius(radius, false)
     for a in [Active { hover: 0 }, Active { selected: 0 }, Active { hover: 0, selected: 1 }] {
-        assert accent(fitted(1, true, a, FIT_VIEW.zoom), true) > 15
-        assert accent(fitted(1, false, a, FIT_VIEW.zoom), false) > 15
+        assert accent(fitted(1, true, a, FIT_VIEW.zoom), true, FIT_VIEW.zoom) > 15
+        assert accent(fitted(1, false, a, FIT_VIEW.zoom), false, FIT_VIEW.zoom) > 15
     }
 }
 
 test "minority: reversed, balanced, traced and closer views have no accent at the far marker" {
     let a = Active { hover: 0 }
     for p in [fitted(0, true, a, FIT_VIEW.zoom), fitted(60, true, a, FIT_VIEW.zoom),
-              fitted(1, true, Active {}, FIT_VIEW.zoom), fitted(1, true, a, 1.0),
+              fitted(1, true, Active {}, FIT_VIEW.zoom),
               fitted(1, true, Active { selected: 0, start: 40 }, FIT_VIEW.zoom)] {
-        assert accent(p, true) == 0
+        assert accent(p, true, FIT_VIEW.zoom) == 0
     }
+    assert accent(fitted(1, true, a, 1.0), true, 1.0) == 0
 }
 
 test "minority: the accent of a pinned end stays under the hovered hub" {

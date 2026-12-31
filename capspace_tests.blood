@@ -10,7 +10,7 @@ priv fn stacked_side(y: i32) -> Endpoint {
 priv fn side_pair(move routes: Vec<LabelRect>) -> Vec<Endpoint> {
     let plan = EndpointPlan { items: [stacked_side(20), stacked_side(44)], routes }
     for endpoint in plan.items { plan.fixed.push(label_marker(endpoint.title.item, 7)) }
-    space_endpoints(move plan, View { w: 176, h: 64 }, [], [])
+    space_endpoints(move plan, View { w: 176, h: 64 }, [])
 }
 
 test "stacked side plates separate and retain short leaders" {
@@ -36,7 +36,7 @@ test "stacked side plates keep their pose between tight routes" {
 test "stacked side plates never borrow a narrow gap from the next row" {
     let plan = EndpointPlan { items: [stacked_side(20), stacked_side(47), stacked_side(71)] }
     for endpoint in plan.items { plan.fixed.push(label_marker(endpoint.title.item, 7)) }
-    let next = space_endpoints(move plan, View { w: 176, h: 84 }, [], [])
+    let next = space_endpoints(move plan, View { w: 176, h: 84 }, [])
     assert next.len() == 3
     let a = next[0].caption.rect
     let b = next[1].caption.rect
@@ -48,7 +48,7 @@ test "stacked side plates never borrow a narrow gap from the next row" {
 priv fn fixed_side_pair(move fixed: Vec<LabelRect>) -> Vec<Endpoint> {
     let plan = EndpointPlan { items: [stacked_side(30), stacked_side(54)], fixed }
     for endpoint in plan.items { plan.fixed.push(label_marker(endpoint.title.item, 7)) }
-    space_endpoints(move plan, View { w: 176, h: 80 }, [], [])
+    space_endpoints(move plan, View { w: 176, h: 80 }, [])
 }
 
 test "stacked side plates separate away from a fixed title" {

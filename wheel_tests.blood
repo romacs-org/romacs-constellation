@@ -5,11 +5,7 @@ test "wheel easing defers hover labels until the destination can be followed" {
         for detail in [false, true] {
             let c = if detail { zoom_chart(false, Active { hover: 241, paused: true }) }
                     else { paths_chart(false) }
-            if !detail {
-                c.g.groups.regions[c.g.groups.id[240]].center = c.positions[240]
-            }
             draw_chart(mut c)
-            if !detail { assert !c.camera.captions.is_empty() }
             assert c.camera.links.len() == 2
             let at = map_input(c, 241)
             at.delta = 1.0
@@ -21,7 +17,6 @@ test "wheel easing defers hover labels until the destination can be followed" {
                 assert c.camera.active.hover == 241
                 if c.camera.camera is .Fixed { break }
                 assert c.camera.links.is_empty()
-                if !detail { assert !c.camera.captions.is_empty() }
                 steps += 1
             }
             assert steps > 0 && c.camera.camera is .Fixed

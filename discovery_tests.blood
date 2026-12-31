@@ -1,0 +1,137 @@
+namespace stars
+
+test "discovery starts only on notes with a route to another note" {
+    let g = Catalog {
+        names: ["Alone", "Book", "Solo", "Game", "Source", "Atlas", "History"],
+        books: [false, true, false, false, true, true, false],
+        edges: [
+            Edge { a: 0, b: 0 }, Edge { a: 1, b: 2 }, Edge { a: 2, b: 1 },
+            Edge { a: 3, b: 4 }, Edge { a: 5, b: 4 }, Edge { a: 6, b: 5 },
+        ],
+    }
+    let games = 0u64
+    for roll in 0..64 {
+        let start = discover(g, NONE, false, roll)
+        assert start == 3 || start == 6
+        if start == 3 { games += 1 }
+        assert discover(g, start, false, roll) == 9 - start
+    }
+    assert games > 0 && games < 64
+    assert discover(g, 0, false, 1) == NONE
+    assert discover(g, 1, false, NONE) == 2
+    assert discover(g, 2, false, 2) == NONE
+    assert discover(g, 7, false, 3) == NONE
+    g.edges = []
+    assert discover(g, NONE, false, 0) == NONE
+}
+
+test "discovery gaps never start at books" {
+    let g = Catalog {
+        names: ["Source", "Game", "History"], books: [true, false, false],
+        edges: [Edge { a: 0, b: 1 }, Edge { a: 2, b: 1 }],
+    }
+    assert discover(g, 0, true, 0) == NONE
+}
+
+test "discovery favors distant notes and quieter endpoints without losing nearby notes" {
+    let g = Catalog {
+        names: ["Game", "Near", "Rules", "Source", "History", "Hub", "Book", "Island", "Strategy"],
+        books: [false, false, false, true, false, false, true, false, false],
+        edges: [
+            Edge { a: 1, b: 0 }, Edge { a: 0, b: 2 }, Edge { a: 3, b: 2 },
+            Edge { a: 4, b: 3 }, Edge { a: 3, b: 5 }, Edge { a: 5, b: 6 },
+            Edge { a: 2, b: 8 },
+        ],
+    }
+    let counts = Vec.filled(9, 0u64)
+    for roll in 0..1024 {
+        let note = discover(g, 0, false, roll)
+        assert note == 1 || note == 2 || note == 4 || note == 5 || note == 8
+        counts[note] += 1
+    }
+    assert counts[1] > 0 && counts[2] > 0
+    assert counts[5] > 0 && 2 * counts[4] > 3 * counts[5]
+    assert counts[4] > 2 * counts[8] && counts[8] > 2 * counts[1]
+}
+
+test "discovery gaps need exactly two hops and disappear with either direct link" {
+    let g = Catalog {
+        names: ["Game", "Source", "History", "Further", "Book", "Island"],
+        books: [false, true, false, false, true, false],
+        edges: [
+            Edge { a: 0, b: 0 }, Edge { a: 0, b: 1 }, Edge { a: 1, b: 0 },
+            Edge { a: 2, b: 1 }, Edge { a: 2, b: 3 }, Edge { a: 1, b: 4 },
+        ],
+    }
+    assert discover(g, NONE, true, 0) == NONE
+    assert discover(g, 5, true, 0) == NONE
+    for roll in 0..64 { assert discover(g, 0, true, roll) == 2 }
+    assert g.edges.len() == 6
+    g.edges.push(Edge { a: 2, b: 0 })
+    for roll in 0..64 { assert discover(g, 0, true, roll) == 3 }
+    g.edges[6] = Edge { a: 0, b: 2 }
+    for roll in 0..64 { assert discover(g, 0, true, roll) == 3 }
+    g.edges.push(Edge { a: 3, b: 0 })
+    assert discover(g, 0, true, NONE) == NONE
+}
+
+test "discovery weighs the rarest shared intermediary even when a hub is visited first" {
+    let g = Catalog {
+        names: ["Game", "Hub", "Rare", "History", "Other", "Source", "Book"],
+        books: [false, false, false, false, false, true, true],
+        edges: [
+            Edge { a: 0, b: 1 }, Edge { a: 1, b: 3 }, Edge { a: 1, b: 4 },
+            Edge { a: 1, b: 5 }, Edge { a: 1, b: 6 },
+            Edge { a: 0, b: 2 }, Edge { a: 3, b: 2 },
+        ],
+    }
+    let repeated = g.clone()
+    for i in 0..8 {
+        repeated.edges.push(Edge { a: 2, b: 3 })
+        repeated.edges.push(Edge { a: 2, b: 2 })
+    }
+    let rare = 0u64
+    for sample in 0..256 {
+        let roll = sample * 104729
+        let note = discover(g, 0, true, roll)
+        assert note == 3 || note == 4
+        assert discover(repeated, 0, true, roll) == note
+        if note == 3 { rare += 1 }
+    }
+    assert rare > 160 && rare < 256
+}
+
+test "discovery keeps a specific gap competitive against a hub with 1000 neighbors" {
+    let g = Catalog {
+        names: Vec.filled(1003, "Note"), books: Vec.filled(1003, false),
+        edges: Vec.from_fn(999) { i => Edge { a: 1, b: i + 3 } },
+    }
+    g.edges.push(Edge { a: 0, b: 1 })
+    g.edges.push(Edge { a: 0, b: 2 })
+    g.edges.push(Edge { a: 2, b: 1002 })
+    let specific = 0u64
+    for sample in 0..1000 {
+        let note = discover(g, 0, true, sample * 104729)
+        assert note >= 3 && note <= 1002
+        if note == 1002 { specific += 1 }
+    }
+    assert specific >= 350 && specific < 1000
+}
+
+test "discovery handles a 50000 node chain and hub without path enumeration" {
+    let n = 50000u64
+    let g = Catalog {
+        names: Vec.filled(n, "Note"), books: Vec.filled(n, false),
+        edges: Vec.from_fn(n - 1) { i => Edge { a: i + 1, b: i } },
+    }
+    let distant = discover(g, n - 1, false, NONE)
+    assert distant < n - 4
+    assert discover(g, n - 1, true, NONE) == n - 3
+    for i in 0..(n - 1) { g.edges[i].b = 0 }
+    assert discover(g, 0, true, 0) == NONE
+    let leaf = discover(g, 1, true, NONE)
+    assert leaf > 1 && leaf < n
+    g.edges = [Edge { a: 12, b: n - 1 }]
+    let start = discover(g, NONE, false, NONE)
+    assert start == 12 || start == n - 1
+}

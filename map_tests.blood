@@ -1,7 +1,7 @@
 namespace stars
 
-// A set of notes points to the same five references. The other clusters
-// share just one bridge each. A matching node and edge count alone cannot
+// A set of notes points to the same five references. The other hubs
+// share just one link each. A matching node and edge count alone cannot
 // reproduce the pressure on the first five markers.
 priv fn shared_hubs() -> Chart { shared_at(1100, 800) }
 
@@ -41,83 +41,80 @@ priv fn check_shared_fit(c: Chart, margin: f64) {
     }
 }
 
-test "a shared neighborhood contributes one title to the distant map and pins take priority" {
+test "distant titles sit on the notes they name and pins take priority" {
     let c = shared_hubs()
-    let v = View { w: 1100, h: 800, zoom: 0.20 }
+    let v = c.camera.view
     let items = label_scan(c.g, c.positions, v, Active {}, c.lens).titles
-    let named = 0u64
-    for t in items { if t.index < 240 { named += 1 } }
-    assert named == 1
-    assert items.len() >= 5
+    assert !items.is_empty()
+    for t in items {
+        let p = screen_point(c.positions[t.index], v)
+        assert t.x == p.x.round().to_i32() && t.y == p.y.round().to_i32()
+    }
     let a = Active { selected: 1, hover: 4 }
     let pins = label_scan(c.g, c.positions, v, a, project(c.g, a)).titles
     assert pins[0].index == 1 && pins[1].index == 4
 }
 
-test "group colors follow links, retain bridge paths and leave small graphs alone" {
+test "a trace crosses distant hubs over real links whatever the local depth" {
     let c = shared_hubs()
-    let map = c.g.groups
-    assert map.id == communities(c.g)
-    assert map.id[0] == map.id[239] && map.id[0] != map.id[240]
-    assert map.id[240] == map.id[250] && map.id[240] == map.id[319]
-    assert map.regions[map.id[0]].hue != map.regions[map.id[240]].hue
     assert c.g.edges.len() == 1655
     let f = project(c.g, Active { selected: 0, start: 251 })
     assert f.path == [251, 240, 0]
-    let local = project(c.g, Active { selected: 0, depth: 1 })
-    assert local.visible[240] && !local.visible[251] && local.degree == f.degree
-    assert tiny_chart().g.groups.id.is_empty()
+    for depth in [1u64, 2] {
+        let a = Active { selected: 0, depth }
+        let local = project(c.g, a)
+        assert local.visible[240] && local.visible[251] == (depth == 2)
+        assert local.degree == f.degree && local.path.is_empty()
+        a.start = 251
+        let trace = project(c.g, a)
+        assert trace.path == f.path && trace.visible == local.visible
+    }
 }
 
-test "a click on a painted landmark frames the region without selecting the star behind it" {
+test "a cancelled press on the distant map selects nothing and a click never moves the camera" {
     let c = shared_hubs()
-    c.camera.view = View { w: 1100, h: 800, zoom: 0.20 }
     c.camera.camera = .Fixed
     c.camera.active.paused = true
     provide { LabelText } { draw_chart(mut c) }
-    assert c.camera.captions.len() >= 4
-    let first = c.camera.captions[0]
-    let r = first.rect
-    let p = Input { x: (r.x + r.w/2).to_f64() / 1100.0, y: (r.y + r.h/2).to_f64() / 800.0 }
+    let v = c.camera.view
+    let p = map_input(c, 240)
     let _ = interact(mut c, "down", p, 4.0)
     let _ = interact(mut c, "cancel", Input {}, 4.1)
     let _ = interact(mut c, "up", p, 4.2)
     advance(mut c, 5.0)
-    assert c.camera.view.zoom == 0.20
+    assert c.camera.active.selected == NONE
     let _ = interact(mut c, "down", p, 5.1)
     let _ = interact(mut c, "up", p, 5.2)
     advance(mut c, 6.2)
-    assert c.camera.view.zoom >= 0.55
-    assert c.camera.view.center.x == first.center.x && c.camera.view.center.y == first.center.y
-    assert c.camera.active.selected == NONE && c.camera.active.paused
-    assert scope_text(c.g, c.camera.active, c.lens).contains("System 0")
-    provide { LabelText } { draw_chart(mut c) }
-    assert c.camera.captions.is_empty()
+    assert c.camera.active.selected == 240 && c.camera.active.paused
+    assert c.camera.view.zoom == v.zoom
+    assert c.camera.view.center.x == v.center.x && c.camera.view.center.y == v.center.y
+    assert scope_text(c.g, c.camera.active, c.lens).contains("System 240")
     let _ = interact(mut c, "global", Input {}, 6.3)
     advance(mut c, 7.3)
-    assert c.camera.view.zoom < 0.55
-    assert !scope_text(c.g, c.camera.active, c.lens).contains("System 0")
+    assert c.camera.active.selected == NONE && c.camera.active.paused
 }
 
-test "the overview leaves pan space between notes and a dragged caption pans without flying" {
+test "the overview leaves pan space between notes and a drag there pans without selecting" {
     let c = shared_hubs()
     let v = View { w: 1100, h: 800, zoom: 0.20 }
-    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
-    pos[251] = Point { x: 40.0 }
+    c.positions = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    c.positions[251] = Point { x: 40.0 }
     let p = Point { x: 0.5, y: 0.5 }
-    assert gesture_pick(v, p, pos, c.g.books, c.lens) == NONE
-    pos[251].x = 0.0
-    assert gesture_pick(v, p, pos, c.g.books, c.lens) == 251
+    assert gesture_pick(v, p, c.positions, c.g.books, c.lens) == NONE
+    c.positions[251].x = 0.0
+    assert gesture_pick(v, p, c.positions, c.g.books, c.lens) == 251
+    c.positions[251].x = 40.0
     c.camera.view = v
+    c.camera.active.paused = true
     provide { LabelText } { draw_chart(mut c) }
-    let r = c.camera.captions[0].rect
-    let at = Input { x: (r.x + r.w/2).to_f64() / 1100.0, y: (r.y + r.h/2).to_f64() / 800.0 }
+    let at = Input { x: p.x, y: p.y }
     let _ = interact(mut c, "down", at, 4.0)
     at.x -= 0.02
     let _ = interact(mut c, "up", at, 4.1)
     advance(mut c, 5.0)
     assert c.camera.view.zoom == 0.20 && c.camera.view.center.x > 100.0
-    assert c.camera.active.selected == NONE
+    assert c.camera.active.selected == NONE && c.positions[251].x == 40.0
 }
 
 test "isolated notes and loops keep distinct finite positions through the graph limit" {
@@ -126,12 +123,22 @@ test "isolated notes and loops keep distinct finite positions through the graph 
     let c = Chart {}
     chart_init(mut c, move g, 750, 850)
     advance(mut c, 0.0)
-    assert c.g.groups.regions.len() == n - 1
-    assert c.g.groups.id[0] == c.g.groups.id[1]
-    assert c.lens.degree[12] == 2 && c.g.groups.id[12] != c.g.groups.id[13]
-    assert c.g.groups.id[n - 1] == n - 2
+    assert c.lens.degree[0] == 1 && c.lens.degree[1] == 1
+    assert c.lens.degree[12] == 2 && c.lens.degree[13] == 0
     assert c.camera.view.zoom > 0.0 && c.camera.view.zoom.is_finite()
     for p in c.positions { assert p.x.is_finite() && p.y.is_finite() }
+    let order = Vec.from_fn(n) { i => i }
+    order.sort_by { a, b =>
+        let p = c.positions[a]
+        let q = c.positions[b]
+        if p.x < q.x || (p.x == q.x && p.y < q.y) { .Less }
+        else if p.x == q.x && p.y == q.y { .Equal } else { .Greater }
+    }
+    for i in 1..n {
+        let p = c.positions[order[i - 1]]
+        let q = c.positions[order[i]]
+        assert p.x != q.x || p.y != q.y
+    }
 }
 
 test "one-hop refits around the note even with a distant bridge and preserves the whole map" {
@@ -160,29 +167,33 @@ test "one-hop refits around the note even with a distant bridge and preserves th
     }
 }
 
-test "the map colors separate communities while Library diamonds keep their amber centers" {
+test "Library diamonds keep their amber centers apart from every note" {
     let c = shared_hubs()
     let v = View { w: 200, h: 160, zoom: 4.0 }
     let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
     let k = 4 * (v.w * 80 + 100)
-    let channels: Vec<u8> = []
     for i in [0u64, 240, 250] {
         v.center = c.positions[i]
         paint(mut pixels, c.g, c.positions, v, Active {}, c.lens, 0.0)
-        for j in 0..3 { channels.push(pixels[k + j]) }
+        let amber = pixels[k + 2] > pixels[k + 1] && pixels[k + 1] > pixels[k]
+        assert amber == (i == 250)
     }
-    assert channels[1] > channels[0] && channels[3] > channels[4]
-    assert channels[8] > channels[7] && channels[7] > channels[6]
 }
 
-test "shared links add to one overview connection without dropping their directions" {
+test "repeated and opposing links keep their directions and counts in every view" {
     let c = shared_hubs()
     c.g.edges.push(Edge { a: 240, b: 0 })
     c.g.edges.push(Edge { a: 0, b: 241 })
-    let links = group_bridges(c.g.edges, c.g.groups.id)
-    assert links.len() == 6
-    assert links[0].weight == 3 && links[0].a == 0 && links[0].b == 1
-    assert c.g.edges.len() == 1657
+    c.g.edges.push(Edge { a: 0, b: 240 })
+    for depth in [0u64, 1, 2] {
+        let f = project(c.g, Active { selected: 240, depth })
+        assert f.degree[240] == 83 && f.incoming == 81
+        assert f.directions[0] is .Both && f.directions[320] is .Incoming
+        let leaf = project(c.g, Active { selected: 241, depth })
+        assert leaf.degree[241] == 2 && leaf.incoming == 1
+        assert leaf.directions[0] is .Incoming && leaf.directions[240] is .Outgoing
+    }
+    assert c.g.edges.len() == 1658
 }
 
 test "recentring a local neighborhood waits for the second click" {
@@ -249,46 +260,24 @@ test "a wheel or pan during a local double click delay takes priority over refit
     assert c.camera.view.center.x == p.x && c.camera.view.center.y == p.y
 }
 
-test "browsing another group never leaves Enter pointing at the old note" {
+test "clicking empty sky never leaves Enter pointing at the old note or its trace" {
     let c = shared_hubs()
-    c.camera.view = View { w: 1100, h: 800, zoom: 0.20 }
     c.camera.active.selected = 480
     c.camera.active.start = 480
     c.lens = project(c.g, c.camera.active)
     provide { LabelText } { draw_chart(mut c) }
-    let first = c.camera.captions[0]
-    let r = first.rect
-    let p = Input { x: (r.x + r.w/2).to_f64() / 1100.0, y: (r.y + r.h/2).to_f64() / 800.0 }
-    let _ = interact(mut c, "down", p, 4.0)
-    let _ = interact(mut c, "up", p, 4.1)
-    advance(mut c, 5.0)
-    assert interact(mut c, "open", Input {}, 5.1) == NONE
-    assert c.camera.active.browsing == first.index
-    assert c.camera.active.start == 480
-    let labels = label_scan(c.g, c.positions, c.camera.view, c.camera.active, c.lens)
-    assert labels.titles[0].index == first.index && labels.titles[0].pinned
+    assert interact(mut c, "open", Input {}, 4.0) == 480
     let blank = Input { x: 0.002, y: 0.002 }
     let _ = interact(mut c, "down", blank, 5.2)
     let _ = interact(mut c, "up", blank, 5.3)
-    assert c.camera.active.start == NONE
+    assert c.camera.active.selected == NONE && c.camera.active.start == NONE
+    assert interact(mut c, "open", Input {}, 5.4) == NONE
 }
 
-test "a group label slides along its leader to leave the adjacent group visible" {
-    let v = View { w: 340, h: 205 }
-    let item = LabelCandidate { landmark: true, x: 170, y: 120, cluster: 55 }
-    let groups: Vec<LabelRect> = [label_marker(item, 55), LabelRect { x: 191, y: 0, w: 95, h: 95 }]
-    let obstacles = LabelObstacles { markers: [], groups, occupied: [], inset: 3 }
-    let .Some(choice) = region_caption(item, LabelRect { w: 126, h: 26 }, v, [], obstacles)
-        else { assert false; return }
-    assert choice.rect.y + 26 < item.y - item.cluster
-    assert choice.rect.x + 126 <= 186
-    assert choice.rect.x + 126 > item.x
-}
-
-test "the main notes in a group stay named when smaller notes qualify for titles" {
+test "the main notes stay named when smaller notes qualify for titles" {
     let c = shared_hubs()
     let v = View { w: 864, h: 432, zoom: 1.5 }
-    let a = Active { browsing: 0 }
+    let a = Active {}
     let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
     pos[0].x = -250.0
     pos[1] = Point { x: 10.0, y: 12.0 }
@@ -300,30 +289,26 @@ test "the main notes in a group stay named when smaller notes qualify for titles
     let clear = provide { LabelText } { title_pixels(c.g, pos, v, a, c.lens) }
     assert title_ink(clear, v, 315, 180, 268, 116) > 80
     for i in 5..9 { c.g.names[i] = "leaf" }
-    let crowded = provide { LabelText } { title_pixels(c.g, pos, v, a, c.lens) }
-    for i in 0..clear.len() {
-        if clear[i] > 128 { assert crowded[i] == clear[i] }
-    }
-}
-
-test "group detail explains the return key and gives a source priority over a rim note" {
-    let c = shared_hubs()
-    let v = View { w: 864, h: 432, zoom: 1.5 }
-    let a = Active { browsing: 240 }
-    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
-    pos[240].x = -150.0
-    pos[241] = Point { x: 44.0, y: 8.0 }
-    pos[250] = Point { x: 10.0, y: 8.0 }
     let titles = label_scan(c.g, pos, v, a, c.lens).titles
-    assert titles.len() == 2 && titles[0].index == 240
-    assert titles[1].index == 250
-    assert scope_text(c.g, a, c.lens).contains("0 Overview")
+    assert titles[0].index == 0 && titles[1].index == 1
+    let crowded = provide { LabelText } { title_pixels(c.g, pos, v, a, c.lens) }
+    // The hub may use another side but its own lettering must still be there.
+    c.g.names[1] = ""
+    let unnamed = provide { LabelText } { title_pixels(c.g, pos, v, a, c.lens) }
+    let ink = 0u64
+    for y in 160..308 {
+        for x in 300..594 {
+            let at = 4 * (y * v.w + x) + 3
+            if crowded[at] > 128 && unnamed[at] != crowded[at] { ink += 1 }
+        }
+    }
+    assert ink > 80
 }
 
-test "zoomed group titles leave the source under a hub visible" {
+test "zoomed titles leave the source under a hub visible" {
     let c = shared_hubs()
     let v = View { w: 864, h: 432, zoom: 1.5 }
-    let a = Active { browsing: 0 }
+    let a = Active {}
     let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
     pos[0].x = -150.0
     pos[1] = Point { x: 10.0, y: 1.0 }
@@ -337,10 +322,10 @@ test "zoomed group titles leave the source under a hub visible" {
 test "the first return frame keeps small note titles hidden until the camera settles" {
     let c = shared_hubs()
     c.camera.view = View { w: 1100, h: 800, center: c.positions[240], zoom: 2.0 }
-    c.camera.active.browsing = 240
+    c.camera.active.selected = 240
     let _ = interact(mut c, "global", Input {}, 6.0)
     advance(mut c, 6.01)
-    assert c.dirty && c.camera.view.zoom > 1.1 && c.camera.active.browsing == NONE
+    assert c.dirty && c.camera.view.zoom > 1.1 && c.camera.active.selected == NONE
     provide { LabelText } { draw_chart(mut c) }
     let returning = move c.pixels
     c.pixels = []
@@ -351,7 +336,7 @@ test "the first return frame keeps small note titles hidden until the camera set
     assert returning == c.pixels
 }
 
-test "disconnected pairs cannot hide the only substantial named group" {
+test "disconnected pairs cannot hide the only substantial hub's title" {
     let n: u64 = 3000
     let edges: Vec<Edge> = []
     for i in 1..10 { edges.push(Edge { a: i, b: 0 }) }
@@ -359,29 +344,29 @@ test "disconnected pairs cannot hide the only substantial named group" {
     let g = Catalog { names: Vec.filled(n, "Topic"), books: Vec.filled(n, false), edges }
     let c = Chart {}
     chart_init(mut c, move g, 1100, 800)
-    let v = View { w: 1100, h: 800, center: c.g.groups.regions[0].center, zoom: 0.2 }
+    let v = View { w: 1100, h: 800, center: c.positions[0], zoom: 0.2 }
     let items = label_scan(c.g, c.positions, v, Active {}, c.lens).titles
-    assert items.len() == 1
-    assert items[0].landmark && items[0].index == 0
+    assert !items.is_empty() && items[0].index == 0
 }
 
 test "the five large reference circles remain distinct at a compact fit" {
     check_shared_fit(shared_at(600, 354), 1.0)
 }
 
-test "hover reveals the representative title and zoom action even without a group caption" {
+test "the hover readout describes the note under the pointer and never a group" {
     let c = shared_hubs()
-    let a = Active { hover: 251 }
-    let status = scope_text(c.g, a, c.lens)
-    assert status.contains("System 240")
-    assert status.contains("zoom")
+    for (i, count) in [(251u64, "0 in · 1 out"), (5, "0 in · 5 out"), (240, "80 in · 1 out")] {
+        let a = Active { hover: i }
+        let status = scope_text(c.g, a, project(c.g, a))
+        assert status.contains("System $i") && status.contains(count)
+        assert !status.contains("Group") && !status.contains("items")
+    }
 }
 
-test "long group names leave room for counts and legend beside pinned markers" {
+test "counts and the legend keep both left corners beside pinned markers" {
     let c = shared_hubs()
     let v = View { w: 600, h: 354, zoom: 1.0 }
     let a = Active { selected: 252, hover: 251, paused: true }
-    c.g.names[240] = "A reference group with a long title about celestial maps and the positions of stars"
     c.g.names[251] = "A"
     c.g.names[252] = "B"
     let pos = Vec.filled(c.g.names.len(), Point { x: 900.0 })
@@ -394,38 +379,7 @@ test "long group names leave room for counts and legend beside pinned markers" {
     }
 }
 
-test "a major group fits a clear corridor between two rows of notes" {
-    let v = View { w: 240, h: 270 }
-    let item = LabelCandidate { landmark: true, x: 120, y: 200, cluster: 52 }
-    let groups: Vec<LabelRect> = [label_marker(item, 52), LabelRect { x: 68, y: 0, w: 104, h: 104 }]
-    let cells = Vec.filled(30 * 34, false)
-    cells[13 * 30 + 15] = true
-    cells[18 * 30 + 15] = true
-    let obstacles = LabelObstacles { markers: [], groups, occupied: cells, inset: 2 }
-    let .Some(choice) = region_caption(item, LabelRect { w: 140, h: 24 }, v, [], obstacles)
-        else { assert false; return }
-    assert choice.rect.y > 112
-    assert choice.rect.y + 24 < 144
-}
-
-test "hover next to a group title keeps its click target stationary" {
-    let c = shared_hubs()
-    let v = View { w: 1100, h: 800, zoom: 0.20 }
-    let a = Active { hover: 251 }
-    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
-    provide { LabelText } {
-        let first = labels(mut pixels, c.g, c.positions, v, Active {}, c.lens).landmarks[0]
-        let r = first.rect
-        c.positions[251] = Point { x: ((r.x + r.w/2).to_f64() - 550.0) / v.zoom,
-                                   y: ((r.y - 26).to_f64() - 400.0) / v.zoom }
-        let rest = labels(mut pixels, c.g, c.positions, v, Active {}, c.lens).landmarks[0]
-        let active = labels(mut pixels, c.g, c.positions, v, a, project(c.g, a)).landmarks[0]
-        assert rest.index == active.index
-        assert rest.rect.x == active.rect.x && rest.rect.y == active.rect.y
-    }
-}
-
-test "the hovered title can slide away from a source beside a landmark" {
+test "the hovered title can slide away from a source beside another title" {
     let v = View { w: 360, h: 220 }
     let item = LabelCandidate { pinned: true, x: 180, y: 100 }
     let title = LabelTitle { item, gap: 14, size: LabelRect { w: 144, h: 28 }, ink: LabelRect {} }
@@ -441,35 +395,15 @@ test "the hovered title can slide away from a source beside a landmark" {
     }
 }
 
-test "the expanded hover readout preserves a group target across the footer" {
-    let n: u64 = 351
-    let edges: Vec<Edge> = []
-    for i in 1..n { edges.push(Edge { a: i, b: 0 }) }
-    let g = Catalog { names: Vec.filled(n, "A"), books: Vec.filled(n, false), edges }
-    g.names[0] = "A reference group with a long title about celestial maps and the positions of stars"
-    let c = Chart {}
-    chart_init(mut c, move g, 900, 280)
-    let center = c.g.groups.regions[0].center
-    let v = View { w: 900, h: 280, center: Point { x: center.x, y: center.y + 70.0 }, zoom: 0.20 }
-    let a = Active { hover: 1 }
-    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
-    provide { LabelText } {
-        let rest = labels(mut pixels, c.g, c.positions, v, Active {}, c.lens).landmarks
-        assert rest.len() == 1
-        let active = labels(mut pixels, c.g, c.positions, v, a, project(c.g, a)).landmarks
-        assert active.len() == 1
-        assert rest[0].rect.x == active[0].rect.x && rest[0].rect.y == active[0].rect.y
-    }
-}
-
-test "other hub titles wait for the group flight to settle" {
+test "other titles wait for the flight to a hub to settle" {
     let c = shared_hubs()
-    let a = Active { browsing: 0 }
+    let a = Active { selected: 0 }
     let v = View { w: 1100, h: 800, center: c.positions[0], zoom: 0.8, traveling: true }
-    let items = label_scan(c.g, c.positions, v, a, c.lens).titles
+    let f = project(c.g, a)
+    let items = label_scan(c.g, c.positions, v, a, f).titles
     assert items.len() == 1 && items[0].index == 0
     v.traveling = false
-    assert label_scan(c.g, c.positions, v, a, c.lens).titles.len() >= 5
+    assert label_scan(c.g, c.positions, v, a, f).titles.len() >= 5
 }
 
 test "zooming to a note preserves the marker of a nearby hub before secondary titles arrive" {
@@ -485,10 +419,10 @@ test "zooming to a note preserves the marker of a nearby hub before secondary ti
     assert title_ink(p, v, 320, 140, 160, 50) > 40
 }
 
-test "group detail retains a lightly linked direct neighbor alongside its reference hubs" {
+test "a hover retains a lightly linked direct neighbor alongside its reference hubs" {
     let c = shared_hubs()
     c.g.edges.push(Edge { a: 5, b: 241 })
-    let a = Active { browsing: 0, hover: 5 }
+    let a = Active { hover: 5 }
     let v = View { w: 864, h: 432, zoom: 0.9 }
     let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
     pos[0].x = -250.0
@@ -503,52 +437,31 @@ test "group detail retains a lightly linked direct neighbor alongside its refere
     assert title_ink(p, v, 360, 56, 160, 112) > 40
 }
 
-test "the detail readout assigns the degree to the hovered note and the population to its group" {
-    let c = shared_hubs()
-    let a = Active { browsing: 0, hover: 5 }
-    let text = scope_text(c.g, a, project(c.g, a))
-    assert text.contains("System 5") && text.contains("System 0")
-    assert text.contains("0 in · 5 out") && text.contains("240 items")
-}
-
-test "long titles use compact counts in group detail even when all corners are clear" {
+test "counts and the legend stay visible beside a selected hub with a long title" {
     let c = shared_hubs()
     let v = View { w: 600, h: 354, zoom: 1.0 }
-    let a = Active { browsing: 240, hover: 251 }
+    let a = Active { selected: 240, hover: 251 }
     let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
     pos[240].x = -140.0
     pos[251].x = 140.0
     let f = project(c.g, a)
     c.g.names[240] = "A reference group with a long title about celestial maps and the positions of stars"
-    let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
-    assert title_ink(p, v, 16, 306, 250, 32) > 60
-    // The right corner holds the key alone, the same one as without a hover.
-    let rest = Active { browsing: 240 }
-    let q = provide { LabelText } { title_pixels(c.g, pos, v, rest, project(c.g, rest)) }
-    assert title_ink(p, v, 384, 306, 180, 32) > 60
-    for y in 306..338 { for i in (4 * (y * v.w + 300))..(4 * (y * v.w + 600)) { assert p[i] == q[i] } }
+    let rest = Active { selected: 240 }
+    for (at, lens) in [(a, f), (rest, project(c.g, rest))] {
+        let p = provide { LabelText } { title_pixels(c.g, pos, v, at, lens) }
+        assert title_ink(p, v, 16, 306, 250, 32) > 60
+        // The key takes the top corner when the counts need the bottom row.
+        let top = title_ink(p, v, 300, 16, 284, 32)
+        assert top > 60 || title_ink(p, v, 440, 306, 144, 32) > 60
+    }
 }
 
-test "the selected group representative reports its own links separately from group size" {
+test "a selected hub reports its own links and never a group size" {
     let c = shared_hubs()
     let a = Active { selected: 240 }
     let status = scope_text(c.g, a, project(c.g, a))
-    assert status.contains("80 items")
-    assert status.contains("This note · 80 in · 1 out")
-}
-
-test "the persistent group ring leaves room for a short incoming arrow during hover" {
-    let c = shared_hubs()
-    let v = View { w: 200, h: 160, zoom: 1.0 }
-    let a = Active { browsing: 240, hover: 241, paused: true }
-    let at = Vec.filled(c.g.names.len(), Point { x: 500.0 })
-    at[241] = Point {}
-    at[240] = Point { x: 29.0 }
-    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
-    paint(mut pixels, c.g, at, v, a, project(c.g, a), 0.0)
-    for y in [78u64, 82] {
-        assert pixels[4 * (y * v.w + 110) + 1] > 140
-    }
+    assert status.contains("System 240") && status.contains("80 in · 1 out")
+    assert !status.contains("80 items")
 }
 
 test "a mapped hub with many spokes keeps its wings brighter than the thin shaft" {
@@ -566,46 +479,9 @@ test "a mapped hub with many spokes keeps its wings brighter than the thin shaft
     assert p[4 * (v.w * 60 + 22) + 1] < 60
 }
 
-test "returning close to overview reveals landmarks before the camera stops" {
-    let c = shared_at(720, 440)
-    c.camera.view.zoom *= 1.02
-    let _ = interact(mut c, "global", Input {}, 6.0)
-    advance(mut c, 6.01)
-    assert c.dirty && c.camera.view.zoom < 0.45
-    provide { LabelText } { draw_chart(mut c) }
-    assert !c.camera.captions.is_empty()
-    advance(mut c, 7.0)
-    provide { LabelText } { draw_chart(mut c) }
-    assert !c.dirty && !c.camera.captions.is_empty()
-}
-
-test "a link to a larger destination stops outside its outline" {
-    let v = View { w: 800, h: 400, zoom: 0.2 }
-    let g = Grouping { id: [0, 1],
-        regions: [Region { center: Point { x: -500.0 }, radius: 250.0 },
-                  Region { center: Point { x: 500.0 }, radius: 500.0 }],
-        bridges: [Bridge { a: 0, b: 1, weight: 1 }] }
-    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
-    paint_bridges(mut p, v, g, .Landmark(0))
-    assert p[4 * (v.w * 200 + 400) + 1] > 65
-    assert p[4 * (v.w * 200 + 416) + 1] == 0
-}
-
-test "small collections have an overview halo while pairs retain the quiet background" {
-    let v = View { w: 800, h: 400, zoom: 0.15 }
-    let g = Grouping { id: [0, 1],
-        regions: [Region { size: 7, center: Point { x: -1000.0 }, radius: 120.0 },
-                  Region { size: 2, center: Point { x: 1000.0 }, radius: 80.0 }] }
-    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
-    paint_bridges(mut p, v, g, .Rest)
-    assert p[4 * (v.w * 200 + 250) + 1] > 5
-    assert p[4 * (v.w * 200 + 266) + 1] > 45
-    assert p[4 * (v.w * 200 + 550) + 1] == 0
-}
-
-test "the representative title leaves a direct route between a leaf and a second hub" {
+test "a hub title leaves a direct route between a leaf and a second hub" {
     let c = shared_hubs()
-    let a = Active { browsing: 0, hover: 5 }
+    let a = Active { hover: 5 }
     let v = View { w: 864, h: 432, zoom: 1.0 }
     let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
     pos[0] = Point {}
@@ -661,7 +537,7 @@ test "the hovered title keeps the arrows of neighbors outside the frame visible"
 test "dense direct routes leave space for the five reference labels" {
     let c = shared_hubs()
     c.g.edges.push(Edge { a: 5, b: 241 })
-    let a = Active { browsing: 0, hover: 5 }
+    let a = Active { hover: 5 }
     let v = View { w: 1100, h: 800, zoom: 1.0 }
     let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
     pos[0] = Point {}
@@ -701,49 +577,11 @@ test "the shifted hover anchor still clears a hub beside the left edge" {
     assert title_ink(p, v, 2, 34, width, 34) > 40
 }
 
-test "nearby reference names stay anchored when the same hubs light up on hover" {
-    let c = shared_hubs()
-    let v = View { w: 1100, h: 800, zoom: 1.0 }
-    let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
-    pos[0] = Point {}
-    pos[1] = Point { x: -25.0, y: -93.0 }
-    pos[2] = Point { x: -77.0, y: -20.0 }
-    pos[3] = Point { x: -54.0, y: 58.0 }
-    pos[4] = Point { x: 27.0, y: 74.0 }
-    pos[5] = Point { x: 173.0, y: 146.0 }
-    c.g.names[0] = "Stellar winds"
-    c.g.names[4] = "Hydrogen fusion"
-    let a = Active { browsing: 0 }
-    let rest = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
-    a.hover = 5
-    let direct = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
-    assert title_ink(rest, v, 290, 230, 500, 298) > 400
-    for y in 230..528 {
-        for x in 290..790 {
-            let at = 4 * (y * v.w + x) + 3
-            assert rest[at] == direct[at]
-        }
-    }
-}
-
-test "the group hint can shift toward the edge without losing its pointer" {
-    let v = View { w: 864, h: 432, zoom: 0.2 }
-    let item = LabelCandidate { pinned: true, x: 160, y: 180, cluster: 35 }
-    let avoid = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2 }
-    let taken: Vec<LabelRect> = [LabelRect { x: 248, y: 70, w: 110, h: 234 }]
-    let size = LabelRect { w: 222, h: 50 }
-    let caption = region_caption(item, size, v, taken, avoid)
-    assert caption.is_some()
-    if caption is .Some(c) {
-        assert c.rect.x <= item.x && c.rect.x + c.rect.w >= item.x
-        assert c.stem.x == item.x
-    }
-}
-
 test "reference captions respect sources omitted from the title grid" {
     let c = shared_hubs()
     let v = View { w: 1100, h: 800, zoom: 1.0 }
     let pos = Vec.filled(c.g.names.len(), Point { x: 1200.0 })
+    pos[8] = Point { x: 150.0, y: -250.0 }
     pos[0] = Point {}
     pos[1] = Point { x: -200.0, y: -100.0 }
     pos[2] = Point { x: 200.0, y: 100.0 }
@@ -751,26 +589,8 @@ test "reference captions respect sources omitted from the title grid" {
     pos[6] = Point { x: -275.0, y: -100.0 }
     pos[7] = Point { x: -247.0, y: -100.0 }
     for i in 5..8 { c.g.books[i] = true }
-    let a = Active { browsing: 0 }
+    let a = Active { selected: 8 }
     let p = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
     for x in [275u64, 303] { assert p[4 * (v.w * 300 + x) + 3] == 0 }
     assert title_ink(p, v, 270, 229, 160, 142) > 40
-}
-
-test "the returning map fades in its final click targets" {
-    let c = shared_at(980, 600)
-    c.camera.view.zoom *= 1.02
-    let _ = interact(mut c, "global", Input {}, 6.0)
-    advance(mut c, 6.05)
-    assert c.dirty && c.camera.view.arrival > 0.4
-    provide { LabelText } { draw_chart(mut c) }
-    let fading = c.camera.captions.clone()
-    advance(mut c, 7.0)
-    provide { LabelText } { draw_chart(mut c) }
-    let settled = c.camera.captions
-    assert !fading.is_empty() && fading.len() == settled.len()
-    for i in 0..fading.len() {
-        assert fading[i].index == settled[i].index
-        assert fading[i].rect.x == settled[i].rect.x && fading[i].rect.y == settled[i].rect.y
-    }
 }

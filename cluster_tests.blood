@@ -152,7 +152,7 @@ test "rank only anchors with room for their leader" {
     assert box_rect.y == 234
 }
 
-test "a crowded secondary title waits for hover instead of naming a different group" {
+test "a crowded secondary title waits for hover instead of naming a different note" {
     let v = View { w: 800, h: 400, zoom: 0.25 }
     let g = Catalog {
         names: Vec.filled(351, "Atlas"), books: Vec.filled(351, false),

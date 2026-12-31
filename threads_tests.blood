@@ -2,307 +2,44 @@ namespace stars
 
 priv fn threads_canvas(v: View) -> Vec<u8> { Vec.filled<u8>(v.w * v.h * 4, 0) }
 
-// One strong link whose straight course runs through a third group.
-priv fn threads_blocked() -> Grouping {
-    Grouping { regions: [
-        Region { center: Point { x: -1500.0 }, radius: 250.0 }, Region { center: Point { x: 1500.0 }, radius: 250.0 },
-        Region { center: Point { y: 40.0 }, radius: 250.0 }], bridges: [Bridge { a: 0, b: 1, weight: 5 }] }
-}
-
-test "a strong group link keeps its course when the pointer reaches a group or a note" {
-    let v = View { w: 800, h: 400, zoom: 0.2 }
-    let g = threads_blocked()
-    let preview = threads_canvas(v)
-    paint_bridges(mut preview, v, g, .Landmark(0))
-    let rest = threads_canvas(v)
-    paint_bridges(mut rest, v, g, .Rest)
-    let away = threads_canvas(v)
-    paint_bridges(mut away, v, g, .Dim)
-    for x in 170..630 {
-        let y = row_peak(preview, v, x, 60, 280)
-        assert row_peak(rest, v, x, 60, 280) == y && green_at(rest, v, x, y) > 55
-        assert row_peak(away, v, x, 60, 280) == y
-        assert green_at(away, v, x, y) < 40
-        assert green_at(rest, v, x, y) <= green_at(preview, v, x, y)
-    }
-}
-
-test "every strong group link is clear at rest while the weakest stay faint" {
-    let v = View { w: 800, h: 400, zoom: 0.2 }
-    let ends = [-700.0f64, 0.0, 700.0]
-    let regions: Vec<Region> = []
-    for y in ends { for x in [-1000.0f64, 1000.0] { regions.push(Region { center: Point { x, y }, radius: 250.0 }) } }
-    let g = Grouping { regions, bridges: [Bridge { a: 0, b: 1, weight: 29 }, Bridge { a: 2, b: 3, weight: 6 },
-                                          Bridge { a: 4, b: 5, weight: 1 }] }
-    let p = threads_canvas(v)
-    paint_bridges(mut p, v, g, .Rest)
-    assert visibility_peak(p, v, 400, 10, 1, 90) > 100
-    assert visibility_peak(p, v, 400, 150, 1, 90) > 75
-    let weak = visibility_peak(p, v, 400, 290, 1, 90)
-    assert weak > 0 && weak < 10
-}
-
-test "a pair of links on the shortlist stays well behind the strongest connection" {
-    let v = View { w: 800, h: 400, zoom: 0.2 }
-    let g = Grouping { regions: [
-        Region { center: Point { x: -1000.0, y: -500.0 }, radius: 250.0 }, Region { center: Point { x: 1000.0, y: -500.0 }, radius: 250.0 },
-        Region { center: Point { x: -1000.0, y: 500.0 }, radius: 250.0 }, Region { center: Point { x: 1000.0, y: 500.0 }, radius: 250.0 }],
-        bridges: [Bridge { a: 0, b: 1, weight: 29 }, Bridge { a: 2, b: 3, weight: 2 }] }
-    let p = threads_canvas(v)
-    paint_bridges(mut p, v, g, .Rest)
-    let strong = visibility_peak(p, v, 400, 60, 1, 80).to_u64()
-    let pair = visibility_peak(p, v, 400, 280, 1, 80).to_u64()
-    assert pair > 10 && pair * 2 < strong
-}
-
-// Twenty-five separate links, one more than the shortlist holds. A column
-// through a flat stroke adds up to its opacity wherever its pixels fall.
-priv fn threads_ladder(last: u64, radius: f64, half: f64, column: u64) -> Vec<u64> {
-    let v = View { w: 800, h: 1040, zoom: 0.2 }
-    let regions = Vec.from_fn(50) { i => Region { radius,
-        center: Point { x: if i % 2 == 0 { -half } else { half }, y: (i / 2).to_f64() * 200.0 - 2500.0 } } }
-    let bridges = Vec.from_fn(25) { i => Bridge { a: 2 * i, b: 2 * i + 1, weight: if i == 24 { last } else { 65 } } }
-    let p = threads_canvas(v)
-    paint_bridges(mut p, v, Grouping { regions, bridges }, .Rest)
-    Vec.from_fn(25) { i =>
-        let sum = 0u64
-        for y in (20 + 40 * i)..(60 + 40 * i) { sum += green_at(p, v, column, y).to_u64() }
-        sum
-    }
-}
-
-test "the end of the shortlist never makes a weaker or equal link look stronger" {
-    let weaker = threads_ladder(64, 80.0, 1000.0, 400)
-    let tied = threads_ladder(65, 80.0, 1000.0, 400)
-    assert weaker[0] > 80 && weaker[23] + 3 > weaker[24] && weaker[24] > 80
-    assert tied[23] <= tied[24] + 3 && tied[24] <= tied[23] + 3
-}
-
-test "links between close groups are as even as long ones at the end of the shortlist" {
-    // Here a whole link is about twenty pixels, so its segments are under two.
-    let long = threads_ladder(65, 80.0, 1000.0, 400)
-    for column in 396..405 {
-        let weaker = threads_ladder(64, 40.0, 75.0, column)
-        let tied = threads_ladder(65, 40.0, 75.0, column)
-        assert weaker[23] + 3 > weaker[24]
-        assert tied[23] <= tied[24] + 3 && tied[24] <= tied[23] + 3
-        assert tied[23] <= long[0] + 3 && tied[23] + 3 >= long[0]
-    }
-}
-
-test "resting opacity rises with weight and stays under a preview" {
-    for strongest in [2u64, 3, 5, 29, 200] {
-        let last = 0.0
-        for weight in 1..(strongest + 1) {
-            let opacity = bridge_opacity(weight, strongest, .Rest, false)
-            assert opacity > last && opacity < bridge_opacity(weight, strongest, .Landmark(0), true)
-            last = opacity
-        }
-        assert last > 0.5
-    }
-}
-
-// Three notes of group 240 and one of group 320, far from everything else.
-priv fn threads_chart(edges: Vec<Edge>) -> Chart {
+test "individual links: swapping equal-degree backlinks moves the resting overview strokes" {
     let c = shared_hubs()
-    for e in edges { c.g.edges.push(e) }
-    c.camera.view = View { w: 800, h: 400, zoom: 0.2 }
-    c.g.groups.bridges = []
-    for area in mut c.g.groups.regions { area.center = Point { x: 9000.0 } }
-    c.positions = Vec.filled(c.g.names.len(), Point { x: 9000.0 })
-    c.positions[241] = Point { x: -1200.0 }
-    c.positions[242] = Point { x: -400.0 }
-    c.positions[250] = Point { x: 400.0 }
-    c.positions[321] = Point { x: 1200.0 }
-    c
-}
-
-// How pale each marker is beside its center. An ordinary note shows its color.
-priv fn threads_paleness(c: Chart, a: Active) -> Vec<u8> {
-    let v = c.camera.view
-    let p = visibility_paint(c, c.positions, v, a)
-    let pale: Vec<u8> = []
-    for i in 0..4 {
-        let at = 4 * (v.w * 200 + 160 * i + 161)
-        let least = p[at]
-        for k in 1..3 { least = std.num.min(least, p[at + k]) }
-        pale.push(least)
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let pos = Vec.filled(c.g.names.len(), Point { y: 9000.0 })
+    pos[241] = Point { x: -1200.0, y: -200.0 }
+    pos[242] = Point { x: -1200.0, y: 200.0 }
+    pos[321] = Point { x: 1200.0, y: -200.0 }
+    pos[322] = Point { x: 1200.0, y: 200.0 }
+    let quiet = visibility_paint(c, pos, v, Active {})
+    let n = c.g.edges.len()
+    c.g.edges.push(Edge { a: 321, b: 241 })
+    c.g.edges.push(Edge { a: 322, b: 242 })
+    let straight = visibility_paint(c, pos, v, Active {})
+    c.g.edges[n].b = 242
+    c.g.edges[n + 1].b = 241
+    let crossed = visibility_paint(c, pos, v, Active {})
+    for x in 310..490 {
+        for y in [160u64, 240] {
+            assert green_at(straight, v, x, y) > green_at(quiet, v, x, y)
+            assert green_at(crossed, v, x, y) == green_at(quiet, v, x, y)
+        }
     }
-    pale
+    assert green_at(crossed, v, 400, 200) > green_at(straight, v, 400, 200)
 }
 
-test "swapping one backlink moves the rest cue between notes of equal degree" {
-    // Each arm gives 241 and 242 one extra link, so only adjacency tells them apart.
-    let one = threads_chart([Edge { a: 321, b: 241 }, Edge { a: 243, b: 242 }])
-    let two = threads_chart([Edge { a: 321, b: 242 }, Edge { a: 243, b: 241 }])
-    let first = threads_paleness(one, Active {})
-    let second = threads_paleness(two, Active {})
-    assert one.g.edges.len() == two.g.edges.len()
-    assert first[0] > second[0] + 60 && second[1] > first[1] + 60
-    let plain = threads_paleness(threads_chart([]), Active {})
-    assert first[3] > plain[3] + 60 && second[3] > plain[3] + 60
-}
-
-test "a Library hub still covers a connector note that overlaps it" {
-    let c = threads_chart([Edge { a: 321, b: 241 }])
-    let plain = threads_chart([Edge { a: 243, b: 241 }])
+test "a Library hub covers a quiet overlapping note but leaves its trace visible" {
+    let c = paths_chart(false)
     let v = c.camera.view
-    let at = 4 * (v.w * 200 + 160)
     c.g.books[0] = true
-    plain.g.books[0] = true
-    c.positions[0] = Point { x: -1215.0 }
-    plain.positions[0] = Point { x: -1215.0 }
-    let covered = visibility_paint(c, c.positions, v, Active {})
-    let hub = visibility_paint(plain, plain.positions, v, Active {})
+    c.positions[0] = Point { x: -15.0 }
+    let at = 4 * (v.w * 300 + 550)
+    let covered = paths_paint(c, Active {})
+    let trace = paths_paint(c, Active { start: 321, selected: 240 })
+    c.positions[241] = Point { y: 4500.0 }
+    let hub = paths_paint(c, Active {})
     assert covered[at + 2].to_u64() > covered[at].to_u64() + 80
     for k in 0..3 { assert covered[at + k] == hub[at + k] }
-    c.positions[0].x = -1500.0
-    assert threads_paleness(c, Active {})[0] > 160
-}
-
-test "a citation of a Library item gives neither end the note cue" {
-    let c = threads_chart([Edge { a: 321, b: 250 }])
-    assert c.g.books[250]
-    let p = threads_paleness(c, Active {})
-    let plain = threads_paleness(threads_chart([]), Active {})
-    assert p[2] < plain[2] + 10 && p[3] < plain[3] + 10
-}
-
-test "note hover fades the cues in place" {
-    let c = threads_chart([Edge { a: 321, b: 241 }])
-    let rest = threads_paleness(c, Active {})
-    let p = threads_paleness(c, Active { hover: 5 })
-    let plain = threads_paleness(threads_chart([]), Active { hover: 5 })
-    for i in [0u64, 3] { assert p[i] > plain[i] + 15 && p[i] + 60 < rest[i] }
-    for i in [1u64, 2] { assert p[i] == plain[i] }
-}
-
-test "selection and browsing leave only their own highlights" {
-    let edges: Vec<Edge> = [Edge { a: 321, b: 241 }]
-    for a in [Active { selected: 5 }, Active { hover: 5, selected: 5 }, Active { browsing: 0 }] {
-        let c = threads_chart(edges)
-        let p = threads_paleness(c, a)
-        let plain = threads_paleness(threads_chart([]), a)
-        assert p[0] < plain[0] + 10 && p[3] < plain[3] + 10
-    }
-}
-
-test "group preview keeps only the notes linked to that group" {
-    let c = threads_chart([Edge { a: 321, b: 241 }])
-    let rest = threads_paleness(c, Active {})
-    let away = threads_paleness(c, Active { landmark: 0 })
-    let plain = threads_paleness(threads_chart([]), Active { landmark: 0 })
-    for i in 0..4 { assert away[i] < plain[i] + 10 }
-    let near = threads_paleness(c, Active { landmark: 240 })
-    assert near[0] == rest[0] && near[0] > near[1] + 60
-    assert away[1] < near[1]
-    c.g.groups.bridges = [Bridge { a: c.g.groups.id[240], b: c.g.groups.id[320], weight: 1 }]
-    for landmark in [240u64, 320] {
-        let linked = threads_paleness(c, Active { landmark })
-        assert linked[0] == rest[0] && linked[3] == rest[3]
-        assert linked[0] > linked[1] + 60
-    }
-}
-
-test "a related Library hub covers a cross-group note during preview" {
-    let c = threads_chart([Edge { a: 321, b: 241 }])
-    let v = c.camera.view
-    let a = Active { landmark: 240 }
-    let ids = c.g.groups.id
-    c.g.groups.bridges = [Bridge { a: ids[240], b: ids[0], weight: 1 }]
-    c.g.books[0] = true
-    assert threads_paleness(c, a)[0] > 160
-    c.positions[0] = Point { x: -1215.0 }
-    let covered = visibility_paint(c, c.positions, v, a)
-    c.positions[241] = Point { x: 9000.0 }
-    let hub = visibility_paint(c, c.positions, v, a)
-    let at = 4 * (v.w * 200 + 160)
-    assert covered[at + 2].to_u64() > covered[at].to_u64() + 80
-    for k in 0..3 { assert covered[at + k] == hub[at + k] }
-}
-
-// A pale core between two mint edges, on either possible legend row.
-priv fn threads_key(p: Vec<u8>, v: View) -> bool {
-    for y in [32u64, v.h - 32] {
-        for x in 4..(v.w - 4) {
-            let at = 4 * (y * v.w + x)
-            if p[at] < 235 || p[at + 1] < 235 || p[at + 2] < 235 { continue }
-            let left = at - 12
-            let right = at + 16
-            if p[left + 1] > 200 && p[left + 2] < 140 && p[right + 1] > 200 && p[right + 2] < 140 { return true }
-        }
-    }
-    false
-}
-
-test "cross-group key follows the overview cue and falls back to the compact legend" {
-    let c = threads_chart([])
-    let v = View { w: 1250, h: 400, zoom: 0.2 }
-    c.g.edges = [Edge { a: 321, b: 250 }, Edge { a: 242, b: 241 }]
-    provide { LabelText } {
-        assert !threads_key(title_pixels(c.g, c.positions, v, Active {}, project(c.g, Active {})), v)
-        c.g.edges.push(Edge { a: 321, b: 241 })
-        for a in [Active {}, Active { landmark: 240 }, Active { hover: 241 }, Active { browsing: 240 }] {
-            let p = title_pixels(c.g, c.positions, v, a, project(c.g, a))
-            assert threads_key(p, v)
-        }
-        for a in [Active { selected: 241 }, Active { hover: 241, selected: 241 }] {
-            assert !threads_key(title_pixels(c.g, c.positions, v, a, project(c.g, a)), v)
-        }
-        for width in [450u64, 600] {
-            v.w = width
-            let full = title_pixels(c.g, c.positions, v, Active {}, project(c.g, Active {}))
-            assert threads_key(full, v)
-            let a = Active { hover: 242 }
-            let hover = title_pixels(c.g, c.positions, v, a, project(c.g, a))
-            assert threads_key(hover, v)
-            for i in (16 * v.w * 4)..(48 * v.w * 4) { assert full[i] == hover[i] }
-        }
-        v.w = 434
-        let small = title_pixels(c.g, c.positions, v, Active {}, project(c.g, Active {}))
-        assert !threads_key(small, v) && title_ink(small, v, 16, 16, 418, 32) > 160
-    }
-}
-
-test "a full map shortlists the strongest links and settles ties by group order" {
-    let links = Vec.from_fn(50000) { i => Bridge { a: i, b: i + 1, weight: 1 + i % 2 } }
-    let tied = prominent_bridges(links)
-    assert tied.len() == PROMINENT_BRIDGES
-    for i in 0..tied.len() { assert tied[i].a == 2 * i + 1 && tied[i].weight == 2 }
-    links[40000].weight = 7
-    links.reverse()
-    let best = prominent_bridges(links)
-    assert best.len() == PROMINENT_BRIDGES && best[0].a == 40000
-    for i in 1..best.len() { assert best[i].a == 2 * i - 1 }
-    for link in links { if link.a > 60 { assert is_prominent(link, best) == (link.a == 40000) } }
-    assert prominent_bridges([Bridge { a: 0, b: 1, weight: 1 }]).is_empty()
-    assert !is_prominent(Bridge { a: 0, b: 1, weight: 9 }, [])
-}
-
-test "each titled group cues at most three quiet notes with different destinations" {
-    let c = shared_hubs()
-    for i in 0..30 {
-        c.g.edges.push(Edge { a: 330 + i, b: 250 + i })
-        c.g.edges.push(Edge { a: 410 + i, b: 255 + i })
-        c.g.edges.push(Edge { a: 255 + i, b: 490 + i })
-        c.g.edges.push(Edge { a: 255 + i, b: 570 + i })
-    }
-    let f = project(c.g, Active {})
-    let ids = c.g.groups.id
-    let notes = thread_notes(c.g, f.degree)
-    let count = Vec.filled<u64>(c.g.groups.regions.len(), 0)
-    for note in notes {
-        count[ids[note]] += 1
-        assert !c.g.books[note]
-        let across = false
-        for e in c.g.edges {
-            if (e.a == note || e.b == note) && ids[e.a] != ids[e.b] { across = true }
-        }
-        assert across
-    }
-    for n in count { assert n <= THREAD_NOTES }
-    assert count[ids[255]] > 1
-    for note in notes { if ids[note] == ids[255] { assert note != 240 } }
+    assert trace[at + 1] > trace[at + 2]
 }
 
 // Read the clear columns between painted marks, words and divider.
@@ -318,41 +55,38 @@ priv fn threads_spacing(p: Vec<u8>, v: View, r: LabelRect) {
         if gap >= 6 { spaces.push(gap) }
         gap = 0
     }
-    assert spaces.len() == 7
-    for i in [0u64, 2, 4] { assert spaces[i] <= 7 }
-    for i in [1u64, 3, 5, 6] { assert spaces[i] >= 14 && spaces[i] <= 16 }
+    assert spaces.len() == 5
+    for i in [0u64, 2] { assert spaces[i] <= 9 }
+    for i in [1u64, 3, 4] { assert spaces[i] >= 10 && spaces[i] <= 18 }
 }
 
-test "the cross-group key stays beside status across note hover in a tight corner" {
+test "the note key clears status, captions and routes in a tight corner" {
     let v = View { w: 1100, h: 400 }
     let status = LabelRect { x: 16, y: 352, w: 420, h: 32 }
     let caption = LabelRect { x: 510, y: 352, w: 168, h: 32 }
-    for connectors in [true, false] {
-        let p = threads_canvas(v)
-        provide { LabelText } {
-            let surface = LabelText.image(mut p, 0, 1100, 400, 4400)
-            defer LabelText.drop_surface(surface)
-            let ctx = LabelText.create(surface)
-            defer LabelText.destroy(ctx)
-            let l = label_layout(ctx)
-            defer LabelText.unref(l)
-            let strong = LabelText.font(c"Noto Sans Semi-Bold 13px")
-            defer LabelText.free(strong)
-            let normal = LabelText.font(c"Noto Sans 12px")
-            defer LabelText.free(normal)
-            let compact = LabelText.font(c"Noto Sans Semi-Bold 12px")
-            defer LabelText.free(compact)
-            let b = LabelBrush { c: ctx, l, normal, strong, compact }
-            let r = legend_draw(b, v, status, [status, caption], [], true, connectors) ?? LabelRect {}
-            assert r.y == status.y && r.x + r.w == 1084
-            assert label_clear(r, [status, caption])
-            LabelText.flush(surface)
-            assert threads_key(p, v) == connectors
-            if connectors { threads_spacing(p, v, r) }
-            assert p[4 * (368 * v.w + 1082) + 3] > 180
-            assert p[4 * (368 * v.w + 1083) + 3] == 0
-            let blocked = legend_draw(b, v, status, [status], [caption, r], true, connectors) ?? LabelRect {}
-            assert blocked.y == 16 && label_clear(blocked, [status, caption, r])
-        }
+    let p = threads_canvas(v)
+    provide { LabelText } {
+        let surface = LabelText.image(mut p, 0, 1100, 400, 4400)
+        defer LabelText.drop_surface(surface)
+        let ctx = LabelText.create(surface)
+        defer LabelText.destroy(ctx)
+        let l = label_layout(ctx)
+        defer LabelText.unref(l)
+        let strong = LabelText.font(c"Noto Sans Semi-Bold 13px")
+        defer LabelText.free(strong)
+        let normal = LabelText.font(c"Noto Sans 12px")
+        defer LabelText.free(normal)
+        let compact = LabelText.font(c"Noto Sans Semi-Bold 12px")
+        defer LabelText.free(compact)
+        let b = LabelBrush { c: ctx, l, normal, strong, compact }
+        let r = legend_draw(b, v, status, [status, caption], []) ?? LabelRect {}
+        assert r.y == status.y && r.x + r.w == 1084
+        assert label_clear(r, [status, caption])
+        LabelText.flush(surface)
+        threads_spacing(p, v, r)
+        assert p[4 * (368 * v.w + 1082) + 3] > 180
+        assert p[4 * (368 * v.w + 1083) + 3] == 0
+        let blocked = legend_draw(b, v, status, [status], [caption, r]) ?? LabelRect {}
+        assert blocked.y == 16 && label_clear(blocked, [status, caption, r])
     }
 }

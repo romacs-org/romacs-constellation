@@ -1,0 +1,250 @@
+namespace stars
+
+priv fn weave_graph(n: u64, move edges: Vec<Edge>) -> Catalog {
+    Catalog { names: Vec.filled(n, ""), books: Vec.filled(n, false), edges }
+}
+
+priv fn weave_distance(a: Point, b: Point) -> f64 {
+    ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).sqrt()
+}
+
+// The chart starts at 1.65, caps each step at 1 and cools by 0.008.
+priv fn weave_relax(g: Catalog, mut pos: Vec<Point>, pin: u64) {
+    let velocity = Vec.filled(pos.len(), Point {})
+    let heat: f64 = 1.65
+    while heat > 0.0 {
+        relax(g, mut pos, mut velocity, pin, heat.min(1.0))
+        heat -= 0.008
+    }
+}
+
+priv fn weave_settle(g: Catalog) -> Vec<Point> {
+    let pos = seed(g)
+    weave_relax(g, mut pos, NONE)
+    pos
+}
+
+priv fn weave_nearest(pos: Vec<Point>) -> Vec<f64> {
+    let nearest = Vec.filled(pos.len(), std.f64.MAX)
+    for i in 0..pos.len() {
+        for j in 0..i {
+            let d = weave_distance(pos[i], pos[j])
+            nearest[i] = nearest[i].min(d)
+            nearest[j] = nearest[j].min(d)
+        }
+    }
+    nearest
+}
+
+priv fn weave_quantile(move values: Vec<f64>, part: f64) -> f64 {
+    values.sort_by { a, b => a.cmp(b) }
+    values[((values.len() - 1).to_f64() * part).to_u64()]
+}
+
+priv fn weave_lengths(edges: Vec<Edge>, pos: Vec<Point>) -> Vec<f64> {
+    let lengths: Vec<f64> = Vec.with_capacity(edges.len())
+    for e in edges { lengths.push(weave_distance(pos[e.a], pos[e.b])) }
+    lengths
+}
+
+// Notes reference an earlier note, some reference a second one farther away.
+priv fn weave_archive(n: u64) -> Catalog {
+    let edges: Vec<Edge> = []
+    let roll: u64 = 7
+    for i in 1..n {
+        roll = (roll * 1103515245 + 12345) % 2147483648
+        let back = 1 + (roll / 65536) % std.num.min(i, 90)
+        edges.push(Edge { a: i, b: i - back })
+        if i % 9 == 0 { edges.push(Edge { a: (roll / 128) % i, b: i }) }
+    }
+    weave_graph(n, move edges)
+}
+
+test "a large archive settles with short links and readable gaps" {
+    let g = weave_archive(3600)
+    let pos = weave_settle(g)
+    let nearest = weave_nearest(pos)
+    let gap = weave_quantile(nearest.clone(), 0.5)
+    assert gap > 26.0
+    assert weave_quantile(move nearest, 0.01) > 15.0
+    assert weave_quantile(weave_lengths(g.edges, pos), 0.5) < 3.0 * gap
+}
+
+// Thirty busy notes whose neighbors also refer to each other and, now and
+// then, to a neighbor of another busy note.
+priv fn weave_hubs() -> Catalog {
+    let edges: Vec<Edge> = []
+    let roll: u64 = 11
+    for i in 0..3600 {
+        roll = (roll * 1103515245 + 12345) % 2147483648
+        let hub = i % 30
+        if i >= 30 { edges.push(Edge { a: i, b: hub }) }
+        if i % 3 == 1 { edges.push(Edge { a: i, b: hub + 30 * ((roll / 65536) % 120) }) }
+        if i % 11 == 0 {
+            let other = (hub + 1 + (roll / 128) % 3) % 30
+            edges.push(Edge { a: i, b: other + 30 * ((roll / 65536) % 120) })
+        }
+    }
+    weave_graph(3600, move edges)
+}
+
+test "crossing references do not tangle busy neighborhoods" {
+    let g = weave_hubs()
+    let pos = weave_settle(g)
+    let nearest = weave_nearest(pos)
+    let gap = weave_quantile(nearest.clone(), 0.5)
+    assert weave_quantile(move nearest, 0.01) > 15.0
+    assert weave_quantile(weave_lengths(g.edges, pos), 0.5) < 5.0 * gap
+    let hops = lens_tree(lens_links(g.edges, project(g, Active {}).degree), 0, 0)
+    let near: Vec<f64> = []
+    let far: Vec<f64> = []
+    for i in 1..3600 {
+        let steps = lens_path(hops, i).len()
+        if steps <= 2 { near.push(weave_distance(pos[i], pos[0])) }
+        if steps >= 6 { far.push(weave_distance(pos[i], pos[0])) }
+    }
+    assert near.len() > 50 && far.len() > 50
+    assert weave_quantile(move far, 0.5) > 4.0 * weave_quantile(move near, 0.5)
+}
+
+test "a busy note keeps its spokes apart" {
+    let g = weave_graph(400, Vec.from_fn(300) { i => Edge { a: i + 1, b: 0 } })
+    let pos = weave_settle(g)
+    assert weave_quantile(weave_nearest(pos), 0.0) > 15.0
+    for i in 1..301 { assert weave_distance(pos[i], pos[0]) < 700.0 }
+}
+
+test "a chain of notes stays open" {
+    let g = weave_graph(400, Vec.from_fn(59) { i => Edge { a: i, b: i + 1 } })
+    let pos = weave_settle(g)
+    let longest: f64 = 0.0
+    for length in weave_lengths(g.edges, pos) { longest = longest.max(length) }
+    assert longest < 110.0
+    assert weave_distance(pos[0], pos[59]) > 0.6 * 59.0 * 40.0
+}
+
+test "a link between two dense neighborhoods stays as readable as the rest" {
+    let edges: Vec<Edge> = [Edge { a: 5, b: 205 }]
+    for i in 0..400 {
+        let home = i / 200 * 200
+        if i != home { edges.push(Edge { a: i, b: home + (i - home - 1) / 3 }) }
+    }
+    let g = weave_graph(400, move edges)
+    let pos = weave_settle(g)
+    assert weave_distance(pos[5], pos[205]) < 260.0
+}
+
+test "unlinked notes never rearrange a linked shape" {
+    let edges = Vec.from_fn(119) { i => Edge { a: i + 1, b: i / 3 } }
+    let small = seed(weave_graph(340, edges.clone()))
+    let large = seed(weave_graph(360, move edges))
+    for i in 0..120 { assert weave_distance(small[i], large[i]) == 0.0 }
+}
+
+test "notes at more links apart sit farther apart" {
+    let g = weave_graph(1093, Vec.from_fn(1092) { i => Edge { a: i + 1, b: i / 3 } })
+    let pos = weave_settle(g)
+    let f = project(g, Active {})
+    let hops = lens_tree(lens_links(g.edges, f.degree), 1092, 0)
+    let near: f64 = 0.0
+    let far: f64 = 0.0
+    let close = 0u64
+    let distant = 0u64
+    for i in 0..1093 {
+        let steps = lens_path(hops, i).len()
+        let d = weave_distance(pos[i], pos[1092])
+        if steps <= 5 { near += d; close += 1 }
+        if steps >= 12 { far += d; distant += 1 }
+    }
+    assert close > 5 && distant > 5
+    assert far / distant.to_f64() > 2.5 * near / close.to_f64()
+}
+
+test "references shared by the same notes keep room for their markers" {
+    let edges: Vec<Edge> = []
+    for i in 5..240 {
+        for j in 0..5 { edges.push(Edge { a: i, b: j }) }
+    }
+    let pos = weave_settle(weave_graph(720, move edges))
+    for i in 0..5 {
+        for j in 0..i { assert weave_distance(pos[i], pos[j]) > 110.0 }
+    }
+}
+
+test "a loose note stays where it was dropped" {
+    let g = weave_graph(400, [])
+    let pos = weave_settle(g)
+    let x = pos[40].x + 20.0
+    pos[40].x = x
+    let velocity = Vec.filled(400, Point {})
+    let heat: f64 = 0.35
+    while heat > 0.0 {
+        relax(g, mut pos, mut velocity, NONE, heat)
+        heat -= 0.008
+    }
+    assert (pos[40].x - x).abs() < 5.0
+}
+
+// Four hubs in a row with 89 spokes each, plus the given link.
+priv fn weave_linked(extra: Edge) -> Vec<Point> {
+    let edges: Vec<Edge> = [extra]
+    for i in 0..360 {
+        let hub = i / 90 * 90
+        if i != hub { edges.push(Edge { a: i, b: hub }) }
+        else if i > 0 { edges.push(Edge { a: i, b: i - 90 }) }
+    }
+    weave_settle(weave_graph(360, move edges))
+}
+
+// Compare distances rather than places: another link may turn the whole map.
+test "one new link brings a note closer to the note it names" {
+    let linked = 0.0
+    let released = 0.0
+    for k in [14u64, 38, 62, 74] {
+        let near = weave_linked(Edge { a: k, b: 90 })
+        let far = weave_linked(Edge { a: k, b: 270 })
+        linked += weave_distance(near[k], near[90]) / weave_distance(near[0], near[90])
+        linked += weave_distance(far[k], far[270]) / weave_distance(far[0], far[270])
+        released += weave_distance(far[k], far[90]) / weave_distance(far[0], far[90])
+        released += weave_distance(near[k], near[270]) / weave_distance(near[0], near[270])
+    }
+    assert linked < 0.85 * released
+}
+
+test "a held note stays put and the woven layout repeats exactly" {
+    let g = weave_archive(700)
+    let a = seed(g)
+    let b = seed(g)
+    let held = a[40]
+    weave_relax(g, mut a, 40)
+    weave_relax(g, mut b, 40)
+    assert weave_distance(a[40], held) == 0.0
+    for i in 0..700 { assert weave_distance(a[i], b[i]) == 0.0 }
+}
+
+test "every isolated note keeps its own place" {
+    let g = weave_graph(3600, [Edge { a: 0, b: 1 }, Edge { a: 2, b: 2 }])
+    let pos = weave_settle(g)
+    assert pos.len() == 3600
+    assert weave_quantile(weave_nearest(pos), 0.0) > 20.0
+    for p in pos { assert weave_distance(p, Point {}) < 4000.0 }
+}
+
+test "a full catalog seeds and moves within bounds" {
+    for shape in 0..3 {
+        let edges = Vec.from_fn(100000) { i =>
+            let k = i % 50000
+            if shape == 0 { Edge { a: 0, b: k } }
+            else if shape == 1 { Edge { a: k, b: (k + 1) % 50000 } }
+            else { Edge { a: k % 300, b: 300 + (i * 7919) % 49700 } }
+        }
+        let g = weave_graph(50000, move edges)
+        let pos = seed(g)
+        let velocity = Vec.filled(pos.len(), Point {})
+        relax(g, mut pos, mut velocity, NONE, 1.0)
+        for i in 0..50000 {
+            assert pos[i].x.is_finite() && pos[i].y.is_finite()
+            assert weave_distance(velocity[i], Point {}) <= 12.00001
+        }
+    }
+}

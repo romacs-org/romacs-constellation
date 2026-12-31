@@ -3,7 +3,7 @@ namespace stars
 priv fn corner_title(blockers: Vec<LabelRect>, routes: Vec<LabelRect> = []) -> (LabelRect, Vec<LabelRect>, Vec<u8>) needs { LabelText } {
     let v = View { w: 320, h: 200 }
     let item = LabelCandidate { index: 0, x: 160, y: 100, backed: true }
-    let g = Catalog { names: ["Sextant"], books: [false], edges: [], groups: Grouping { id: [0] } }
+    let g = Catalog { names: ["Sextant"], books: [false], edges: [] }
     let own = label_marker(item, 8)
     let lanes = routes.clone()
     if lanes.is_empty() {

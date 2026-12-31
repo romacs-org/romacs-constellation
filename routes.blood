@@ -127,22 +127,12 @@ priv fn largest_discs(move discs: Vec<Disc>) -> Vec<Disc> {
     Vec.from_fn(ROUTE_DISCS) { i => discs[i] }
 }
 
-priv fn group_discs(regions: Vec<Region>, v: View) -> Vec<Disc> {
-    let discs: Vec<Disc> = []
-    for i in 0..regions.len() {
-        let radius = regions[i].radius * v.zoom * GROUP_RIM
-        let at = group_center(regions[i], v)
-        if radius >= 4.0 && on_screen(at, v, radius) { discs.push(Disc { id: i, at, radius: radius + 1.0 }) }
-    }
-    largest_discs(discs)
-}
-
 // Hubs, the pins and the other lit ends would each look like a stop on the way.
 priv fn direct_discs(g: Catalog, pos: Vec<Point>, v: View, f: Filter, a: Active, focus: u64) -> Vec<Disc> {
     let discs: Vec<Disc> = []
-    if focus >= pos.len() || g.groups.id.is_empty() || a.depth != 0 || f.degree[focus] > ROUTE_LINKS { return discs }
+    if focus >= pos.len() || !f.path.is_empty() || f.degree[focus] > ROUTE_LINKS { return discs }
     for i in 0..pos.len() {
-        let pinned = i == a.selected || i == a.browsing
+        let pinned = i == a.selected
         if i == focus || !f.visible[i] || !(pinned || f.nearby[i] || f.degree[i] >= 50) { continue }
         let at = screen_point(pos[i], v)
         let book = g.books[i]

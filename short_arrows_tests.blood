@@ -3,9 +3,9 @@ namespace stars
 // Pleiades at dawn and Heliacal rising at overview zoom, with a horizontal pan.
 priv fn short_link(v: View, selected: bool, reverse: bool, phase: f64, pan: f64) -> Vec<u8> {
     let a = Star { at: Point { x: 15.16547 + pan, y: 15.59050 }, radius: star_radius(2, v.zoom), degree: 2,
-                   group: 7, stage: .Quiet, active: true, selected, book: false, dim: false, path: NONE }
+                   stage: .Quiet, active: true, selected, book: false, dim: false, path: NONE }
     let b = Star { at: Point { x: 44.57558 + pan, y: 18.85564 }, radius: star_radius(3, v.zoom), degree: 3,
-                   group: 7, stage: .Endpoint, active: false, selected: false, book: false, dim: false, path: NONE }
+                   stage: .Endpoint, active: false, selected: false, book: false, dim: false, path: NONE }
     let p = Vec.filled<u8>(v.w * v.h * 4, 0)
     sky(mut p, v)
     if reverse { arrow(mut p, v, b, a, SKY, phase, false) }

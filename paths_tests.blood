@@ -13,7 +13,6 @@ priv fn paths_chart(reverse: bool) -> Chart {
     c.positions[321] = Point { x: -1650.0 }
     c.positions[242] = Point { y: -600.0 }
     c.positions[322] = Point { y: 600.0 }
-    for area in mut c.g.groups.regions { area.center.y = 4500.0 }
     c
 }
 
@@ -55,18 +54,7 @@ test "overview names the two true endpoints on their markers and no unrelated ne
     assert title_ink(q, v, 80, 230, 280, 140) > title_ink(p, v, 80, 230, 280, 140)
 }
 
-test "marker hover leaves group bridges quiet even for groups connected by other notes" {
-    let c = paths_chart(false)
-    let v = c.camera.view
-    c.g.groups.regions[c.g.groups.id[240]].center = Point { x: 1000.0, y: -850.0 }
-    c.g.groups.regions[c.g.groups.id[320]].center = Point { x: -1000.0, y: -850.0 }
-    let rest = paths_paint(c, Active {})
-    let p = paths_paint(c, c.camera.active)
-    let i = 4 * (v.w * 130 + 550) + 1
-    assert p[i] <= rest[i]
-}
-
-test "overview hover dims unlinked group mates and notes in adjacent groups" {
+test "overview hover dims unrelated notes even when they share the same neighbor" {
     let c = shared_hubs()
     let v = View { w: 800, h: 400, zoom: 0.2 }
     let at = Vec.filled(c.g.names.len(), Point { x: 4000.0, y: -4000.0 })
@@ -89,67 +77,19 @@ test "overview hover dims unlinked group mates and notes in adjacent groups" {
     }
 }
 
-test "only landmark hover promotes related group titles" {
-    let c = shared_hubs()
-    let a = Active { hover: 241 }
-    let v = View { w: 1100, h: 800, zoom: 0.2 }
-    let f = project(c.g, a)
-    let items = label_scan(c.g, c.positions, v, a, f).titles
-    let visible = 0u64
-    for item in items {
-        if item.landmark && !item.dim { visible += 1 }
-    }
-    assert f.degree[241] == 1
-    assert visible == 0
-    a.hover = NONE
-    a.landmark = 240
-    let preview = project(c.g, a)
-    assert linked_groups(preview) == "2 linked groups"
-    for item in label_scan(c.g, c.positions, v, a, preview).titles {
-        if item.landmark && !item.dim { visible += 1 }
-    }
-    assert visible == 3
-}
-
-test "the overview places the hovered note title outside its cluster when space allows" {
+test "the overview leaves the hovered marker clear and reports its own links" {
     let c = shared_hubs()
     let g = c.g
     let a = Active { hover: 241 }
     let f = project(g, a)
-    let group = g.groups.regions[g.groups.id[a.hover]]
-    let v = View { w: 1100, h: 800, center: group.center, zoom: 0.25 }
-    let pos = Vec.filled(g.names.len(), Point { x: group.center.x + 4500.0 })
-    pos[241] = group.center
+    let v = View { w: 1100, h: 800, zoom: 0.25 }
+    let pos = Vec.filled(g.names.len(), Point { x: 4500.0 })
+    pos[241] = Point {}
     let pixels = provide { LabelText } { title_pixels(g, pos, v, a, f) }
-    assert title_ink(pixels, v, 500, 350, 100, 100) == 0
+    assert title_ink(pixels, v, 544, 394, 12, 12) == 0
     assert title_ink(pixels, v, 384, 220, 332, 360) > 60
     let text = marker_status(g, a, f, true).text
     assert text.contains("System 241") && text.contains("1 link") && !text.contains("group")
-}
-
-test "preview bridges end at group rims so they cannot be mistaken for note links" {
-    let v = View { w: 800, h: 400, zoom: 0.2 }
-    let g = Grouping { id: [0, 1], regions: [Region { center: Point { x: -1000.0 }, radius: 250.0 },
-                                             Region { center: Point { x: 1000.0 }, radius: 250.0 }],
-                       bridges: [Bridge { a: 0, b: 1, weight: 1 }] }
-    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
-    paint_bridges(mut p, v, g, .Landmark(0))
-    assert p[4 * (v.w * 200 + 400) + 1] > 50
-    assert p[4 * (v.w * 200 + 568) + 1] == 0
-}
-
-test "group previews outline destinations but not a group crossed on the way" {
-    let v = View { w: 800, h: 400, zoom: 0.2 }
-    let g = Grouping { id: [0, 1, 2],
-        regions: [Region { center: Point { x: -1000.0 }, radius: 250.0 },
-                  Region { center: Point { x: 1000.0 }, radius: 250.0 }, Region { radius: 250.0 }],
-        bridges: [Bridge { a: 0, b: 1, weight: 1 }] }
-    for hovered in [0u64, 1] {
-        let p = Vec.filled<u8>(v.w * v.h * 4, 0)
-        paint_bridges(mut p, v, g, .Landmark(hovered))
-        for x in [200u64, 600] { assert p[4 * (v.w * 155 + x) + 1] > 60 }
-        assert p[4 * (v.w * 155 + 400) + 1] == 0
-    }
 }
 
 test "hover and selection both show the individual note link" {
@@ -161,15 +101,12 @@ test "hover and selection both show the individual note link" {
     at[241].y = 120.0
     at[0].x = 500.0
     at[0].y = 120.0
-    for area in mut c.g.groups.regions { area.center.y = 2400.0 }
-    c.g.groups.regions[c.g.groups.id[240]].center = Point { x: -500.0 }
-    c.g.groups.regions[c.g.groups.id[0]].center = Point { x: 500.0 }
     let p = Vec.filled<u8>(v.w * v.h * 4, 0)
     let target = 4 * (v.w * 224 + 400) + 1
     let a = Active { hover: 241 }
     paint(mut p, c.g, at, v, a, project(c.g, a), 0.0)
     assert p[target] > 140
-    a.selected = 241
+    a = Active { selected: 241 }
     paint(mut p, c.g, at, v, a, project(c.g, a), 0.0)
     assert p[target] > 140
 }
@@ -179,7 +116,6 @@ test "overview hover shows a title and its own counts next to the pointer" {
     let v = View { w: 1100, h: 800, zoom: 0.2 }
     let a = Active { hover: 241 }
     let pos = Vec.filled(c.g.names.len(), Point { x: 4200.0 })
-    c.g.groups.regions[c.g.groups.id[241]].center = Point {}
     pos[241] = Point {}
     let p = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
     let rows = 0u64
@@ -193,10 +129,9 @@ test "a two row overview hint leaves the footer free of duplicate link counts" {
     let c = shared_hubs()
     let a = Active { hover: 241 }
     let f = project(c.g, a)
-    let group = c.g.groups.regions[c.g.groups.id[241]]
-    let v = View { w: 1100, h: 800, center: group.center, zoom: 0.25 }
-    let pos = Vec.filled(c.g.names.len(), Point { x: group.center.x + 4500.0 })
-    pos[241] = group.center
+    let v = View { w: 1100, h: 800, zoom: 0.25 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 4500.0 })
+    pos[241] = Point {}
     let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
     assert title_ink(p, v, 16, 752, 240, 32) > 60
     assert title_ink(p, v, 380, 752, 190, 32) == 0
@@ -206,62 +141,27 @@ test "the compact paused footer leaves counts in the overview card" {
     let c = shared_hubs()
     let a = Active { hover: 241, paused: true }
     let f = project(c.g, a)
-    let group = c.g.groups.regions[c.g.groups.id[241]]
-    let v = View { w: 360, h: 240, center: group.center, zoom: 0.44 }
-    let pos = Vec.filled(c.g.names.len(), Point { x: group.center.x + 4500.0 })
-    pos[241] = group.center
+    let v = View { w: 360, h: 240, zoom: 0.44 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 4500.0 })
+    pos[241] = Point {}
     let p = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
     assert title_ink(p, v, 16, 192, 152, 32) > 40
     assert title_ink(p, v, 196, 192, 84, 32) == 0
 }
 
-test "the overview card fits in a vertical corridor beside a larger group" {
+test "the overview card fits in a vertical corridor beside a larger marker" {
     let v = View { w: 600, h: 400, zoom: 0.2 }
     let item = LabelCandidate { pinned: true, x: 301, y: 198, cluster: 14 }
     let avoid = LabelObstacles { markers: [], groups: [LabelRect { x: 182, y: 40, w: 116, h: 116 }],
                                  occupied: [], inset: 2 }
     let taken: Vec<LabelRect> = [LabelRect { x: 0, y: 0, w: 296, h: 400 },
         LabelRect { x: 308, y: 158, w: 280, h: 200 }, LabelRect { x: 476, y: 0, w: 124, h: 200 }]
-    let choice = region_caption(item, LabelRect { w: 150, h: 50 }, v, taken, avoid)
+    let choice = fit_caption(item, LabelRect { w: 150, h: 50 }, v, taken, avoid, item.cluster)
     assert choice.is_some()
     if choice is .Some(c) {
         assert c.rect.x >= 296 && c.rect.y + c.rect.h <= 158
         assert label_clear(stem_bounds(c.stem), taken)
     }
-}
-
-test "the same landmark stays clickable through marker and caption hover" {
-    let c = shared_hubs()
-    c.camera.view = View { w: 1100, h: 800, zoom: 0.20 }
-    c.camera.camera = .Fixed
-    c.camera.active.paused = true
-    provide { LabelText } { draw_chart(mut c) }
-    let rest = c.camera.captions.clone()
-    assert !rest.is_empty()
-    let node = map_input(c, 241)
-    let _ = interact(mut c, "move", node, 4.0)
-    advance(mut c, 4.0)
-    assert c.camera.active.hover == 241 && c.lens.related.is_empty()
-    provide { LabelText } { draw_chart(mut c) }
-    assert c.camera.captions.len() == rest.len()
-    let r = rest[0].rect
-    let p = Input { x: (r.x + r.w/2).to_f64() / 1100.0, y: (r.y + r.h/2).to_f64() / 800.0 }
-    let _ = interact(mut c, "move", p, 4.1)
-    advance(mut c, 4.1)
-    assert c.camera.active.hover == NONE && c.camera.active.landmark == rest[0].index
-    assert group_preview(c.lens, c.camera.active, c.camera.view)
-    provide { LabelText } { draw_chart(mut c) }
-    assert c.camera.captions.len() == rest.len()
-    for i in 0..rest.len() {
-        let hit = c.camera.captions[i]
-        assert hit.index == rest[i].index
-        assert hit.rect.x == rest[i].rect.x && hit.rect.y == rest[i].rect.y
-    }
-    let _ = interact(mut c, "down", p, 4.2)
-    let _ = interact(mut c, "up", p, 4.3)
-    advance(mut c, 5.3)
-    assert c.camera.active.landmark == NONE && c.camera.active.browsing == rest[0].index
-    assert c.camera.active.selected == NONE && c.lens.related.is_empty()
 }
 
 test "short overview links have distinct directional titles even without a visible arrowhead" {
@@ -288,7 +188,7 @@ test "compact paused note and Library counts follow the hover even with another 
     let a = Active { selected: 240, hover: 241, paused: true }
     let f = project(c.g, a)
     assert marker_status(c.g, a, f, false).text == "Note / 2 links · 1 in · 1 out / Paused"
-    assert f.nearby[321] && !f.nearby[242] && f.related.is_empty()
+    assert f.nearby[321] && !f.nearby[242]
     assert !project(c.g, Active { selected: 240 }).nearby[321]
     c.g.books[241] = true
     assert marker_status(c.g, a, f, false).text.starts_with("Library")
@@ -306,10 +206,69 @@ test "overview hover preserves the selected path and its violet strokes" {
     let c = paths_chart(false)
     let a = Active { start: 321, selected: 240, hover: 241, paused: true }
     let f = project(c.g, a)
-    assert f.path == [321, 241, 240] && f.related.is_empty()
+    assert f.path == [321, 241, 240] && f.directions.is_empty()
     assert label_scan(c.g, c.positions, c.camera.view, a, f).endpoints.is_empty()
     assert scope_text(c.g, a, f).contains("Trace / 2 links")
     let p = paths_paint(c, a)
     let i = 4 * (c.camera.view.w * 300 + 370)
     assert p[i] > 200 && p[i+2] > p[i+1]
+}
+
+priv fn game_history() -> Catalog {
+    Catalog { names: ["Game", "Strategy", "Campaign", "Map", "History"], books: Vec.filled(5, false),
+              edges: [Edge { a: 0, b: 1 }, Edge { a: 1, b: 2 }, Edge { a: 2, b: 4 },
+                      Edge { a: 0, b: 3 }, Edge { a: 4, b: 3 }] }
+}
+
+test "individual links: one hop limits visibility without hiding the shortest trace" {
+    let g = game_history()
+    let a = Active { selected: 4, start: 0, depth: 1 }
+    let f = project(g, a)
+    assert f.visible == [false, false, true, true, true]
+    assert f.path == [0, 3, 4]
+    assert f.directions.is_empty()
+    a.depth = 0
+    assert project(g, a).path == f.path
+}
+
+test "individual links: a small map offers both direction captions in full and local views" {
+    let g = game_history()
+    let pos: Vec<Point> = [Point { y: -200.0 }, Point { y: 200.0 }, Point { x: -250.0 }, Point { x: 250.0 }, Point {}]
+    for depth in [0u64, 1] {
+        let a = Active { selected: 4, depth }
+        let f = project(g, a)
+        assert f.directions.len() == g.names.len()
+        assert f.directions[2] is .Incoming && f.directions[3] is .Outgoing
+        assert !f.nearby[0] && f.directions[0] is .None
+        let c = Chart { g: g.clone(), positions: pos.clone(), camera: Controls { view: View {}, active: a }, lens: f }
+        provide { LabelText } { draw_chart(mut c) }
+        assert c.camera.links.len() == 2
+        let _ = link_input(c, 2)
+        let _ = link_input(c, 3)
+    }
+}
+
+test "a possible link shows the two real steps without drawing a shortcut" {
+    let g = game_history()
+    g.books[2] = true
+    let target = discover(g, 0, true, 0)
+    assert target == 4
+    let a = Active { selected: target, start: 0, gap: true, paused: true }
+    let f = project(g, a)
+    assert f.path == [0, 3, 4] && !f.nearby[0]
+    let v = View { w: 800, h: 600 }
+    let pos: Vec<Point> = [Point { x: -250.0 }, Point { x: -250.0, y: 200.0 },
+                           Point { x: 250.0, y: 200.0 }, Point { y: -180.0 }, Point { x: 250.0 }]
+    let p = threads_canvas(v)
+    let background = threads_canvas(v)
+    sky(mut background, v)
+    paint(mut p, g, pos, v, a, f, 0.0)
+    for x in [275u64, 525] {
+        let i = 4 * (v.w * 210 + x)
+        assert p[i] > 200 && p[i] > p[i + 1]
+    }
+    for x in 200..600 {
+        let i = 4 * (v.w * 300 + x)
+        for channel in 0..3 { assert p[i + channel] == background[i + channel] }
+    }
 }

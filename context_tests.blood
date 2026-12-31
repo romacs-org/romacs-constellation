@@ -1,58 +1,20 @@
 namespace stars
 
-test "a fixed landmark stem meets the settled rim when the members move inward" {
-    let c = shared_hubs()
-    let area = c.g.groups.regions[c.g.groups.id[240]]
-    let v = View { w: 800, h: 600, center: area.center, zoom: 0.3 }
-    let pos = Vec.filled(c.g.names.len(), Point { x: area.center.x + 4500.0 })
-    pos[240] = area.center
-    pos[241] = Point { x: area.center.x + 80.0, y: area.center.y }
-    pos[242] = Point { x: area.center.x - 80.0, y: area.center.y }
-    let a = Active { landmark: 240 }
-    let f = project(c.g, a)
-    let settled = settled_regions(c.g, pos, f.degree, v.zoom)[c.g.groups.id[240]]
-    let rim = (settled.radius * GROUP_RIM * v.zoom).round().to_u64()
-    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
-    let rest = provide { LabelText } { labels(mut p, c.g, pos, v, Active {}, c.lens) }
-    p = Vec.filled(v.w * v.h * 4, 0)
-    let hover = provide { LabelText } { labels(mut p, c.g, pos, v, a, f) }
-    assert rest.landmarks.len() == 1 && hover.landmarks.len() == 1
-    let r = rest.landmarks[0].rect
-    let h = hover.landmarks[0].rect
-    assert r.x == h.x && r.y == h.y && r.w == h.w && r.h == h.h
-    assert p[4 * ((300 - rim - 1) * v.w + 400) + 3] > 0
-    assert p[4 * ((300 - rim + 2) * v.w + 400) + 3] == 0
-}
-
-test "only the marker and direct neighbor groups retain stronger titles" {
-    let c = shared_hubs()
-    c.g.edges.push(Edge { a: 321, b: 241 })
-    let v = View { w: 1100, h: 800, zoom: 0.2 }
+test "only immediate neighbors of the hovered or selected note get clickable titles" {
+    let c = paths_chart(false)
+    c.positions[320] = Point { x: -1450.0, y: -875.0 }
     for a in [Active { hover: 241 }, Active { selected: 241 }] {
-        let f = project(c.g, a)
-        assert !group_preview(f, a, v)
-        let strong = 0u64
-        let quiet = 0u64
-        for item in label_scan(c.g, c.positions, v, a, f).titles {
-            if !item.landmark { continue }
-            assert item.dim
-            let id = c.g.groups.id[item.index]
-            if id == c.g.groups.id[241] || id == c.g.groups.id[321] {
-                assert item.opacity == 1.0
-                strong += 1
-            } else {
-                assert item.opacity < 1.0
-                quiet += 1
-            }
-        }
-        assert strong == 2 && quiet > 0
+        let hits = provide { LabelText } { target_map(c, a) }
+        assert hits.len() == 2
+        assert hits[0].index == 240 && hits[1].index == 321
+        for hit in hits { assert hit.source == 241 }
     }
 }
 
 test "a hub name leaves the diagonal to another direct endpoint clear" {
     let c = shared_hubs()
     c.g.edges.push(Edge { a: 5, b: 6 })
-    let a = Active { browsing: 0, hover: 5 }
+    let a = Active { hover: 5 }
     let v = View { w: 1372, h: 845, zoom: 1.0 }
     let pos = Vec.filled(c.g.names.len(), Point { x: 2000.0 })
     for (i, x, y) in [(0u64, 695.0f64, 411.0f64), (1, 822.0, 394.0), (2, 664.0, 481.0),
@@ -90,7 +52,7 @@ test "a reciprocal Library caption distinguishes the direction within its hit bo
     assert mint > 20 && amber > 20
 }
 
-test "a backlink adds degree without moving the five reference titles on hover" {
+test "a backlink adds degree without duplicating any of five reference titles" {
     let c = shared_hubs()
     c.g.edges.push(Edge { a: 0, b: 5 })
     c.g.names[0] = "Stellar winds"
@@ -101,17 +63,20 @@ test "a backlink adds degree without moving the five reference titles on hover" 
                       (3, -54.0, 58.0), (4, 27.0, 74.0), (5, 173.0, 146.0)] {
         pos[i] = Point { x, y }
     }
-    let a = Active { browsing: 0 }
-    let rest = provide { LabelText } { title_pixels(c.g, pos, v, a, project(c.g, a)) }
-    a.hover = 5
+    let a = Active { hover: 5 }
     let f = project(c.g, a)
     assert f.degree[5] == 6 && f.directions[0] is .Both
-    let hover = provide { LabelText } { title_pixels(c.g, pos, v, a, f) }
-    assert title_ink(rest, v, 290, 230, 500, 298) > 400
-    for y in 230..528 {
-        for x in 290..790 {
-            let at = 4 * (y * v.w + x) + 3
-            assert rest[at] == hover[at]
+    c.camera.view = v
+    c.positions = move pos
+    let hits = provide { LabelText } { target_map(c, a) }
+    assert hits.len() == 5
+    let seen = Vec.filled(5, false)
+    for hit in hits {
+        assert hit.source == 5 && hit.index < 5
+        assert !seen[hit.index]
+        seen[hit.index] = true
+        for other in hits {
+            if hit.index != other.index { assert label_clear(hit.rect, [other.rect]) }
         }
     }
 }

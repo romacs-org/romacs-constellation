@@ -1,18 +1,5 @@
 namespace stars
 
-@derive(Copy)
-priv struct SeedGroup {
-    root: u64,
-    size: u64 = 1,
-    hub: bool = false,
-}
-
-priv fn seed_root(groups: Vec<SeedGroup>, i: u64) -> u64 {
-    let r = i
-    while groups[r].root != r { r = groups[r].root }
-    r
-}
-
 priv fn layout_degree(edges: Vec<Edge>, n: u64) -> Vec<f64> {
     let mass = Vec.filled<f64>(n, 0.0)
     for edge in edges {
@@ -23,145 +10,312 @@ priv fn layout_degree(edges: Vec<Edge>, n: u64) -> Vec<f64> {
     mass
 }
 
-priv const HUB_SPOKES: u64 = 4
-
-// Count direct choices before following chains through a larger neighbor.
-priv fn protect_hubs(mut groups: Vec<SeedGroup>) {
-    let spokes = Vec.filled<u64>(groups.len(), 0)
-    for i in 0..groups.len() {
-        let parent = groups[i].root
-        if parent != i { spokes[parent] += 1 }
+priv fn descending(values: Vec<f64>) -> Vec<u64> {
+    let order = Vec.from_fn(values.len()) { i => i }
+    order.sort_by { a, b =>
+        if values[a] == values[b] { a.cmp(b) } else { values[b].cmp(values[a]) }
     }
-    for i in 0..groups.len() {
-        if spokes[i] >= HUB_SPOKES {
-            groups[i].root = i
-            groups[i].hub = true
-        }
-    }
+    order
 }
 
-priv fn seed_spokes(g: Catalog) -> Vec<SeedGroup> {
-    let degree = layout_degree(g.edges, g.names.len())
-    let groups: Vec<SeedGroup> = Vec.with_capacity(degree.len())
-    for i in 0..degree.len() { groups.push(SeedGroup { root: i }) }
-    for edge in g.edges {
-        let a = edge.a
-        let b = edge.b
-        if degree[b] > 2.0 * degree[a] && degree[b] > degree[groups[a].root] {
-            groups[a].root = b
-        }
-        if degree[a] > 2.0 * degree[b] && degree[a] > degree[groups[b].root] {
-            groups[b].root = a
-        }
+priv fn link_rows(edges: Vec<Edge>, n: u64) -> LensLinks {
+    let degree = Vec.filled<u64>(n, 0)
+    for e in edges {
+        degree[e.a] += 1
+        degree[e.b] += 1
     }
-    protect_hubs(mut groups)
-    for i in 0..degree.len() {
-        let r = seed_root(groups, i)
-        if r != i {
-            groups[i].root = r
-            groups[r].size += 1
-            if groups[r].size > HUB_SPOKES { groups[r].hub = true }
-        }
-    }
-    groups
+    lens_links(edges, degree)
 }
 
-// Grow small neighborhoods first so one early bridge cannot absorb a whole region.
-priv fn seed_groups(g: Catalog) -> Vec<SeedGroup> {
-    let groups = seed_spokes(g)
-    let limit: u64 = 2
-    while limit <= 128 {
-        for edge in g.edges {
-            let a = seed_root(groups, edge.a)
-            let b = seed_root(groups, edge.b)
-            if a == b || groups[a].size + groups[b].size > limit { continue }
-            if groups[a].hub && groups[b].hub { continue }
-            if groups[a].size < groups[b].size {
-                let t = a
-                a = b
-                b = t
+// Parents precede children in the order, and each tree is contiguous.
+priv struct Tree {
+    order: Vec<u64>,
+    parent: Vec<u64>,
+}
+
+// Start from the busiest note, so each note hangs off a shortest path to it.
+priv fn grow_trees(links: LensLinks, mass: Vec<f64>) -> Tree {
+    let parent = Vec.filled(mass.len(), NONE)
+    let order: Vec<u64> = Vec.with_capacity(mass.len())
+    let head: u64 = 0
+    for root in descending(mass) {
+        if parent[root] != NONE { continue }
+        parent[root] = root
+        order.push(root)
+        while head < order.len() {
+            let i = order[head]
+            head += 1
+            for j in links.offsets[i]..links.offsets[i + 1] {
+                let child = links.targets[j]
+                if parent[child] != NONE { continue }
+                parent[child] = i
+                order.push(child)
             }
-            groups[a].hub = groups[a].hub || groups[b].hub
-            groups[a].size += groups[b].size
-            groups[b].root = a
         }
-        limit *= 2
     }
-    groups
+    Tree { order, parent }
 }
+
+@derive(Copy)
+priv struct Branch {
+    children: u64 = 0,
+    leaves: u64 = 0,
+    // Tips reached through children that have links of their own.
+    tips: f64 = 0.0,
+    turn: f64 = 0.0,
+    width: f64 = 6.28318530718,
+}
+
+priv fn measure_branches(tree: Tree) -> Vec<Branch> {
+    let n = tree.order.len()
+    let branches = Vec.filled(n, Branch {})
+    for k in 0..n {
+        let i = tree.order[n - 1 - k]
+        let p = tree.parent[i]
+        if p == i { continue }
+        branches[p].children += 1
+        if branches[i].children == 0 { branches[p].leaves += 1 }
+        else { branches[p].tips += branch_share(branches[i]) }
+    }
+    branches
+}
+
+priv fn branch_share(b: Branch) -> f64 { b.tips + b.leaves.to_f64() }
 
 priv fn spiral_offset(radius: f64, ordinal: u64) -> Point {
     let angle = ordinal.to_f64() * 2.399963229728653
     Point { x: radius * std.f64.cos(angle), y: radius * std.f64.sin(angle) }
 }
 
-// Allocate area by membership, with isolated nodes around the outskirts.
-priv fn seed_centers(groups: Vec<SeedGroup>) -> Vec<Point> {
-    let roots: Vec<u64> = []
-    for i in 0..groups.len() {
-        if groups[i].root == i { roots.push(i) }
-    }
-    roots.sort_by { a, b =>
-        if groups[a].size == groups[b].size { a.cmp(b) } else { groups[b].size.cmp(groups[a].size) }
-    }
-    let centers = Vec.filled(groups.len(), Point {})
-    let area: u64 = 0
-    let angle = 0.0
-    for i in 0..roots.len() {
-        let r = roots[i]
-        let radius = 36.0 * std.f64.sqrt(area.to_f64())
-        centers[r] = Point { x: radius * std.f64.cos(angle), y: radius * std.f64.sin(angle) }
-        if i == 0 { area += groups[r].size }
-        angle += 1.77 * std.f64.sqrt(groups[r].size.to_f64() / (area + groups[r].size).to_f64())
-        area += groups[r].size
-    }
-    centers
+priv const LEAF_PITCH: f64 = 20.0
+priv const BRANCH_GAP: f64 = 30.0
+// A few loose ends continue the branch. More of them surround their note.
+priv const FEW_LEAVES: u64 = 3
+
+priv fn leaf_room(b: Branch) -> f64 {
+    if b.leaves <= FEW_LEAVES { return 0.0 }
+    LEAF_PITCH * (b.leaves + 1).to_f64().sqrt()
 }
 
-priv const GATHER_PASSES: u64 = 3
-
-// Packed notes cannot travel far, so start each one between its own slot and
-// its neighbors in the group. A busy neighbor says little about where a note
-// belongs. Without that discount every spoke would start on top of its hub.
-priv fn gather_neighbors(g: Catalog, slots: Vec<Point>) -> Vec<Point> {
-    let ids = g.groups.id
-    let mass = layout_degree(g.edges, slots.len())
-    let pos = slots.clone()
-    for _ in 0..GATHER_PASSES {
-        let sum = slots.clone()
-        let total = Vec.filled<f64>(slots.len(), 1.0)
-        for e in g.edges {
-            if e.a == e.b || ids[e.a] != ids[e.b] { continue }
-            for (i, j) in [(e.a, e.b), (e.b, e.a)] {
-                sum[i].x += pos[j].x / mass[j]
-                sum[i].y += pos[j].y / mass[j]
-                total[i] += 1.0 / mass[j]
-            }
+// Each branch keeps a direction as wide as its share of the tips, so drawn
+// links never cross. Only the real links decide where a branch goes.
+priv fn draw_trees(tree: Tree) -> Vec<Point> {
+    let branches = measure_branches(tree)
+    let pos = Vec.filled(tree.order.len(), Point {})
+    let placed = Vec.filled<u64>(pos.len(), 0)
+    for i in tree.order {
+        let p = tree.parent[i]
+        if p == i { continue }
+        let b = branches[p]
+        let leaf = branches[i].children == 0
+        let offset = Point {}
+        if leaf && b.leaves > FEW_LEAVES {
+            placed[p] += 1
+            offset = spiral_offset(LEAF_PITCH * (placed[p] + 1).to_f64().sqrt(), placed[p] + p)
+        } else {
+            let total = b.tips + if b.leaves > FEW_LEAVES { 0.0 } else { b.leaves.to_f64() }
+            let width = b.width * if leaf { 1.0 } else { branch_share(branches[i]) } / total
+            let angle = b.turn + width / 2.0
+            let reach = BRANCH_GAP + leaf_room(b) + leaf_room(branches[i])
+            offset = Point { x: reach * angle.cos(), y: reach * angle.sin() }
+            branches[i].turn = b.turn
+            branches[i].width = width
+            branches[p].turn += width
         }
-        for i in 0..pos.len() {
-            if g.groups.regions[ids[i]].leader == i { continue }
-            pos[i] = Point { x: sum[i].x / total[i], y: sum[i].y / total[i] }
-        }
+        pos[i] = Point { x: pos[p].x + offset.x, y: pos[p].y + offset.y }
     }
     pos
 }
 
-pub fn seed(g: Catalog) -> Vec<Point> {
-    if !g.groups.id.is_empty() { return gather_neighbors(g, region_seed(g.groups)) }
-    let groups = seed_groups(g)
-    let centers = seed_centers(groups)
-    let count = Vec.filled<u64>(groups.len(), 0)
-    let pos: Vec<Point> = Vec.with_capacity(groups.len())
-    for i in 0..groups.len() {
-        let r = seed_root(groups, i)
-        if i == r {
-            pos.push(centers[r])
-            continue
-        }
-        count[r] += 1
-        let offset = spiral_offset(25.0 * std.f64.sqrt(count[r].to_f64()), count[r] + r)
-        pos.push(Point { x: centers[r].x + offset.x, y: centers[r].y + offset.y })
+// Two loose notes start just out of reach, so a dropped one stays there.
+priv const LOOSE_ROOM: f64 = 44.0
+
+@derive(Copy)
+priv struct Drawing { begin: u64, end: u64, center: Point, radius: f64 }
+
+priv fn measure_drawing(order: Vec<u64>, pos: Vec<Point>, begin: u64, end: u64) -> Drawing {
+    let lo = pos[order[begin]]
+    let hi = lo
+    for k in begin..end {
+        let p = pos[order[k]]
+        lo = Point { x: lo.x.min(p.x), y: lo.y.min(p.y) }
+        hi = Point { x: hi.x.max(p.x), y: hi.y.max(p.y) }
     }
+    let center = Point { x: (lo.x + hi.x) / 2.0, y: (lo.y + hi.y) / 2.0 }
+    let radius: f64 = 0.0
+    for k in begin..end {
+        let p = pos[order[k]]
+        let x = p.x - center.x
+        let y = p.y - center.y
+        radius = radius.max(x * x + y * y)
+    }
+    Drawing { begin, end, center, radius: radius.sqrt() + LOOSE_ROOM }
+}
+
+priv fn separate_drawings(tree: Tree, pos: Vec<Point>) -> Vec<Drawing> {
+    let drawings: Vec<Drawing> = []
+    let begin: u64 = 0
+    for k in 1..tree.order.len() + 1 {
+        if k < tree.order.len() && tree.parent[tree.order[k]] != tree.order[k] { continue }
+        drawings.push(measure_drawing(tree.order, pos, begin, k))
+        begin = k
+    }
+    drawings
+}
+
+// Unconnected drawings stand in rings around the widest one.
+priv fn arrange_drawings(tree: Tree, mut pos: Vec<Point>) {
+    let drawings = separate_drawings(tree, pos)
+    let ring: f64 = 0.0
+    let extent: f64 = 0.0
+    let angle: f64 = 0.0
+    let last: f64 = 0.0
+    for d in descending(Vec.from_fn(drawings.len()) { i => drawings[i].radius }) {
+        let area = drawings[d]
+        if extent > 0.0 && (ring == 0.0 || angle + (last + area.radius * 2.0) / ring > 6.28) {
+            ring = extent + area.radius
+            angle = 0.0
+            last = 0.0
+        }
+        if ring > 0.0 { angle += (last + area.radius) / ring }
+        for k in area.begin..area.end {
+            let i = tree.order[k]
+            pos[i].x += ring * angle.cos() - area.center.x
+            pos[i].y += ring * angle.sin() - area.center.y
+        }
+        extent = extent.max(ring + area.radius)
+        last = area.radius
+    }
+}
+
+priv const UNFOLD_PASSES: u64 = 60
+// Notes moved in all. A full catalog gets fewer passes, not a slower start.
+priv const UNFOLD_WORK: u64 = 600000
+priv const LINK_ROOM: f64 = 16.0
+priv const UNFOLD_CELLS: u64 = 24
+priv const SPREAD: f64 = 8000.0
+
+@derive(Copy)
+priv struct Clump { x: f64 = 0.0, y: f64 = 0.0, total: f64 = 0.0 }
+
+priv fn spread(p: Point, from: Clump) -> Point {
+    let x = p.x - from.x
+    let y = p.y - from.y
+    let squared = x * x + y * y + 900.0
+    let push = SPREAD * from.total / (squared * squared.sqrt())
+    Point { x: x * push, y: y * push }
+}
+
+priv fn clump_cells(order: Vec<u64>, pos: Vec<Point>, area: Drawing, side: u64) -> Vec<u64> {
+    let pitch = 2.0 * area.radius / side.to_f64()
+    Vec.from_fn(area.end - area.begin) { k =>
+        let p = pos[order[area.begin + k]]
+        let col = ((p.x - area.center.x + area.radius) / pitch).max(0.0).to_u64()
+        let row = ((p.y - area.center.y + area.radius) / pitch).max(0.0).to_u64()
+        std.num.min(row, side - 1) * side + std.num.min(col, side - 1)
+    }
+}
+
+priv fn clump_pushes(clumps: Vec<Clump>) -> Vec<Point> {
+    let used: Vec<u64> = []
+    for c in 0..clumps.len() { if clumps[c].total > 0.0 { used.push(c) } }
+    let pushes = Vec.filled(clumps.len(), Point {})
+    for a in used {
+        let p = Point { x: clumps[a].x, y: clumps[a].y }
+        for b in used {
+            if a == b { continue }
+            let push = spread(p, clumps[b])
+            pushes[a].x += push.x
+            pushes[a].y += push.y
+        }
+    }
+    pushes
+}
+
+// Stand a small grid of clumps in for all pairs of notes. That bounds the work
+// for a full catalog.
+priv fn spread_pushes(order: Vec<u64>, pos: Vec<Point>, mass: Vec<f64>, area: Drawing) -> Vec<Point> {
+    let side = std.num.min((area.end - area.begin).isqrt() + 1, UNFOLD_CELLS)
+    let cell = clump_cells(order, pos, area, side)
+    let clumps = Vec.filled(side * side, Clump {})
+    for k in 0..cell.len() {
+        let i = order[area.begin + k]
+        let weight = 1.0 + mass[i]
+        clumps[cell[k]].x += weight * pos[i].x
+        clumps[cell[k]].y += weight * pos[i].y
+        clumps[cell[k]].total += weight
+    }
+    for c in mut clumps {
+        if c.total == 0.0 { continue }
+        c.x /= c.total
+        c.y /= c.total
+    }
+    let pushes = clump_pushes(clumps)
+    Vec.from_fn(cell.len()) { k =>
+        let own = spread(pos[order[area.begin + k]], clumps[cell[k]])
+        Point { x: pushes[cell[k]].x + own.x, y: pushes[cell[k]].y + own.y }
+    }
+}
+
+// A note linked to a single other note travels with it. Otherwise all such
+// notes would balance at one distance and collapse onto a ring.
+priv fn travel_leads(links: LensLinks, tree: Tree) -> Vec<u64> {
+    let rank = Vec.filled(tree.order.len(), 0u64)
+    for k in 0..rank.len() { rank[tree.order[k]] = k }
+    Vec.from_fn(rank.len()) { k =>
+        let i = tree.order[k]
+        let p = tree.parent[i]
+        let alone = true
+        for j in links.offsets[i]..links.offsets[i + 1] {
+            let next = links.targets[j]
+            if next != i && next != p { alone = false }
+        }
+        if alone { rank[p] } else { k }
+    }
+}
+
+// Busy ends stay far enough apart for the notes around each of them.
+priv fn link_pull(pos: Vec<Point>, mass: Vec<f64>, i: u64, j: u64) -> Point {
+    let x = pos[j].x - pos[i].x
+    let y = pos[j].y - pos[i].y
+    let rest = BRANCH_GAP + LINK_ROOM * (mass[i].sqrt() + mass[j].sqrt())
+    let share = (1.0 - rest / (x * x + y * y + 0.01).sqrt()).max(0.0)
+    Point { x: x * share, y: y * share }
+}
+
+// Move each note toward the middle of its neighbors and away from the crowd.
+// The tree shows only some links. Here every link gets its say.
+priv fn unfold(links: LensLinks, order: Vec<u64>, leads: Vec<u64>, mass: Vec<f64>, mut pos: Vec<Point>, begin: u64, end: u64) {
+    if end - begin < 3 { return }
+    for _ in 0..std.num.min(UNFOLD_PASSES, UNFOLD_WORK / (end - begin)) {
+        let steps = spread_pushes(order, pos, mass, measure_drawing(order, pos, begin, end))
+        for k in 0..steps.len() {
+            let i = order[begin + k]
+            let count = (links.offsets[i + 1] - links.offsets[i]).to_f64()
+            for j in links.offsets[i]..links.offsets[i + 1] {
+                let pull = link_pull(pos, mass, i, links.targets[j])
+                steps[k].x += pull.x / count
+                steps[k].y += pull.y / count
+            }
+        }
+        for k in begin..end {
+            let step = steps[leads[k] - begin]
+            pos[order[k]].x += 0.5 * step.x
+            pos[order[k]].y += 0.5 * step.y
+        }
+    }
+}
+
+/// Place notes from their links alone. Unconnected drawings never affect each other's shape.
+pub fn seed(g: Catalog) -> Vec<Point> {
+    if g.names.is_empty() { return [] }
+    let mass = layout_degree(g.edges, g.names.len())
+    let links = link_rows(g.edges, mass.len())
+    let tree = grow_trees(links, mass)
+    let pos = draw_trees(tree)
+    let leads = travel_leads(links, tree)
+    for d in separate_drawings(tree, pos) { unfold(links, tree.order, leads, mass, mut pos, d.begin, d.end) }
+    arrange_drawings(tree, mut pos)
     pos
 }
 
@@ -172,24 +326,9 @@ priv fn pair_force(mut force: Vec<Point>, a: u64, b: u64, x: f64, y: f64) {
     force[b].y -= y
 }
 
-priv const BRIDGE_PULL: f64 = 0.6
-
-// A link to another group moves each end by its share of that end's links.
-// One bridge can carry a quiet note to the rim but hardly moves a busy hub,
-// and no number of them adds up to more than a single full pull.
-priv fn bridge_force(mut force: Vec<Point>, e: Edge, mass: Vec<f64>, x: f64, y: f64) {
-    let a = BRIDGE_PULL / mass[e.a]
-    let b = BRIDGE_PULL / mass[e.b]
-    force[e.a].x += x * a
-    force[e.a].y += y * a
-    force[e.b].x -= x * b
-    force[e.b].y -= y * b
-}
-
-priv fn spring_forces(edges: Vec<Edge>, pos: Vec<Point>, groups: Vec<u64>) -> Vec<Point> {
+priv fn spring_forces(edges: Vec<Edge>, pos: Vec<Point>, mass: Vec<f64>) -> Vec<Point> {
     let force = Vec.filled(pos.len(), Point {})
-    let mass = layout_degree(edges, pos.len())
-    for m in mut mass { m = std.f64.sqrt(std.f64.max(1.0, m)) }
+    let weight = Vec.from_fn(mass.len()) { i => mass[i].max(1.0).sqrt() }
     for edge in edges {
         let a = edge.a
         let b = edge.b
@@ -197,36 +336,34 @@ priv fn spring_forces(edges: Vec<Edge>, pos: Vec<Point>, groups: Vec<u64>) -> Ve
         let x = pos[b].x - pos[a].x
         let y = pos[b].y - pos[a].y
         let d = std.f64.sqrt(x * x + y * y + 0.01)
-        let rest = 40.0 + 2.0 * (mass[a] + mass[b])
-        let pull = std.f64.min(9.0, 0.045 * (d - rest)) / d
-        if !groups.is_empty() {
-            if groups[a] != groups[b] {
-                bridge_force(mut force, edge, mass, x * pull, y * pull)
-                continue
-            }
-            // Shared references should not drag hundreds of neighbors to one point.
-            pull *= 0.108 * (6.0 / (mass[a] * mass[b])).min(1.0)
-        }
+        let rest = 40.0 + 2.0 * (weight[a] + weight[b])
+        // Shared references should not drag hundreds of neighbors to one point.
+        let share = (4.0 / (weight[a] * weight[b])).min(1.0)
+        let pull = share * std.f64.min(9.0, 0.045 * (d - rest)) / d
         pair_force(mut force, a, b, x * pull, y * pull)
     }
     for i in 0..pos.len() {
-        force[i].x /= mass[i]
-        force[i].y /= mass[i]
+        force[i].x /= weight[i]
+        force[i].y /= weight[i]
     }
     force
 }
 
+// Wide enough for the ordinary gap and for contact between the busiest notes.
 priv const CELL_WIDTH: f64 = 76.0
-// Grouped hubs can be wider than ordinary repulsion reaches. Extend the
-// neighbor search to the largest supported contact, leaving the force on
-// smaller notes alone.
 priv const MAP_CELL: f64 = 128.0
+
+// Markers grow with their links, and most of all on a distant map. Without
+// this room, notes with the same neighbors would settle on one spot.
+priv fn marker_clearance(mass: Vec<f64>) -> Vec<f64> {
+    Vec.from_fn(mass.len()) { i => (5.0 * mass[i].sqrt()).min(MAP_CELL / 2.0) }
+}
 
 priv fn repel_pair(mut force: Vec<Point>, pos: Vec<Point>, clearance: Vec<f64>, i: u64, j: u64) {
     let x = pos[i].x - pos[j].x
     let y = pos[i].y - pos[j].y
     let squared = x * x + y * y
-    let reach = if clearance.is_empty() { 0.0 } else { clearance[i] + clearance[j] }
+    let reach = clearance[i] + clearance[j]
     let limit = CELL_WIDTH.max(reach)
     if squared >= limit * limit { return }
     if squared < 0.0001 {
@@ -237,8 +374,8 @@ priv fn repel_pair(mut force: Vec<Point>, pos: Vec<Point>, clearance: Vec<f64>, 
     let d = std.f64.sqrt(squared)
     let gap = (CELL_WIDTH - d).max(0.0)
     let contact = (reach - d).max(0.0)
-    let pressure = std.f64.max(1.0, reach / CELL_WIDTH)
-    let push = (0.001 * gap * gap + contact * 0.23 * pressure * pressure) / d
+    let pressure = (reach / CELL_WIDTH).max(1.0)
+    let push = (0.001 * gap * gap + 0.23 * contact * pressure * pressure) / d
     pair_force(mut force, i, j, x * push, y * push)
 }
 
@@ -249,13 +386,12 @@ priv fn cell_index(x: f64, pitch: f64) -> u64 {
 // Index only earlier points. Distance rejects aliases, and a chain limit bounds
 // the work even when a drag or a collapsed hub fills a single bucket.
 priv fn repel(mut force: Vec<Point>, pos: Vec<Point>, clearance: Vec<f64>) {
-    let pitch = if clearance.is_empty() { CELL_WIDTH } else { MAP_CELL }
     let stride = 2 * pos.len().isqrt() + 5
     let buckets = stride * stride
     let head = Vec.filled(buckets, NONE)
     let next = Vec.filled(pos.len(), NONE)
     for i in 0..pos.len() {
-        let key = cell_index(pos[i].x, pitch) + stride * cell_index(pos[i].y, pitch)
+        let key = cell_index(pos[i].x, MAP_CELL) + stride * cell_index(pos[i].y, MAP_CELL)
         for row in 0..3 {
             let start = key + row * stride
             for col in 0..3 {
@@ -283,9 +419,9 @@ priv fn drift(p: Point, v: Point, force: Point, heat: f64) -> Point {
 
 /// Advance one step with caller-supplied heat cooling from 1 to 0.
 pub fn relax(g: Catalog, mut pos: Vec<Point>, mut velocity: Vec<Point>, pin: u64, heat: f64) {
-    let force = spring_forces(g.edges, pos, g.groups.id)
-    region_force(mut force, g.groups, pos)
-    repel(mut force, pos, g.groups.clearance)
+    let mass = layout_degree(g.edges, pos.len())
+    let force = spring_forces(g.edges, pos, mass)
+    repel(mut force, pos, marker_clearance(mass))
     for i in 0..pos.len() {
         let v = if i == pin { Point {} } else { drift(pos[i], velocity[i], force[i], heat) }
         velocity[i] = v

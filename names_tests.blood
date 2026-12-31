@@ -1,0 +1,220 @@
+namespace stars
+
+// Forty hubs, each ringed by nine leaves, spread evenly over the distant
+// map. Consecutive hubs link up, so neighbors on the map are real neighbors.
+priv fn names_sky() -> (Catalog, Vec<Point>) {
+    let edges: Vec<Edge> = []
+    let pos: Vec<Point> = []
+    for i in 0..400 {
+        let hub = i / 10 * 10
+        let k = hub / 10
+        let center = Point { x: (k % 8).to_f64() * 540.0 - 1890.0, y: (k / 8).to_f64() * 600.0 - 1200.0 }
+        if i == hub {
+            pos.push(center)
+            if hub != 0 { edges.push(Edge { a: hub - 10, b: hub }) }
+        } else {
+            let angle = 6.283185 * (i - hub).to_f64() / 9.0
+            pos.push(Point { x: center.x + 60.0 * std.f64.cos(angle), y: center.y + 60.0 * std.f64.sin(angle) })
+            edges.push(Edge { a: i, b: hub })
+        }
+    }
+    (Catalog { names: Vec.from_fn(400) { i => "Note $i" }, books: Vec.filled(400, false), edges }, pos)
+}
+
+// The usual start of a session, with the settled layout replaced by a known one.
+priv fn names_chart(g: Catalog, pos: Vec<Point>, v: View, a: Active) -> Chart {
+    let c = Chart {}
+    chart_init(mut c, g.clone(), v.w, v.h)
+    c.positions = pos.clone()
+    c.heat = 0.0
+    c.camera.view = v
+    c.camera.camera = .Fixed
+    c.camera.active = a
+    c.lens = project(c.g, a)
+    c
+}
+
+priv fn names_scan(c: Chart) -> LabelSelection {
+    label_scan(c.g, c.positions, c.camera.view, c.camera.active, c.lens)
+}
+
+priv fn names_draw(c: Chart) -> (Vec<u8>, Vec<LinkTitle>) needs { LabelText } {
+    let v = c.camera.view
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let hits = labels(mut p, c.g, c.positions, v, c.camera.active, c.lens)
+    (p, hits.links)
+}
+
+priv fn names_at_markers(c: Chart, titles: Vec<LabelCandidate>) {
+    for t in titles {
+        let at = screen_point(c.positions[t.index], c.camera.view)
+        assert t.x == at.x.round().to_i32() && t.y == at.y.round().to_i32()
+    }
+}
+
+// Bright lettering inside a box around one marker.
+priv fn names_ink(p: Vec<u8>, v: View, x: u64, y: u64, w: u64, h: u64) -> u64 {
+    let bright = 0u64
+    for j in y..(y + h) {
+        for i in x..(x + w) { if p[4 * (j * v.w + i) + 2] > 128 { bright += 1 } }
+    }
+    bright
+}
+
+priv const NAMES_FAR: View = View { w: 1100, h: 700, zoom: 0.2 }
+
+test "note names: the distant map names many notes at their own markers" {
+    let (g, pos) = names_sky()
+    let c = names_chart(g, pos, NAMES_FAR, Active {})
+    let titles = names_scan(c).titles
+    assert titles.len() >= 20 && titles.len() <= 48
+    names_at_markers(c, titles)
+    for t in titles { assert t.index % 10 == 0 && !t.pinned }
+}
+
+test "note names: each distant name is drawn beside its marker and clear of the others" {
+    let (g, pos) = names_sky()
+    let c = names_chart(g, pos, NAMES_FAR, Active {})
+    let (p, _) = provide { LabelText } { names_draw(c) }
+    let named = 0u64
+    for t in names_scan(c).titles {
+        let x = t.x.to_u64()
+        let y = t.y.to_u64()
+        if x < 60 || y < 45 || x + 60 >= 1100 || y + 45 >= 700 { continue }
+        if names_ink(p, NAMES_FAR, x - 54, y - 45, 108, 90) > 30 { named += 1 }
+        assert p[4 * (y * 1100 + x) + 3] == 0
+    }
+    assert named >= 15
+}
+
+test "note names: a collection without hubs still gets a few distant names" {
+    let g = Catalog { names: Vec.from_fn(400) { i => "Note $i" }, books: Vec.filled(400, false),
+                      edges: Vec.from_fn(200) { i => Edge { a: 2 * i, b: 2 * i + 1 } } }
+    let pos = Vec.from_fn(400) { i => Point { x: (i % 20).to_f64() * 250.0 - 2375.0, y: (i / 20).to_f64() * 160.0 - 1520.0 } }
+    let titles = names_scan(names_chart(g, pos, NAMES_FAR, Active {})).titles
+    assert titles.len() >= 8 && titles.len() <= 48
+}
+
+priv fn names_pair_sky(n: u64) -> (Catalog, Vec<Point>) {
+    let g = Catalog { names: Vec.from_fn(n) { i => "Note $i" }, books: Vec.filled(n, false),
+                      edges: [Edge { a: 1, b: 0 }, Edge { a: 0, b: 2 }, Edge { a: 0, b: 3 }, Edge { a: 3, b: 0 }] }
+    let pos = Vec.filled(n, Point { y: 9000.0 })
+    pos[0] = Point {}
+    pos[1] = Point { x: -220.0 }
+    pos[2] = Point { x: 220.0 }
+    pos[3] = Point { y: 180.0 }
+    (g, pos)
+}
+
+priv fn names_check_links(n: u64, zoom: f64, a: Active) needs { LabelText } {
+    let (g, pos) = names_pair_sky(n)
+    for p in mut pos { p.x /= zoom; p.y /= zoom }
+    let (_, links) = names_draw(names_chart(g, pos, View { w: 900, h: 560, zoom }, a))
+    assert links.len() == 3
+    for link in links { assert link.source == 0 && link.index >= 1 && link.index <= 3 }
+}
+
+test "note names: hover and selection title every link in small and large skies, also locally" {
+    provide { LabelText } {
+        for n in [6u64, 400] {
+            for a in [Active { hover: 0 }, Active { selected: 0 }, Active { selected: 0, depth: 1 }] {
+                names_check_links(n, 1.0, a)
+            }
+        }
+        names_check_links(400, 0.3, Active { hover: 0 })
+        names_check_links(400, 0.3, Active { selected: 0 })
+    }
+}
+
+test "note names: clicking a title in a small sky selects the note it names" {
+    provide { LabelText } {
+        let (g, pos) = names_pair_sky(6)
+        let c = names_chart(g, pos, View { w: 900, h: 560, zoom: 1.0 }, Active { selected: 0, paused: true })
+        draw_chart(mut c)
+        assert c.camera.links.len() == 3
+        let hit = c.camera.links[0]
+        let r = hit.rect
+        let at = Input { x: (r.x + r.w/2).to_f64() / 900.0, y: (r.y + r.h/2).to_f64() / 560.0 }
+        let _ = interact(mut c, "down", at, 1.0)
+        let _ = interact(mut c, "up", at, 1.05)
+        assert hit.index != 0 && c.camera.active.selected == hit.index
+    }
+}
+
+test "note names: wheel easing defers the link titles at every size" {
+    for n in [6u64, 400] {
+        let (g, pos) = names_pair_sky(n)
+        let c = names_chart(g, pos, View { w: 900, h: 560, defer_links: true }, Active { hover: 0 })
+        let s = names_scan(c)
+        assert s.endpoints.is_empty() && s.titles.len() == 1 && s.titles[0].index == 0
+    }
+}
+
+// Ten hubs along one trail across the map, past unrelated and better linked hubs.
+priv fn names_trail(zoom: f64, a: Active) -> Chart {
+    let (g, pos) = names_sky()
+    for i in 0..60 { g.edges.push(Edge { a: 401 - 60 + i - 1, b: 200 }) }
+    let c = names_chart(g, pos, View { w: 1100, h: 700, zoom }, a)
+    c
+}
+
+test "note names: a trace names its ends and the notes between them before any hub" {
+    let c = names_trail(0.2, Active { selected: 70, start: 0 })
+    let titles = names_scan(c).titles
+    assert c.lens.path.len() == 8 && titles.len() >= 8
+    assert titles[0].index == 70 && titles[0].pinned && titles[1].index == 0
+    for i in 1..8 { assert titles[i].index == c.lens.path[i - 1] && titles[i].on_path }
+    names_at_markers(c, titles)
+    let (p, _) = provide { LabelText } { names_draw(c) }
+    for i in c.lens.path {
+        let at = screen_point(c.positions[i], c.camera.view)
+        let x = std.num.clamp(at.x.to_u64(), 60, 1040)
+        assert names_ink(p, c.camera.view, x - 60, at.y.to_u64() - 50, 120, 100) > 30
+    }
+}
+
+test "note names: the current step of a trace comes before the other notes on it" {
+    let c = names_trail(0.2, Active { selected: 70, start: 0, step: 4 })
+    let titles = names_scan(c).titles
+    assert titles[0].index == 70 && titles[1].index == c.lens.path[4]
+    assert titles[2].index == 0 && titles[3].index == c.lens.path[1]
+    c.camera.active.step = NONE
+    assert names_scan(c).titles[1].index == 0
+}
+
+test "note names: the start keeps its name when no trace reaches it" {
+    let (g, pos) = names_pair_sky(400)
+    pos[9] = Point { x: 300.0, y: -150.0 }
+    let c = names_chart(g, pos, View { w: 900, h: 560 }, Active { selected: 0, start: 9 })
+    let titles = names_scan(c).titles
+    assert c.lens.path.is_empty() && titles.len() >= 2
+    assert titles[1].index == 9 && !titles[1].dim && !titles[1].on_path
+}
+
+test "note names: a rare link out of a crowded hub still keeps its route clear" {
+    let edges = Vec.from_fn(60) { i => if i == 0 { Edge { a: 0, b: 1 } } else { Edge { a: i + 1, b: 0 } } }
+    let g = Catalog { names: Vec.from_fn(400) { i => "Note $i" }, books: Vec.filled(400, false), edges }
+    let pos = Vec.filled(400, Point { y: 9000.0 })
+    pos[0] = Point {}
+    pos[1] = Point { x: 300.0 }
+    let c = names_chart(g, pos, View { w: 900, h: 560 }, Active { selected: 0 })
+    let routes = names_scan(c).routes
+    assert !routes.is_empty()
+    assert !label_clear(LabelRect { x: 600, y: 279, w: 2, h: 2 }, routes)
+    assert label_clear(LabelRect { x: 300, y: 279, w: 2, h: 2 }, routes)
+}
+
+test "note names: trail notes outside a local view reserve no space and get no title" {
+    let (g, pos) = names_pair_sky(400)
+    // Hidden notes keep a stale position on top of the selection.
+    pos[9] = Point {}
+    let c = names_chart(g, pos, View { w: 900, h: 560 }, Active { selected: 0, start: 9, depth: 1 })
+    c.lens.path = [9, 2, 0]
+    c.lens.visible[9] = false
+    for t in names_scan(c).titles { assert t.index != 9 }
+    let v = c.camera.view
+    assert label_trace(c.g, c.positions, v, c.lens).len() == 2
+    let whole = trail_routes(c.positions, v, c.lens)
+    c.lens.path = [2, 0]
+    assert !whole.is_empty() && whole.len() == trail_routes(c.positions, v, c.lens).len()
+}
