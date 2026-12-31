@@ -31,6 +31,7 @@ pub struct Controls {
     pub pin: u64 = NONE,
     // A release can carry the final movement after the held pin is gone.
     pub moved: u64 = NONE,
+    priv pan_origin: Option<Point> = .None,
     priv pointer: Option<Point> = .None,
     priv captions: Vec<Landmark> = [],
     priv links: Vec<LinkTitle> = [],
@@ -131,6 +132,7 @@ priv fn gesture_drag(mut c: Controls, mut pos: Vec<Point>, p: Point, filter: Fil
     c.clicked = .None
     c.camera = .Fixed
     if node == NONE {
+        if c.pan_origin is .None { c.pan_origin = .Some(origin) }
         c.view.center = Point {
             x: origin.x - dx / c.view.zoom,
             y: origin.y - dy / c.view.zoom,
@@ -401,6 +403,7 @@ priv fn gesture_advance(mut c: Controls, pos: Vec<Point>, filter: Filter, now: f
         c.frame = .Some(deadline)
     }
     if c.press.is_some() || c.camera is .Fixed { return false }
+    c.pan_origin = .None
     let goal = gesture_goal(c, pos, filter)
     if c.frame is .Some(last) { return gesture_ease(mut c, goal, now - last) }
     c.view = goal

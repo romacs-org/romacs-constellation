@@ -209,6 +209,26 @@ priv fn shortlist_item(mut grid: TitleGrid, mut selection: LabelSelection, g: Ca
     else if !mapped || item.rank < HUB_RANK { label_nominate(mut grid.cells[slot], item, overview, f) }
 }
 
+// Keep cell boundaries attached to the map across consecutive pans.
+// A partial cell on the leading edge can add one column or row.
+@derive(Copy)
+priv struct CellGrid { x: u64, y: u64, pitch: u64, rows: u64 }
+
+priv fn cell_offset(delta: f64) -> u8 {
+    ((delta.round().to_i64() % 8 + 8) % 8).to_u8()
+}
+
+priv fn cell_grid(v: View) -> CellGrid {
+    let x = v.grid_x.to_u64()
+    let y = v.grid_y.to_u64()
+    CellGrid { x, y, pitch: (v.w + x + 7) / 8, rows: (v.h + y + 7) / 8 }
+}
+
+priv fn occupy(mut cells: Vec<bool>, grid: CellGrid, v: View, x: f64, y: f64) {
+    if cells.is_empty() || x < 0.0 || y < 0.0 || x >= v.w.to_f64() || y >= v.h.to_f64() { return }
+    cells[(grid.y + y.to_u64()) / 8 * grid.pitch + (grid.x + x.to_u64()) / 8] = true
+}
+
 priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> LabelSelection {
     let mapped = !g.groups.id.is_empty()
     let overview = overview_scale(pos.len(), v) && (!mapped || a.depth == 0)
@@ -216,8 +236,8 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
     let focus = lit_item(a, f)
     let direct = mapped && pos.len() > LARGE_GRAPH && a.depth == 0 && a.start == NONE &&
                  focus < pos.len() && f.degree[focus] <= ROUTE_LINKS
-    let pitch = (v.w + 7) / 8
-    let occupied = if overview || mapped { Vec.filled(pitch * ((v.h + 7) / 8), false) } else { [] }
+    let cells = cell_grid(v)
+    let occupied = if overview || mapped { Vec.filled(cells.pitch * cells.rows, false) } else { [] }
     let selection = LabelSelection { occupied, direct, routes: label_routes(g, pos, v, a, f) }
     let grid = title_grid(v, a, mapped, overview)
     let active = (a.selected < pos.len() && f.visible[a.selected]) || (a.hover < pos.len() && f.visible[a.hover])
@@ -229,9 +249,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         let y = (pos[i].y - v.center.y) * v.zoom + v.h.to_f64() * 0.5
         let endpoint = direct && f.nearby[i] && i != focus
         let pinned = i == a.selected || i == a.hover || (i == a.browsing && a.selected == NONE)
-        if !selection.occupied.is_empty() && x >= 0.0 && y >= 0.0 && x < v.w.to_f64() && y < v.h.to_f64() {
-            selection.occupied[y.to_u64() / 8 * pitch + x.to_u64() / 8] = true
-        }
+        occupy(mut selection.occupied, cells, v, x, y)
         let rank = if endpoint && !pinned { HUB_RANK + f.degree[i] } else { label_rank(i, a, f) }
         if mapped && !regional && g.books[i] && rank < HUB_RANK { rank = HUB_RANK - 1 }
         let item = LabelCandidate { index: i, rank, pinned, backed: mapped || overview || rank >= HUB_RANK }
