@@ -312,7 +312,7 @@ priv fn bold_head(shaft: f64) -> f64 {
 }
 
 priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
-                  shaft: f64, crowded: bool, bold: bool, rare: bool, emphasis: f64) {
+                  shaft: f64, crowded: bool, bold: bool, rare: bool, emphasis: f64) -> Point {
     let room = (shaft - HEAD_SPACE).max(0.0)
     // A fixed fraction draws the shape of the viewport around a busy hub.
     // Vary it by direction so the heads stay still while panning.
@@ -332,6 +332,7 @@ priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
         let to = Point { x: back.x - u.y * side, y: back.y + u.x * side }
         if bold && scale > 1.0 { bold_stroke(mut p, v, tip, to, c, alpha) } else { stroke(mut p, v, tip, to, c, alpha) }
     }
+    tip
 }
 
 priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, trail: bool) {
@@ -348,9 +349,16 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
     let crowded_b = b.spokes > CROWDED_SPOKES
     let bold = bold_link(a, b, role)
     let crowd = role is .Plain
-    let inset_a = if shaft >= HEAD_SPACE && crowded_a { start_gap } else { 0.0 }
-    let inset_b = if shaft >= HEAD_SPACE && crowded_b { end_gap } else { 0.0 }
+    let short = len < 60.0
     let u = path_heading(path, len, end_gap)
+    // Reserve room for a reverse head. Trim only if the new tip still lands inside the frame.
+    let extra = (shaft - 2.0 * HEAD_SPACE).clamp(0.0, 3.0)
+    let gap = end_gap + extra
+    let stop_at_tip = short && path.len() == 2 && b.stage is .Endpoint && on_screen(b.at, v, 0.0) &&
+                      on_screen(Point { x: b.at.x - u.x * gap, y: b.at.y - u.y * gap }, v, -0.5)
+    if stop_at_tip { end_gap = gap; shaft -= extra }
+    let inset_a = if shaft >= HEAD_SPACE && crowded_a { start_gap } else { 0.0 }
+    let inset_b = if shaft >= HEAD_SPACE && (crowded_b || stop_at_tip) { end_gap } else { 0.0 }
     let shape = path.clone()
     shape[0] = path_point(path, inset_a)
     shape[path.len() - 1] = Point { x: b.at.x - u.x * inset_b, y: b.at.y - u.y * inset_b }
@@ -363,17 +371,17 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
         end_gap = arrow_clearance(b, true)
         shaft = len - arrow_clearance(a, true) - end_gap
     }
-    let has_head = shaft >= 2.5
-    if has_head {
+    if shaft >= 2.5 {
         // Each wing pair needs about six pixels of circumference at the tip.
         // A head can only move back along a straight shaft.
         let crowded = crowd && path.len() == 2 && b.incoming.to_f64() > end_gap
-        arrowhead(mut p, v, b, u, c, end_gap, shaft, crowded, bold, role is .Rare,
-                  if a.group == std.u16.MAX { 1.0 } else { (alpha * 2.0).clamp(0.56, 1.0) })
+        let tip = arrowhead(mut p, v, b, u, c, end_gap, shaft, crowded, bold, role is .Rare,
+                            if a.group == std.u16.MAX { 1.0 } else { (alpha * 2.0).clamp(0.56, 1.0) })
+        if (short || (bold && shaft < HEAD_SPACE + 6.0)) && on_screen(tip, v, 0.0) { return }
     }
     let start = marker_extent(a.radius, a.book).max(inset_a)
     let stop = len - marker_extent(b.radius, b.book).max(inset_b)
-    if stop - start < 6.0 || (has_head && bold && shaft < HEAD_SPACE + 6.0) { return }
+    if stop - start < 6.0 { return }
     let t = phase - phase.floor()
     let at = path_point(path, start.lerp(stop, t))
     let pulse = if a.group == std.u16.MAX || !crowd { 1.0 } else { alpha }
