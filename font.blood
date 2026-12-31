@@ -218,7 +218,9 @@ priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect
         label_plate(b, box_rect, book, item.tone)
         text_tint(b, 0.96, 0.99, 1.0, 1.0)
     } else {
-        if item.backed {
+        if !(item.direction is .None) {
+            label_background(b, box_rect, .Status, 1.0)
+        } else if item.backed {
             label_background(b, box_rect, .Caption, 0.78)
         }
         LabelText.at(c, x, y + 1.0)
