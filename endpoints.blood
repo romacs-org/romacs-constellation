@@ -77,10 +77,11 @@ priv fn endpoint_penalty(rect: LabelRect, v: View, field: EndpointField, owner: 
 
 priv fn clear_endpoint_caption(t: LabelTitle, rect: LabelRect, v: View,
                                fixed: Vec<LabelRect>, routes: Vec<LabelRect>) -> Option<Caption> {
-    if !label_inside(rect, v, 2) || !label_clear(rect, fixed) || !label_clear(rect, routes) { return .None }
+    if !label_inside(rect, v, 2) || !label_clear(rect, fixed) { return .None }
     let stem = marker_stem(t.item, t.gap, rect)
     let bounds = stem_bounds(stem)
-    if !label_clear(bounds, fixed) || !label_clear(bounds, routes) { return .None }
+    if !label_clear(bounds, fixed) { return .None }
+    if !label_clear(rect, routes) || !label_clear(bounds, routes) { return .None }
     .Some(Caption { rect, stem })
 }
 
@@ -112,6 +113,7 @@ priv fn radial_endpoint(t: LabelTitle, v: View, fixed: Vec<LabelRect>, routes: V
             let .Some(choice) = clear_endpoint_caption(t, rect, v, fixed, routes) else { continue }
             let score = extra + endpoint_penalty(rect, v, field, owner)
             if score < low {
+                if score == extra { return .Some(choice) }
                 low = score
                 best = .Some(choice)
             }
@@ -183,6 +185,31 @@ priv fn shorter_stagger(plan: EndpointPlan, i: u64, v: View, groups: Vec<Planned
     best
 }
 
+// A shortened side leader can leave a plate just shy of the usual clearance.
+// Keep the original pose unless there is room on both sides of the plate.
+priv fn space_side(plan: EndpointPlan, i: u64, v: View, fixed: Vec<LabelRect>, choice: Caption) -> Caption {
+    let r = choice.rect
+    if choice.stem.h != 0 || choice.stem.w == 0 || choice.stem.w.abs() > r.h { return choice }
+    let top = r.y - LEADER
+    let bottom = r.y + LEADER
+    for j in 0..plan.items.len() {
+        if i == j { continue }
+        let peer = pin_clearance(plan.items[j].caption.rect)
+        if peer.x >= r.x + r.w || peer.x + peer.w <= r.x { continue }
+        if peer.y < r.y { top = std.num.max(top, peer.y + peer.h) }
+        else { bottom = std.num.min(bottom, peer.y - r.h) }
+    }
+    if top > bottom || (top <= r.y && r.y <= bottom) { return choice }
+    let moved = r
+    moved.y = std.num.clamp(r.y, top, bottom)
+    let e = plan.items[i]
+    let .Some(next) = clear_endpoint_caption(e.title, moved, v, fixed, plan.routes) else { return choice }
+    if endpoint_penalty(moved, v, plan.field, e.owner) > endpoint_penalty(r, v, plan.field, e.owner) {
+        return choice
+    }
+    next
+}
+
 priv fn clearer_endpoint(plan: EndpointPlan, i: u64, v: View, groups: Vec<PlannedLandmark>) -> Caption {
     let old = plan.items[i].caption
     let t = plan.items[i].title
@@ -205,7 +232,8 @@ priv fn clearer_endpoint(plan: EndpointPlan, i: u64, v: View, groups: Vec<Planne
     }
     let limit = if short && !spaced { old.rect.h } else { ENDPOINT_REACH }
     let ordinary = radial_endpoint(t, v, fixed, plan.routes, limit, plan.field, owner, budget) ?? old
-    shorter_stagger(plan, i, v, groups, ordinary)
+    let choice = shorter_stagger(plan, i, v, groups, ordinary)
+    space_side(plan, i, v, fixed, choice)
 }
 
 priv fn space_endpoints(move plan: EndpointPlan, v: View, groups: Vec<PlannedLandmark>,
