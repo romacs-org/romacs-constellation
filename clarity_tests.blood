@@ -89,3 +89,21 @@ test "framing: hovering another note cannot move the camera away from a search r
         assert c.camera.view.zoom == zoom
     }
 }
+
+test "framing: ending a suggestion at the middle note does not fit the destination's neighbors" {
+    let c = Chart {}
+    chart_init(mut c, ashina(), 1080, 720)
+    c.camera.active.paused = true
+    c.positions = [Point { x: -180.0 }, Point {}, Point { x: 180.0 },
+                   Point { y: 1200.0 }, Point { y: 1400.0 }]
+    let _ = interact(mut c, "focus", Input { index: 0 }, 0.0)
+    let _ = interact(mut c, "missing", Input { roll: 1 }, 0.1)
+    let _ = interact(mut c, "previous", Input {}, 0.2)
+    for i in 1..81 { advance(mut c, 0.2 + i.to_f64() / 60.0) }
+    assert c.camera.active.step == 1
+    let zoom = c.camera.view.zoom
+    let _ = interact(mut c, "trace", Input {}, 1.6)
+    for i in 1..81 { advance(mut c, 1.6 + i.to_f64() / 60.0) }
+    assert c.camera.active.start == NONE
+    assert c.camera.view.zoom == zoom
+}

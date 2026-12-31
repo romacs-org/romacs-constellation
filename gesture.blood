@@ -360,7 +360,7 @@ priv fn gesture_goal(c: Controls, pos: Vec<Point>, filter: Filter) -> View {
         .Fit | .Refit => return gesture_fit(v, pos, filter),
         .Focus(i) if i < pos.len() && pos[i].x.is_finite() && pos[i].y.is_finite() => {
             v.center = pos[i]
-            v.zoom = focus_zoom(v, pos, filter, i)
+            v.zoom = if i == c.active.selected { focus_zoom(v, pos, filter, i) } else { v.zoom.max(1.5) }
         },
         .Route if filter.path.len() >= 2 => return gesture_fit(v, pos, filter, true),
         .Route if c.active.selected < pos.len() => {
