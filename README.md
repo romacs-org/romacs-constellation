@@ -78,8 +78,9 @@ detail can name neighbors of items with up to 12 links. **From** and
 **To** give each link's direction. **Both ways** means each note
 links to the other. When names don't fit, follow the arrows.
 
-Click your starting marker to keep its labels in place as you cross
-other notes. While they stay pinned, hover previews pause. Press `1`
+When you zoom with the wheel, unpinned link labels appear once the
+map settles. Click your starting marker to keep its links active as
+you cross other notes. While they stay pinned, hover previews pause. Press `1`
 to inspect a crowded neighborhood or click empty space to resume
 previewing. Double-click a **From** label to open the note that links
 back, or click it once and press `RET`. Find the link to your starting

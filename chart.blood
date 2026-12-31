@@ -155,6 +155,8 @@ priv fn draw_chart(mut chart: Chart) needs { LabelText } {
     // A few pixels of residual camera motion can flip a caption across
     // its group. Fade in the final placements and their hit boxes together.
     let titles = v
+    // A selected note keeps its links while the pointer crosses other markers.
+    titles.defer_links = motion is .Zoom(_, _) && a.hover != NONE && a.hover != a.selected
     if chart.camera.pan_origin is .Some(origin) && !chart.g.groups.id.is_empty() &&
        a.depth == 0 && overview_scale(chart.positions.len(), v) {
         let (x, gx) = pan_axis(origin.x, v.center.x, v.zoom)

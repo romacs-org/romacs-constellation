@@ -18,6 +18,7 @@ pub struct View {
     priv palette: Palette = Palette {},
     priv grid_x: u8 = 0, priv grid_y: u8 = 0,
     priv traveling: bool = false,
+    priv defer_links: bool = false,
     priv arrival: f64 = 0.0,
     pub w: u64 = 1000, pub h: u64 = 680,
     pub center: Point = Point {}, pub zoom: f64 = 1.0,
