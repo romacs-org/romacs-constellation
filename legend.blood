@@ -100,7 +100,7 @@ priv fn legend_row(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelRe
     if short && r.y != status.y { return .None }
     let y = r.y + r.h / 2
     let c = b.c
-    text_tint(b, 0.065, 0.12, 0.18, 0.93)
+    plate_tint(b, 0.065, 0.12, 0.18, 0.93)
     label_background(c, r)
     LabelText.select(b.l, b.strong)
     legend_key(b, (r.x + 19).to_f64(), y.to_f64(), false)

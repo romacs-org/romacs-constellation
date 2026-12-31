@@ -43,14 +43,23 @@ priv fn sky_tint(p: Palette, surface: Ink, night: Ink) -> Ink {
 }
 
 priv fn text_tint(b: LabelBrush, r: f64, g: f64, blue: f64, alpha: f64) needs { LabelText } {
-    let p = b.palette
-    if !p.paper && ((p.r == 0 && p.g == 0 && p.b == 0) || blue > 0.2) {
+    if !b.palette.paper {
         LabelText.color(b.c, r, g, blue, alpha)
         return
     }
-    let ink = Ink { r: r * 255.0, g: g * 255.0, b: blue * 255.0 }
-    let adjusted = if p.paper { paper_ink(ink) } else { tint(ink, ground(p), 0.48) }
-    LabelText.color(b.c, adjusted.r / 255.0, adjusted.g / 255.0, adjusted.b / 255.0, alpha)
+    let ink = paper_ink(Ink { r: r * 255.0, g: g * 255.0, b: blue * 255.0 })
+    LabelText.color(b.c, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
+}
+
+priv fn plate_tint(b: LabelBrush, r: f64, g: f64, blue: f64, alpha: f64) needs { LabelText } {
+    let p = b.palette
+    if p.paper || (p.r == 0 && p.g == 0 && p.b == 0) {
+        text_tint(b, r, g, blue, alpha)
+        return
+    }
+    let base = Ink { r: r * 255.0, g: g * 255.0, b: blue * 255.0 }
+    let ink = tint(base, ground(p), 0.48)
+    LabelText.color(b.c, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
 }
 
 // This string contains only the generated Pango spans, never the note title.

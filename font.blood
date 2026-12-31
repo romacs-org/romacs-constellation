@@ -183,7 +183,7 @@ priv fn label_background(c: LabelContext, r: LabelRect) needs { LabelText } {
 
 priv fn label_plate(b: LabelBrush, r: LabelRect, book: bool, hue: u8) needs { LabelText } {
     let c = b.c
-    text_tint(b, 0.065, 0.12, 0.18, 0.93)
+    plate_tint(b, 0.065, 0.12, 0.18, 0.93)
     label_background(c, r)
     let x = r.x.to_f64()
     let y = (r.y + r.h / 2).to_f64()
@@ -205,11 +205,11 @@ priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect
         text_tint(b, 0.96, 0.99, 1.0, 1.0)
     } else {
         if item.backed {
-            text_tint(b, 0.01, 0.035, 0.07, 0.78)
+            plate_tint(b, 0.01, 0.035, 0.07, 0.78)
             label_background(c, box_rect)
         }
         LabelText.at(c, x, y + 1.0)
-        text_tint(b, 0.01, 0.035, 0.07, 0.94 * item.fade)
+        plate_tint(b, 0.01, 0.035, 0.07, 0.94 * item.fade)
         LabelText.show(c, l)
         let alpha = if item.dim { 0.38 } else { 1.0 }
         if book { text_tint(b, 0.95, 0.81, 0.59, 0.91 * alpha) }
