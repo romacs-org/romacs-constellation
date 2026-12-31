@@ -1,0 +1,107 @@
+namespace stars
+
+priv const STRAND_VIEW: View = View { w: 360, h: 200, zoom: 0.2 }
+
+priv fn strand_pixels(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> Vec<u8> {
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+    paint(mut p, g, pos, v, a, f, 0.0)
+    p
+}
+
+priv fn strand_pixel(x: u64, y: u64) -> u64 { 4 * (y * STRAND_VIEW.w + x) }
+
+test "strands keep one fine link visible without saturating a pile of crossings" {
+    let g = Catalog { names: Vec.filled(3600, "note"), books: Vec.filled(3600, false),
+        edges: Vec.from_fn(101) { i => Edge { a: 2 * i, b: 2 * i + 1 } } }
+    let pos = Vec.filled(3600, Point { y: 2000.0 })
+    for i in 0..101 {
+        let y = if i == 0 { -200.0 } else { 200.0 }
+        pos[2 * i] = Point { x: -600.0, y }
+        pos[2 * i + 1] = Point { x: 600.0, y }
+    }
+    for background in [0u64, 0xeff1f5] {
+        let v = STRAND_VIEW
+        v.palette = chart_palette(background)
+        let p = strand_pixels(g, pos, v, Active {}, project(g, Active {}))
+        let empty = Vec.filled<u8>(p.len(), 0)
+        sky(mut empty, v)
+        let single = strand_pixel(180, 60) + 1
+        let crowd = strand_pixel(180, 140) + 1
+        assert (p[single].to_i32() - empty[single].to_i32()).abs() >= 20
+        assert p[single + 4 * v.w] == empty[single + 4 * v.w]
+        assert (p[crowd].to_i32() - empty[crowd].to_i32()).abs() < 55
+        assert p[single + 2] == 255 && p[crowd + 2] == 255
+        let hover = strand_pixels(g, pos, v, Active { hover: 0 }, project(g, Active { hover: 0 }))
+        assert (hover[crowd].to_i32() - empty[crowd].to_i32()).abs() < 35
+        let end = strand_pixel(60, 140) + 1
+        assert (hover[end].to_i32() - empty[end].to_i32()).abs() < 65
+    }
+}
+
+test "strands trace only recorded hops past the local boundary and above overlapping notes" {
+    let g = Catalog { names: Vec.filled(40, "note"), books: Vec.filled(40, false),
+        edges: [Edge { a: 1, b: 0 }, Edge { a: 1, b: 2 }, Edge { a: 2, b: 3 }] }
+    let pos = Vec.filled(40, Point { x: -300.0 })
+    pos[0].x = -600.0
+    pos[1].x = 0.0
+    pos[2].x = 600.0
+    pos[3] = Point { x: 600.0, y: 400.0 }
+    let a = Active { start: 0, selected: 2, depth: 1, paused: true }
+    let f = project(g, a)
+    f.path = [0, 1, 2]
+    f.visible = Vec.filled(40, true)
+    f.visible[0] = false
+    let p = strand_pixels(g, pos, STRAND_VIEW, a, f)
+    for x in [90u64, 120, 245] {
+        let i = strand_pixel(x, 100)
+        assert p[i] > 210 && p[i] > p[i + 1]
+    }
+    assert p[strand_pixel(300, 140) + 1] < 65
+    assert p[strand_pixel(300, 180) + 1] < 90
+    assert p[strand_pixel(60, 100) + 1] > 180
+}
+
+test "strands trace arrowheads follow the stored direction independently of traversal" {
+    let g = Catalog { names: ["game", "history"], books: [false, false], edges: [Edge { a: 1, b: 0 }] }
+    let pos: Vec<Point> = [Point { x: -600.0 }, Point { x: 600.0 }]
+    for start in [0u64, 1] {
+        let a = Active { start, selected: 1 - start, paused: true }
+        let p = strand_pixels(g, pos, STRAND_VIEW, a, project(g, a))
+        let left = 0u8
+        let right = 0u8
+        for offset in 12..24 {
+            left = std.num.max(left, p[strand_pixel(60 + offset, 103)])
+            right = std.num.max(right, p[strand_pixel(300 - offset, 103)])
+        }
+        assert left > 160 && right < 100
+    }
+}
+
+test "strands route a direct link around a hub even in a small catalog" {
+    let g = Catalog { names: ["game", "history", "hub"], books: [false, false, false],
+                      edges: [Edge { a: 0, b: 1 }] }
+    let pos: Vec<Point> = [Point { x: -600.0 }, Point { x: 600.0 }, Point {}]
+    let a = Active { hover: 0 }
+    let f = project(g, a)
+    f.degree[2] = 50
+    let discs = direct_discs(g, pos, STRAND_VIEW, f, a, 0)
+    let path = direct_path(screen_point(pos[0], STRAND_VIEW), screen_point(pos[1], STRAND_VIEW),
+                           g.edges[0], discs, STRAND_VIEW)
+    assert path.len() > 2
+    for disc in discs { if disc.id == 2 { assert !path_crosses(path, disc, 0.0) } }
+}
+
+test "strands highlight the current hop and ignore a stale step" {
+    let g = Catalog { names: ["game", "place", "history"], books: [false, false, false],
+                      edges: [Edge { a: 0, b: 1 }, Edge { a: 2, b: 1 }] }
+    let pos: Vec<Point> = [Point { x: -600.0 }, Point {}, Point { x: 600.0 }]
+    let a = Active { selected: 2, start: 0, paused: true }
+    let f = project(g, a)
+    let plain = strand_pixels(g, pos, STRAND_VIEW, a, f)
+    a.step = 1
+    let current = strand_pixels(g, pos, STRAND_VIEW, a, f)
+    let rim = strand_pixel(180, 94) + 1
+    assert current[rim].to_u64() > plain[rim].to_u64() + 70
+    a.step = 3
+    assert plain == strand_pixels(g, pos, STRAND_VIEW, a, f)
+}
