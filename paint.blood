@@ -579,10 +579,10 @@ priv fn preview_span(from: f64, to: f64, length: f64) -> (f64, f64) {
     (middle - half, middle + half)
 }
 
-// A lit link runs between the two outlines and around the groups in its way.
-priv fn preview_link(mut p: Vec<u8>, v: View, g: Grouping, discs: Vec<Disc>, link: Bridge, ink: Ink, opacity: f64) {
-    let a = g.regions[link.a]
-    let b = g.regions[link.b]
+// A group link runs between the two outlines and around the groups in its way.
+priv fn bridge_path(v: View, regions: Vec<Region>, discs: Vec<Disc>, link: Bridge) -> Vec<Point> {
+    let a = regions[link.a]
+    let b = regions[link.b]
     let from = group_center(a, v)
     let to = group_center(b, v)
     let length = point_distance(from, to)
@@ -590,8 +590,11 @@ priv fn preview_link(mut p: Vec<u8>, v: View, g: Grouping, discs: Vec<Disc>, lin
     let bow = if link.weight > 1 { 0.045 * (end - begin) * (end - begin) * length } else { 0.0 }
     let start = Point { x: from.x.lerp(to.x, begin), y: from.y.lerp(to.y, begin) }
     let stop = Point { x: from.x.lerp(to.x, end), y: from.y.lerp(to.y, end) }
-    let path = clear_path(start, stop, bow, Edge { a: link.a, b: link.b }, discs, v)
-    for at in [start, stop] { jewel(mut p, v, at, 1.65, false, tint(ink, PEARL, 0.45), 0.96, 0.15, 0.0) }
+    clear_path(start, stop, bow, Edge { a: link.a, b: link.b }, discs, v)
+}
+
+priv fn preview_link(mut p: Vec<u8>, v: View, path: Vec<Point>, ink: Ink, opacity: f64) {
+    for at in [path[0], path[path.len() - 1]] { jewel(mut p, v, at, 1.65, false, tint(ink, PEARL, 0.45), 0.96, 0.15, 0.0) }
     path_stroke(mut p, v, path, ink, opacity, false)
 }
 
@@ -629,7 +632,8 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmph
             let dest = if source == link.a { b } else { a }
             let r = dest.radius * v.zoom * GROUP_RIM
             if r >= 5.0 { ring(mut p, v, group_center(dest, v), r, note_ink(dest.hue.to_u8()), 0.44) }
-            preview_link(mut p, v, g, discs, link, ink, bridge_opacity(link.weight, strongest, emphasis, true))
+            preview_link(mut p, v, bridge_path(v, g.regions, discs, link), ink,
+                         bridge_opacity(link.weight, strongest, emphasis, true))
         } else {
             resting_link(mut p, v, g, link, ink, bridge_opacity(link.weight, strongest, emphasis, false))
         }
