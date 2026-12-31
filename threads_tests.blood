@@ -168,13 +168,81 @@ test "a citation of a Library item gives neither end the note cue" {
     assert p[2] < plain[2] + 10 && p[3] < plain[3] + 10
 }
 
-test "pointing at a group or a note leaves only its own highlights" {
+test "note focus and browsing leave only their own highlights" {
     let edges: Vec<Edge> = [Edge { a: 321, b: 241 }]
-    for a in [Active { landmark: 0 }, Active { hover: 5 }, Active { selected: 5 }, Active { browsing: 0 }] {
+    for a in [Active { hover: 5 }, Active { selected: 5 }, Active { browsing: 0 }] {
         let c = threads_chart(edges)
         let p = threads_paleness(c, a)
         let plain = threads_paleness(threads_chart([]), a)
         assert p[0] < plain[0] + 10 && p[3] < plain[3] + 10
+    }
+}
+
+test "group preview keeps cross-group notes bright nearby and dim but distinct elsewhere" {
+    let c = threads_chart([Edge { a: 321, b: 241 }])
+    let rest = threads_paleness(c, Active {})
+    let away = threads_paleness(c, Active { landmark: 0 })
+    let plain = threads_paleness(threads_chart([]), Active { landmark: 0 })
+    let near = threads_paleness(c, Active { landmark: 240 })
+    assert near[0] == rest[0] && near[0] > near[1] + 60
+    assert near[3] > plain[3] + 25 && near[3] + 60 < rest[3]
+    for i in [0u64, 3] {
+        assert away[i] > plain[i] + 25 && away[i] + 60 < rest[i]
+    }
+    assert away[1] == plain[1] && away[1] < near[1]
+    c.g.groups.bridges = [Bridge { a: c.g.groups.id[240], b: c.g.groups.id[320], weight: 1 }]
+    let linked = threads_paleness(c, Active { landmark: 240 })
+    assert linked[0] == rest[0] && linked[3] == rest[3]
+}
+
+test "a related Library hub covers a cross-group note during preview" {
+    let c = threads_chart([Edge { a: 321, b: 241 }])
+    let v = c.camera.view
+    let a = Active { landmark: 240 }
+    let ids = c.g.groups.id
+    c.g.groups.bridges = [Bridge { a: ids[240], b: ids[0], weight: 1 }]
+    c.g.books[0] = true
+    assert threads_paleness(c, a)[0] > 160
+    c.positions[0] = Point { x: -1215.0 }
+    let covered = visibility_paint(c, c.positions, v, a)
+    c.positions[241] = Point { x: 9000.0 }
+    let hub = visibility_paint(c, c.positions, v, a)
+    let at = 4 * (v.w * 200 + 160)
+    assert covered[at + 2].to_u64() > covered[at].to_u64() + 80
+    for k in 0..3 { assert covered[at + k] == hub[at + k] }
+}
+
+// A pale core between two mint edges, on either possible legend row.
+priv fn threads_key(p: Vec<u8>, v: View) -> bool {
+    for y in [32u64, v.h - 32] {
+        for x in 4..(v.w - 4) {
+            let at = 4 * (y * v.w + x)
+            if p[at] < 235 || p[at + 1] < 235 || p[at + 2] < 235 { continue }
+            let left = at - 12
+            let right = at + 16
+            if p[left + 1] > 200 && p[left + 2] < 140 && p[right + 1] > 200 && p[right + 2] < 140 { return true }
+        }
+    }
+    false
+}
+
+test "cross-group key follows the overview cue and falls back to the compact legend" {
+    let c = threads_chart([])
+    let v = View { w: 1250, h: 400, zoom: 0.2 }
+    c.g.edges = [Edge { a: 321, b: 250 }, Edge { a: 242, b: 241 }]
+    provide { LabelText } {
+        assert !threads_key(title_pixels(c.g, c.positions, v, Active {}, project(c.g, Active {})), v)
+        c.g.edges.push(Edge { a: 321, b: 241 })
+        for a in [Active {}, Active { landmark: 240 }] {
+            let p = title_pixels(c.g, c.positions, v, a, project(c.g, a))
+            assert threads_key(p, v)
+        }
+        for a in [Active { hover: 241 }, Active { selected: 241 }, Active { browsing: 240 }] {
+            assert !threads_key(title_pixels(c.g, c.positions, v, a, project(c.g, a)), v)
+        }
+        v.w = 450
+        let small = title_pixels(c.g, c.positions, v, Active {}, project(c.g, Active {}))
+        assert !threads_key(small, v) && title_ink(small, v, 16, 16, 418, 32) > 160
     }
 }
 
@@ -217,4 +285,35 @@ test "each titled group cues at most three quiet notes with different destinatio
     for n in count { assert n <= THREAD_NOTES }
     assert count[ids[255]] > 1
     for note in notes { if ids[note] == ids[255] { assert note != 240 } }
+}
+
+test "the cross-group key stays beside status across note hover in a tight corner" {
+    let v = View { w: 1100, h: 400 }
+    let status = LabelRect { x: 16, y: 352, w: 420, h: 32 }
+    let caption = LabelRect { x: 510, y: 352, w: 168, h: 32 }
+    for connectors in [true, false] {
+        let p = threads_canvas(v)
+        provide { LabelText } {
+            let surface = LabelText.image(mut p, 0, 1100, 400, 4400)
+            defer LabelText.drop_surface(surface)
+            let ctx = LabelText.create(surface)
+            defer LabelText.destroy(ctx)
+            let l = label_layout(ctx)
+            defer LabelText.unref(l)
+            let strong = LabelText.font(c"Noto Sans Semi-Bold 13px")
+            defer LabelText.free(strong)
+            let normal = LabelText.font(c"Noto Sans 12px")
+            defer LabelText.free(normal)
+            let b = LabelBrush { c: ctx, l, normal, strong }
+            let r = legend_draw(b, v, status, [status, caption], [], true, connectors) ?? LabelRect {}
+            assert r.y == status.y && r.x + r.w == 1084
+            assert label_clear(r, [status, caption])
+            LabelText.flush(surface)
+            assert threads_key(p, v) == connectors
+            assert p[4 * (368 * v.w + 1082) + 3] > 180
+            assert p[4 * (368 * v.w + 1083) + 3] == 0
+            let blocked = legend_draw(b, v, status, [status], [caption, r], true, connectors) ?? LabelRect {}
+            assert blocked.y == 16 && label_clear(blocked, [status, caption, r])
+        }
+    }
 }
