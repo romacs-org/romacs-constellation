@@ -34,7 +34,9 @@ priv fn gap_weight(i: u64, root: u64, parent: Vec<u64>, links: LensLinks, degree
         let neighbor = links.targets[j]
         if parent[neighbor] == root { rarest = std.num.min(rarest, degree[neighbor]) }
     }
-    1 + 12 / rarest
+    // Exclude the root from fanout. The catalog limit keeps even the
+    // widest intermediary worth at least one ticket per destination.
+    50000 / (rarest - 1)
 }
 
 priv fn wander_weight(i: u64, root: u64, parent: Vec<u64>, degree: u64) -> u64 {

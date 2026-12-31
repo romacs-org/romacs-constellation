@@ -91,13 +91,31 @@ test "discovery weighs the rarest shared intermediary even when a hub is visited
         repeated.edges.push(Edge { a: 2, b: 2 })
     }
     let rare = 0u64
-    for roll in 0..256 {
+    for sample in 0..256 {
+        let roll = sample * 104729
         let note = discover(g, 0, true, roll)
         assert note == 3 || note == 4
         assert discover(repeated, 0, true, roll) == note
         if note == 3 { rare += 1 }
     }
     assert rare > 160 && rare < 256
+}
+
+test "discovery keeps a specific gap competitive against a hub with 1000 neighbors" {
+    let g = Catalog {
+        names: Vec.filled(1003, "Note"), books: Vec.filled(1003, false),
+        edges: Vec.from_fn(999) { i => Edge { a: 1, b: i + 3 } },
+    }
+    g.edges.push(Edge { a: 0, b: 1 })
+    g.edges.push(Edge { a: 0, b: 2 })
+    g.edges.push(Edge { a: 2, b: 1002 })
+    let specific = 0u64
+    for sample in 0..1000 {
+        let note = discover(g, 0, true, sample * 104729)
+        assert note >= 3 && note <= 1002
+        if note == 1002 { specific += 1 }
+    }
+    assert specific >= 350 && specific < 1000
 }
 
 test "discovery handles a 50000 node chain and hub without path enumeration" {
@@ -107,7 +125,7 @@ test "discovery handles a 50000 node chain and hub without path enumeration" {
         edges: Vec.from_fn(n - 1) { i => Edge { a: i + 1, b: i } },
     }
     let distant = discover(g, n - 1, false, NONE)
-    assert distant < n - 1
+    assert distant < n - 4
     assert discover(g, n - 1, true, NONE) == n - 3
     for i in 0..(n - 1) { g.edges[i].b = 0 }
     assert discover(g, 0, true, 0) == NONE
