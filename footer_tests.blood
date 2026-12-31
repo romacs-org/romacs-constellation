@@ -145,7 +145,7 @@ test "local hover owns the split even when a Library title resembles footer text
     let line = scope_summary(c.g, a, project(c.g, a), true)
     let prefix = "1 hop · 3 of 720 items / Library "
     let body = "$prefix$name / 2 links · 0 in · 2 out / Paused / "
-    let action = "t trace · m possible link · r random path · / search · 0 clear"
+    let action = "Click to select"
     assert line.text == "$body$action"
     let end = prefix.len() + name.len()
     let title = "${prefix.len()} $end foreground #f5f9ff"
@@ -161,7 +161,7 @@ test "full detail follows hover and restores the selected name and counts on lea
     let a = Active { selected: 240, hover: 241 }
     c.g.names[241] = "Σείριος · 198"
     let direct = scope_text(c.g, a, project(c.g, a))
-    assert direct.starts_with("Σείριος · 198 / 2 links · 1 in · 1 out / ")
+    assert direct == "Σείριος · 198 / 2 links · 1 in · 1 out / Click to select"
     a.hover = NONE
     a.paused = true
     let focus = scope_text(c.g, a, project(c.g, a))
