@@ -368,39 +368,32 @@ priv fn endpoint_name(g: Catalog, i: u64, direction: Direction) -> str {
 
 // Use the same members as the group outline. Clipping and title suppression
 // leave the core in place, and dragged outliers cannot pull it to one side.
-priv fn face_outward(mut items: Vec<LabelCandidate>, g: Catalog, pos: Vec<Point>, f: Filter, root: u64) {
-    let group = g.groups.id[root]
+priv fn face_outward(mut selection: LabelSelection, g: Catalog, pos: Vec<Point>, f: Filter, a: Active) {
+    let group = g.groups.id[a.browsing]
     let x = 0.0
     let count = 0u64
+    let neighbors = 0u64
+    let linked_hubs = 0u64
+    let hovering = a.hover < f.nearby.len()
     for i in 0..pos.len() {
+        let linked = hovering && i != a.hover && f.nearby[i]
+        if linked { neighbors += 1 }
         if f.visible[i] && f.degree[i] >= 50 && g.groups.id[i] == group &&
            !g.names[i].is_empty() && holds_member(g.groups.regions[group], pos[i]) {
             x += pos[i].x
             count += 1
+            if linked { linked_hubs += 1 }
         }
     }
     if count < 3 { return }
+    // A shared note keeps the hub arrangement even while their titles are hidden.
+    selection.fixed_sides = neighbors > 0 && linked_hubs == neighbors
     let center = x / count.to_f64()
-    for item in mut items {
+    for item in mut selection.titles {
         if f.degree[item.index] >= 50 && g.groups.id[item.index] == group {
             item.side = if pos[item.index].x < center { -1 } else { 1 }
         }
     }
-}
-
-// Keep the familiar arrangement when only the same reference hubs light up.
-priv fn fixed_sides(items: Vec<LabelCandidate>, a: Active, f: Filter) -> bool {
-    if a.browsing == NONE || a.hover >= f.nearby.len() { return false }
-    let hubs = 0u64
-    for item in items {
-        if item.side != 0 && f.nearby[item.index] && item.index != a.hover { hubs += 1 }
-    }
-    if hubs == 0 { return false }
-    let neighbors = 0u64
-    for i in 0..f.nearby.len() {
-        if i != a.hover && f.nearby[i] { neighbors += 1 }
-    }
-    hubs == neighbors
 }
 
 priv fn side_caption(t: LabelTitle, v: View, taken: Vec<LabelRect>, avoid: Vec<LabelRect>,

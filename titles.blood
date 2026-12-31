@@ -69,6 +69,7 @@ priv struct LabelSelection {
     outlines: Vec<Region> = [],
     active_obstacles: Vec<LabelRect> = [],
     routes: Vec<LabelRect> = [],
+    fixed_sides: bool = false,
     occupied: Vec<bool>,
 }
 
@@ -276,10 +277,10 @@ priv fn finish_titles(move selection: LabelSelection, grid: TitleGrid, g: Catalo
             } else if item.dim { item.opacity = 0.68 }
         }
     } else if overview { label_clusters(mut titles, g.edges, pos, v, f) }
-    if mapped && a.browsing < pos.len() && a.start == NONE && a.selected == NONE && (!overview || v.traveling) {
-        face_outward(mut titles, g, pos, f, a.browsing)
-    }
     selection.titles = move titles
+    if mapped && a.browsing < pos.len() && a.start == NONE && a.selected == NONE && (!overview || v.traveling) {
+        face_outward(mut selection, g, pos, f, a)
+    }
     selection
 }
 
