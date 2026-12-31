@@ -203,23 +203,14 @@ priv fn label_draw(c: LabelContext, l: LabelLayout, item: LabelCandidate, box_re
         LabelText.color(c, 0.96, 0.99, 1.0, 1.0)
     } else {
         if item.backed {
-            LabelText.color(c, 0.01, 0.035, 0.07, if item.landmark { 0.95 * item.fade } else { 0.78 })
+            LabelText.color(c, 0.01, 0.035, 0.07, 0.78)
             label_background(c, box_rect)
         }
         LabelText.at(c, x, y + 1.0)
         LabelText.color(c, 0.01, 0.035, 0.07, 0.94 * item.fade)
         LabelText.show(c, l)
         let alpha = if item.dim { 0.38 } else { 1.0 }
-        if item.landmark {
-            label_color(c, item.tone, item.fade * item.opacity)
-            let tip = (box_rect.x + box_rect.w - 10).to_f64()
-            let middle = (box_rect.y + box_rect.h / 2).to_f64()
-            LabelText.weight(c, 1.5)
-            LabelText.at(c, tip - 3.0, middle - 3.0)
-            LabelText.line(c, tip, middle)
-            LabelText.line(c, tip - 3.0, middle + 3.0)
-            LabelText.stroke(c)
-        } else if book { LabelText.color(c, 0.95, 0.81, 0.59, 0.91 * alpha) }
+        if book { LabelText.color(c, 0.95, 0.81, 0.59, 0.91 * alpha) }
         else if item.rank >= 4 { LabelText.color(c, 0.78, 0.91, 0.93, 0.96 * alpha) }
         else { LabelText.color(c, 0.64, 0.76, 0.82, 0.87 * alpha) }
     }
@@ -244,7 +235,7 @@ priv fn label_marker(item: LabelCandidate, gap: i32) -> LabelRect {
 
 @derive(Copy)
 priv struct LabelBrush {
-    c: LabelContext, l: LabelLayout, normal: LabelFont, strong: LabelFont,
+    c: LabelContext, l: LabelLayout, normal: LabelFont, strong: LabelFont, compact: LabelFont,
 }
 
 priv struct LabelTitle {
@@ -529,7 +520,7 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
         for marker in stack.hubs { taken.push(marker) }
     }
     let outlines = if group_preview(f, active, v) { selection.outlines } else { [] }
-    draw_landmarks(brush, g, v, plans, outlines, margins, mut taken, mut map.landmarks)
+    draw_landmarks(brush, g, v, plans, outlines, active.landmark, margins, obstacles.preferred, mut taken, mut map.landmarks)
     for r in margins { taken.push(r) }
     draw_endpoints(brush, g, v, f, selection.endpoints, obstacles, mut taken, mut map)
     label_remaining(brush, g, v, active, stack, status,
@@ -579,7 +570,9 @@ priv fn label_render(c: LabelContext, g: Catalog, v: View, f: Filter, active: Ac
     let strong = if !g.groups.id.is_empty() && v.w >= 900 && v.zoom >= 0.45 { LabelText.font(c"Noto Sans Semi-Bold 14px") }
         else { LabelText.font(c"Noto Sans Semi-Bold 13px") }
     defer LabelText.free(strong)
-    let brush = LabelBrush { c, l, normal, strong }
+    let compact = LabelText.font(c"Noto Sans Semi-Bold 12px")
+    defer LabelText.free(compact)
+    let brush = LabelBrush { c, l, normal, strong, compact }
     let selection = label_scan(g, pos, v, active, f)
     label_layers(brush, g, v, f, active, selection, label_trace(g, pos, v, f), mut map)
 }
