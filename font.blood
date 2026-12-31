@@ -194,18 +194,17 @@ priv fn label_accent(b: LabelBrush, book: bool, alpha: f64) needs { LabelText } 
 }
 
 @derive(Copy)
-priv enum LabelFill { Status, Caption, Hint, Group(u8), Rim(u8), Badge }
+priv enum LabelFill { Status, Endpoint, Title, Caption, Hint, Group(u8), Rim(u8), Badge }
 
 priv fn label_background(b: LabelBrush, r: LabelRect, fill: LabelFill, alpha: f64) needs { LabelText } {
     let c = b.c
     match fill {
-        .Status => raised_tint(b, 0.065, 0.12, 0.18, alpha),
-        .Caption => plate_tint(b, 0.01, 0.035, 0.07, alpha),
-        .Hint => raised_tint(b, 0.02, 0.055, 0.105, alpha),
-        .Group(hue) => {
-            let ink = tint(NIGHT, note_ink(hue), 0.20)
-            plate_tint(b, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
-        },
+        .Status => card_tint(b, alpha),
+        .Endpoint => endpoint_tint(b, alpha),
+        .Title => raised_tint(b, TITLE_LIFT, 0.01, 0.035, 0.07, alpha),
+        .Caption => plate_tint(b, alpha),
+        .Hint => raised_tint(b, CARD_LIFT, 0.02, 0.055, 0.105, alpha),
+        .Group(hue) => hover_tint(b, hue, alpha),
         .Rim(hue) => label_color(b, hue, alpha),
         .Badge => text_tint(b, 0.41, 0.79, 1.0, alpha),
     }
@@ -242,12 +241,12 @@ priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect
         text_tint(b, 0.96, 0.99, 1.0, 1.0)
     } else {
         if !(item.direction is .None) {
-            label_background(b, box_rect, .Status, 1.0)
+            label_background(b, box_rect, .Endpoint, 1.0)
         } else if item.backed {
             label_background(b, box_rect, .Caption, 0.78)
         }
         LabelText.at(c, x, y + 1.0)
-        plate_tint(b, 0.01, 0.035, 0.07, 0.94 * item.fade)
+        plate_tint(b, 0.94 * item.fade)
         LabelText.show(c, l)
         let alpha = if item.dim { 0.38 } else { 1.0 }
         if book { text_tint(b, 0.95, 0.81, 0.59, 0.91 * alpha) }

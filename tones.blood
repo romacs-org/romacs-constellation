@@ -58,25 +58,46 @@ priv fn paper_diamond(b: LabelBrush) needs { LabelText } {
     LabelText.color(b.c, PAPER_AMBER.r / 255.0, PAPER_AMBER.g / 255.0, PAPER_AMBER.b / 255.0, 1.0)
 }
 
-priv fn raised_tint(b: LabelBrush, r: f64, g: f64, blue: f64, alpha: f64) needs { LabelText } {
-    let p = b.palette
-    if p.paper || (p.r == 0 && p.g == 0 && p.b == 0) {
-        text_tint(b, r, g, blue, alpha)
-        return
-    }
-    let ink = tint(ground(p), PEARL, 0.085)
+// Black and paper keep their own fills. Any other dark theme lends its hue.
+priv fn themed(p: Palette) -> bool { !p.paper && (p.r != 0 || p.g != 0 || p.b != 0) }
+
+priv const CARD_LIFT: f64 = 0.085
+priv const TITLE_LIFT: f64 = 0.045
+
+priv fn raised(p: Palette, lift: f64) -> Ink { tint(ground(p), PEARL, lift) }
+
+priv fn ink_tint(b: LabelBrush, ink: Ink, alpha: f64) needs { LabelText } {
     LabelText.color(b.c, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
 }
 
-priv fn plate_tint(b: LabelBrush, r: f64, g: f64, blue: f64, alpha: f64) needs { LabelText } {
-    let p = b.palette
-    if p.paper || (p.r == 0 && p.g == 0 && p.b == 0) {
-        text_tint(b, r, g, blue, alpha)
+priv fn raised_tint(b: LabelBrush, lift: f64, r: f64, g: f64, blue: f64, alpha: f64) needs { LabelText } {
+    if themed(b.palette) { ink_tint(b, raised(b.palette, lift), alpha) }
+    else { text_tint(b, r, g, blue, alpha) }
+}
+
+// Unrelated titles sink below the sky, and lettering keeps this dark edge.
+priv fn plate_tint(b: LabelBrush, alpha: f64) needs { LabelText } {
+    if themed(b.palette) { ink_tint(b, tint(Ink { r: 0.0, g: 0.0, b: 0.0 }, ground(b.palette), 0.7), alpha) }
+    else { text_tint(b, 0.01, 0.035, 0.07, alpha) }
+}
+
+priv fn hover_tint(b: LabelBrush, hue: u8, alpha: f64) needs { LabelText } {
+    if themed(b.palette) {
+        ink_tint(b, tint(raised(b.palette, TITLE_LIFT), note_ink(hue), 0.12), alpha)
         return
     }
-    let base = Ink { r: r * 255.0, g: g * 255.0, b: blue * 255.0 }
-    let ink = tint(base, ground(p), 0.48)
-    LabelText.color(b.c, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
+    let ink = tint(NIGHT, note_ink(hue), 0.20)
+    text_tint(b, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
+}
+
+priv fn card_tint(b: LabelBrush, alpha: f64) needs { LabelText } {
+    raised_tint(b, CARD_LIFT, 0.065, 0.12, 0.18, alpha)
+}
+
+// On black the nebula behind a caption can match the footer's fill.
+priv fn endpoint_tint(b: LabelBrush, alpha: f64) needs { LabelText } {
+    if b.palette.paper || themed(b.palette) { card_tint(b, alpha) }
+    else { text_tint(b, 0.10, 0.17, 0.25, alpha) }
 }
 
 // This string contains only the generated Pango spans, never the note title.
