@@ -277,8 +277,11 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
         c.active.hover = NONE
     }
     let selected = c.active.selected
+    // A trace toggle leaves the same targets on screen until the next draw.
+    // It still cancels a press that began before the key.
+    let keep_links = kind == "trace" && c.press.is_none()
     gesture_clear(mut c)
-    if kind != "pause" && kind != "open" && kind != "fit" { c.links = [] }
+    if !keep_links && kind != "pause" && kind != "open" && kind != "fit" { c.links = [] }
     if kind == "leave" || kind == "cancel" || kind == "resize" {
         c.pointer = .Away
         c.active.hover = NONE

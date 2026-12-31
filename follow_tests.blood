@@ -179,3 +179,25 @@ test "a subsequent click elsewhere, after a delay or after hiding uses the new m
         }
     }
 }
+
+test "a click right after arming a trace still follows the painted name" {
+    provide { LabelText } {
+        for covered in [false, true] {
+            let c = follow_chart(true, false)
+            let p = link_input(c, 321)
+            let point = Point { x: p.x, y: p.y }
+            if covered {
+                let v = c.camera.view
+                let d = gesture_offset(v, point)
+                c.positions[242] = Point { x: d.x/v.zoom, y: d.y/v.zoom }
+                assert gesture_pick(v, point, c.positions, c.g.books, c.lens) == 242
+            }
+            // All three events can be dispatched before the surface redraws.
+            let _ = interact(mut c, "trace", Input {}, 6.0)
+            let _ = interact(mut c, "down", p, 6.01)
+            let _ = interact(mut c, "up", p, 6.02)
+            assert c.lens.path == [241u64, 321]
+            assert interact(mut c, "open", Input {}, 6.03) == 321
+        }
+    }
+}
