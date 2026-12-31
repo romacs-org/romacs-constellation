@@ -4,9 +4,10 @@ namespace stars
 priv struct Ink { r: f64, g: f64, b: f64 }
 
 // The whole grouped map turns quiet while one note shows its links.
-// With only a few links, their far ends light up as well. At rest a few
-// connector notes stand out instead. A rare link marks its far end, since
-// the rings of two close hubs can hide its whole arrow.
+// With only a few links, their far ends light up as well. A few connector
+// notes carry a small ring, which fades while another note has the focus.
+// A rare link marks its far end, since the rings of two close hubs can hide
+// its whole arrow.
 @derive(Copy)
 priv enum Stage { Open, Connector, Quiet, Endpoint, Rare(Direction) }
 
@@ -453,7 +454,8 @@ priv fn star_halo(s: Star, v: View) -> f64 {
 priv fn star_opacity(s: Star, v: View, quiet: bool) -> f64 {
     let map = s.group != std.u16.MAX && v.zoom < 0.45
     if s.dim && !s.active {
-        if s.stage is .Connector { return 0.48 }
+        // A faded hub is no more opaque than its neighbors, so a lit link shows through.
+        if s.stage is .Connector && s.degree < OVERVIEW_DEGREE { return 0.34 }
         return if !(s.stage is .Open) { 0.19 } else if s.group == std.u16.MAX { 0.25 } else if map { 0.31 } else { 0.48 }
     }
     if quiet && !s.book && s.degree < OVERVIEW_DEGREE { return 0.70 }
@@ -476,13 +478,12 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
     let degree = s.degree.to_f64()
     let bright = (degree / 11.0).min(1.0)
     let hub = ((degree - 34.0) / 24.0).clamp(0.0, 1.0)
-    // A pale core marks a connector note. Its size and halo keep their meaning.
-    let pale = if s.stage is .Connector { 0.75 } else { 0.04 * bright + 0.14 * hub }
-    let core = tint(if s.book { AMBER } else { note_ink(s.hue) }, PEARL, pale)
+    let core = tint(if s.book { AMBER } else { note_ink(s.hue) }, PEARL, 0.04 * bright + 0.14 * hub)
     let outline = marker_outline(s.degree, v.zoom)
     // Most direct endpoints are tiny. Light them without changing their size.
     if s.stage is .Endpoint { jewel(mut p, v, s.at, s.radius + 1.5, s.book, core, 0.42, 0.55, 0.0) }
-    jewel(mut p, v, s.at, s.radius, s.book, core, star_opacity(s, v, quiet), star_halo(s, v), outline)
+    if s.stage is .Connector { signpost(mut p, v, s, star_opacity(s, v, quiet)) }
+    else { jewel(mut p, v, s.at, s.radius, s.book, core, star_opacity(s, v, quiet), star_halo(s, v), outline) }
     if s.active || s.path != NONE {
         let c = if s.selected || (s.active && s.group != std.u16.MAX) { PEARL }
                 else if s.active { core } else { VIOLET }
@@ -547,14 +548,16 @@ priv fn paint_links(mut p: Vec<u8>, v: View, edges: Vec<Edge>, stars: Vec<Star>,
     for e in back { connect(mut p, v, stars, discs, e, link_direction(e, focus), false, time) }
 }
 
+// A faded ring goes below everything the focus lights. No other marker moves.
 priv fn star_layer(s: Star) -> u64 {
-    if s.path != NONE || s.stage is .Endpoint { 2 } else if s.degree >= OVERVIEW_DEGREE { 1 } else { 0 }
+    if s.path != NONE || s.stage is .Endpoint { 3 } else if s.degree >= OVERVIEW_DEGREE { 2 }
+    else if s.stage is .Connector && s.dim { 0 } else { 1 }
 }
 
 priv fn paint_stars(mut p: Vec<u8>, v: View, stars: Vec<Star>, browsing: u64, focus: u64, selected: u64, quiet: bool) {
-    for layer in 0..3 {
+    for layer in 0..4 {
         for s in stars {
-            if !s.active && star_layer(s) == layer { draw_star(mut p, v, s, quiet && layer == 0) }
+            if !s.active && star_layer(s) == layer { draw_star(mut p, v, s, quiet && layer < 2) }
         }
     }
     // Pins are drawn over the hub, so their rare rings go down before it.
@@ -593,8 +596,10 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     // Give the landmark a double ring without reserving arrow space for a selection.
     if active.browsing < stars.len() { stars[active.browsing].selected = true }
     let quiet = active.browsing < stars.len() && focus == NONE && !bundle
-    if bundle && focus == NONE && active.browsing == NONE && filter.path.is_empty() {
-        for i in thread_notes(g, filter.degree) { stars[i].stage = .Connector }
+    if thread_scope(g, view, active) {
+        let notes = if group_preview(filter, active, view) { example_notes(g, filter.degree, g.groups.id[active.landmark]) }
+                    else { thread_notes(g, filter.degree) }
+        mark_threads(mut stars, notes, focus != NONE)
     }
     paint_stars(mut pixels, view, stars, active.browsing, focus, selected, quiet)
 }

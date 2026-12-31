@@ -41,9 +41,11 @@ priv fn legend_text(b: LabelBrush, text: str, x: i32, y: i32) needs { LabelText 
 
 priv fn legend_thread(b: LabelBrush, x: i32, y: i32, gap: i32) needs { LabelText } {
     let c = b.c
+    // The map's ring, at the size of the other keys.
     legend_key(b, x.to_f64(), y.to_f64(), false)
-    text_tint(b, 0.97, 1.0, 1.0, 1.0)
-    LabelText.weight(c, 5.0)
+    let core = signpost_core(b.palette)
+    LabelText.color(c, core.r / 255.0, core.g / 255.0, core.b / 255.0, 1.0)
+    LabelText.weight(c, 9.0 * SIGNPOST_CORE)
     LabelText.at(c, x.to_f64(), y.to_f64())
     LabelText.line(c, x.to_f64(), y.to_f64())
     LabelText.stroke(c)
