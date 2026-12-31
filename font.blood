@@ -598,52 +598,53 @@ priv fn scope_text(g: Catalog, a: Active, f: Filter) -> str {
     scope_summary(g, a, f, true)
 }
 
+priv fn item_count(n: u64) -> str {
+    if n == 1 { "1 item" } else { "$n items" }
+}
+
+priv fn detail_summary(g: Catalog, a: Active, f: Filter, target: u64, show_group: bool) -> str {
+    let area = g.groups.regions[g.groups.id[target]]
+    let size = item_count(area.size)
+    let counts = marker_directions(f, target)
+    if !show_group { return "$counts | $size" }
+    let degree = f.degree[target]
+    let links = if degree == 1 { "1 link" } else { "$degree links" }
+    let subject = if target == area.leader { item_links(links, g.books[target]) }
+                  else { "${g.names[target]} | $links" }
+    let hint = if a.hover == NONE { "" } else { " | Scroll to zoom" }
+    "Group ${g.names[area.leader]} | $size / $subject | $counts$hint"
+}
+
 priv fn scope_summary(g: Catalog, a: Active, f: Filter, show_group: bool) -> str {
     let count = g.names.len()
+    let items = item_count(count)
     let edges = g.edges.len()
-    let status = if a.depth == 0 || a.selected == NONE {
-        "$count nodes   ·   $edges links"
-    } else {
+    let grouped = !g.groups.id.is_empty()
+    let target = if a.hover != NONE { a.hover } else { a.selected }
+    let status = if grouped && a.browsing < count && a.hover == NONE && a.start == NONE {
+        let size = item_count(g.groups.regions[g.groups.id[a.browsing]].size)
+        if show_group { "Group ${g.names[a.browsing]} | $size" } else { size }
+    } else if grouped && target < count && a.start == NONE && a.depth == 0 {
+        detail_summary(g, a, f, target, show_group)
+    } else if a.depth != 0 && a.selected != NONE {
         let visible = 0u64
         for on in f.visible { if on { visible += 1 } }
         let area = if a.depth == 1 { "1 hop" } else { "2 hops" }
-        "$area   ·   $visible of $count nodes"
-    }
-    if !g.groups.id.is_empty() && a.depth == 0 {
-        let groups = g.groups.regions.len()
-        status = "$count nodes   ·   $groups groups   ·   $edges links"
-    }
-    let target = if a.hover != NONE { a.hover } else { a.selected }
-    if !g.groups.id.is_empty() && target < count && a.start == NONE && a.depth == 0 {
-        let area = g.groups.regions[g.groups.id[target]]
-        let n = area.size
-        let degree = f.degree[target]
-        let links = if degree == 1 { "1 link" } else { "$degree links" }
-        status = "$links   ·   $n in group"
-        if show_group {
-            let hint = if a.hover == NONE { "" } else { "   ·   Scroll to zoom" }
-            let group = g.names[area.leader]
-            let name = g.names[target]
-            let size = if n == 1 { "1 item" } else { "$n items" }
-            let subject = if target == area.leader { item_links(links, g.books[target]) } else { "$name   ·   $links" }
-            status = "$group   ·   $size     /     $subject$hint"
-        }
-    }
-    if !g.groups.id.is_empty() && a.browsing < count && a.hover == NONE && a.start == NONE {
-        let n = g.groups.regions[g.groups.id[a.browsing]].size
-        status = if show_group { "${g.names[a.browsing]}   ·   $n in group" } else { "$n in group" }
-    }
+        "$area | $visible of $items"
+    } else if grouped && a.depth == 0 {
+        "$items | ${g.groups.regions.len()} groups | $edges links"
+    } else { "$items | $edges links" }
     if a.start != NONE {
         let path = if a.start == a.selected || a.selected == NONE { "Pick a destination" }
             else if f.path.is_empty() { "No path in view" }
             else if f.path.len() == 2 { "1 link" }
             else { "${f.path.len() - 1} links" }
-        status = "Trace   ·   $path     /     $status"
+        status = "Trace | $path | $status"
     }
-    if !g.groups.id.is_empty() && (a.browsing != NONE || a.selected != NONE || a.depth != 0) {
-        status = "0 Overview    /    $status"
+    if grouped && (a.browsing != NONE || a.selected != NONE || a.depth != 0) {
+        status = "0 Overview | $status"
     }
-    if a.paused { "$status   ·   Paused" } else { status }
+    if a.paused { "$status | Paused" } else { status }
 }
 
 priv fn readout_fits(v: View) -> bool {
@@ -682,7 +683,7 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
     }
     if marker {
         LabelText.ellipsis(b.l, 3)
-        let compact = "$counts   ·   ${g.names[a.hover]}"
+        let compact = "$counts   |   ${g.names[a.hover]}"
         let plate = place_readout(b, v, a, taken, trace, true, compact, .Compact)
         if plate.is_some() { return plate }
     }

@@ -289,7 +289,7 @@ priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
     // A head moved inside the frame may share a short stretch with another.
     let limit = if crowded { 0.75 } else if bold && offset == end { bold_head(shaft) } else { 1.0 }
     let scale = (shaft / HEAD_LENGTH).min(limit)
-    let alpha = emphasis * if crowded { 0.72 } else { 0.96 }
+    let alpha = emphasis * if crowded { 0.88 } else { 0.96 }
     let tip = Point { x: b.at.x - u.x * offset, y: b.at.y - u.y * offset }
     let back = Point { x: tip.x - HEAD_LENGTH * scale * u.x, y: tip.y - HEAD_LENGTH * scale * u.y }
     let wing = 2.5 * scale
@@ -320,7 +320,7 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
     shape[path.len() - 1] = Point { x: b.at.x - u.x * inset_b, y: b.at.y - u.y * inset_b }
     let alpha = if trail || !(crowded_a || crowded_b) { 0.96 }
                 else if a.group != std.u16.MAX { (1.8 / std.num.max(a.spokes, b.spokes).to_f64().sqrt()).min(0.50) }
-                else { 0.58 }
+                else if crowded_b { 0.66 } else { 0.58 }
     path_stroke(mut p, v, shape, c, alpha, bold)
     // Only the selection has an outer ring. Reclaim that space on short links.
     if shaft < HEAD_LENGTH {
@@ -344,12 +344,14 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
     jewel(mut p, v, at, 1.85, false, tint(c, PEARL, 0.65), pulse * (6.0 * t * (1.0 - t)).min(1.0), 0.31, 0.0)
 }
 
-priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, discs: Vec<Disc>, e: Edge, focus: bool, time: f64) {
+priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, discs: Vec<Disc>, e: Edge, direction: Direction, time: f64) {
     let a = stars[e.a]
     let b = stars[e.b]
     let trail = a.path != NONE && b.path != NONE && (a.path + 1 == b.path || b.path + 1 == a.path)
-    let lit = trail || focus
-    let c = if trail { VIOLET } else if focus { MINT }
+    let lit = trail || !(direction is .None)
+    let c = if trail { VIOLET }
+            else if direction is .Incoming { Ink { r: 98.0, g: 185.0, b: 255.0 } }
+            else if direction is .Outgoing { MINT }
             else if a.group != b.group { Ink { r: 122.0, g: 169.0, b: 211.0 } }
             else if a.group != std.u16.MAX { note_ink(a.hue) }
             else if a.book || b.book { Ink { r: 166.0, g: 145.0, b: 242.0 } }
@@ -464,10 +466,10 @@ priv fn paint_links(mut p: Vec<u8>, v: View, edges: Vec<Edge>, stars: Vec<Star>,
     for layer in 0..2 {
         for e in edges {
             if !f.visible[e.a] || !f.visible[e.b] { continue }
-            let incident = e.a == focus || e.b == focus
+            let direction: Direction = if e.a == focus { .Outgoing } else if e.b == focus { .Incoming } else { .None }
             if layer == 0 && bundle && stars[e.a].group != stars[e.b].group { continue }
-            if (incident || (stars[e.a].path != NONE && stars[e.b].path != NONE)) == (layer == 1) {
-                connect(mut p, v, stars, discs, e, incident, time)
+            if (!(direction is .None) || (stars[e.a].path != NONE && stars[e.b].path != NONE)) == (layer == 1) {
+                connect(mut p, v, stars, discs, e, direction, time)
             }
         }
     }
