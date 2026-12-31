@@ -52,7 +52,8 @@ priv fn fit_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Vec<L
     let low = std.u64.MAX
     let radius = item.cluster
     let retry = !avoid.bridges.is_empty()
-    let outer = if retry { std.num.min(33, size.h + 2) } else { 33 }
+    let least = std.u64.MAX
+    let outer = if retry { 28i32 } else { 33 }
     for extra in [9i32, 21, outer, 48, 60, 72, 84, 96] {
         if extra > 33 && !item.pinned { break }
         let d = radius + extra
@@ -78,14 +79,14 @@ priv fn fit_caption(item: LabelCandidate, size: LabelRect, v: View, taken: Vec<L
             let .Some(spacing) = stem_penalty(stem, item, v, avoid, taken) else { continue }
             let .Some(cost) = caption_penalty(rect, item, v, avoid, i) else { continue }
             let score = i + extra.to_u64() + cost + spacing
-            if score >= low { continue }
-            if retry { score += 3 * hidden_length(rect, avoid.bridges) }
-            if score < low {
+            let hidden = if retry { hidden_length(rect, avoid.bridges) } else { 0u64 }
+            if hidden < least || (hidden == least && score < low) {
+                least = hidden
                 low = score
                 best = .Some(Caption { rect, stem })
             }
         }
-        if low < 26 { break }
+        if low < 26 && least == 0 { break }
     }
     best
 }
@@ -108,6 +109,7 @@ priv fn stem_penalty(stem: LabelRect, item: LabelCandidate, v: View, avoid: Labe
 priv fn caption_penalty(rect: LabelRect, item: LabelCandidate, v: View, avoid: LabelObstacles,
                         i: u64) -> Option<u64> {
     let count = label_crowding(rect, v, avoid.occupied)
+    if !avoid.bridges.is_empty() && count != 0 { return .None }
     let relaxed = item.pinned && avoid.groups.is_empty()
     if !relaxed && count != 0 && occupied_cells(rect, v, avoid.occupied, 2) != 0 { return .None }
     // A diagonal reserves a wider strip that may block the next endpoint.
@@ -128,7 +130,7 @@ priv fn plan_landmarks(b: LabelBrush, g: Catalog, v: View, items: Vec<LabelCandi
     if g.groups.id.is_empty() || !overview_scale(g.names.len(), v) { return plans }
     let reserved = hubs.clone()
     for item in items {
-        if !item.landmark || item.fade < 0.12 { continue }
+        if !item.landmark { continue }
         let .Some(t) = label_measure(b, g, v, item, 0) else { continue }
         let .Some(caption) = region_caption(item, t.size, v, reserved, avoid) else { continue }
         reserved.push(caption.rect)

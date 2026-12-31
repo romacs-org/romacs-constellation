@@ -1,7 +1,6 @@
 namespace stars
 
-// The lower title's usual position is directly across the only visible bridge.
-test "the same two clickable landmarks leave their promoted link visible from both ends" {
+priv fn clearance_chart() -> Chart {
     let c = paths_chart(false)
     for i in 0..c.positions.len() {
         c.positions[i] = Point { y: 4500.0 }
@@ -15,6 +14,12 @@ test "the same two clickable landmarks leave their promoted link visible from bo
         c.g.groups.regions[group].center = center
         c.g.groups.regions[group].radius = 200.0
     }
+    c
+}
+
+// The lower title's usual position is directly across the only visible bridge.
+test "the same two clickable landmarks leave their promoted link visible from both ends" {
+    let c = clearance_chart()
     let rest = provide { LabelText } { target_map(c, Active {}) }
     assert rest.len() == 2
     for i in [240u64, 320] {
@@ -29,4 +34,29 @@ test "the same two clickable landmarks leave their promoted link visible from bo
             assert visibility_peak(pixels, v, r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64()) < 90
         }
     }
+}
+
+test "a hub lighting up beside a moved title preserves both targets" {
+    let c = clearance_chart()
+    c.positions[0] = Point { x: -185.0, y: 175.0 }
+    let rest = provide { LabelText } { target_map(c, Active {}) }
+    assert rest.len() == 2
+    check_targets(rest, provide { LabelText } { target_map(c, Active { hover: 0 }) })
+}
+
+test "a small group fading in never moves a larger title into a different gap" {
+    let c = clearance_chart()
+    let group = c.g.groups.id[400]
+    c.g.groups.regions[group].size = 30
+    c.g.groups.regions[group].radius = 120.0
+    c.positions[400] = Point { x: -450.0 }
+    c.g.groups.regions[group].center = c.positions[400]
+    let rest = provide { LabelText } { target_map(c, Active {}) }
+    assert rest.len() == 3
+    c.camera.view.traveling = true
+    c.camera.view.arrival = 0.2
+    let early = provide { LabelText } { target_map(c, Active {}) }
+    check_targets([rest[0], rest[1]], early)
+    c.camera.view.arrival = 0.5
+    check_targets(rest, provide { LabelText } { target_map(c, Active {}) })
 }
