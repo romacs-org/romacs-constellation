@@ -304,37 +304,39 @@ priv fn marker_name(g: Catalog, i: u64) -> str {
 }
 
 priv fn marker_directions(f: Filter, i: u64) -> str {
-    "${f.incoming} in   ·   ${f.degree[i] - f.incoming} out"
+    "${f.incoming} in | ${f.degree[i] - f.incoming} out"
 }
 
 priv fn marker_status(g: Catalog, a: Active, f: Filter, full: bool) -> str {
     let title = if full { marker_name(g, a.hover) } else if g.books[a.hover] { "Library" } else { "Note" }
     let n = f.degree[a.hover]
     let links = if n == 1 { "1 link" } else { "$n links" }
-    let pause = if a.paused { "   ·   Paused" } else { "" }
-    "$title   ·   $links   ·   ${marker_directions(f, a.hover)}$pause"
+    let pause = if a.paused { "   |   Paused" } else { "" }
+    "$title   |   $links   |   ${marker_directions(f, a.hover)}$pause"
 }
 
 priv fn titled_counts(g: Catalog, i: u64, f: Filter) -> str {
-    let source = if g.books[i] { "Library   ·   " } else { "" }
+    let source = if g.books[i] { "Library   |   " } else { "" }
     "$source${marker_directions(f, i)}"
 }
 
 priv fn marker_context(g: Catalog, a: Active, f: Filter, hint: PinReadout) -> str {
     let area = g.groups.regions[g.groups.id[a.hover]]
     let group = "Group   ${g.names[area.leader]}"
-    let pause = if a.paused { "   ·   Paused" } else { "" }
-    let action = "     /     Click to select$pause"
-    if hint is .Hint { return "$group$action" }
-    if hint is .Titled { return "${titled_counts(g, a.hover, f)}     /     $group$action" }
-    let item = "${marker_name(g, a.hover)}   ·   ${marker_directions(f, a.hover)}"
-    if area.leader == a.hover { "$item$action" } else { "$item     /     $group$action" }
+    let pause = if a.paused { "   |   Paused" } else { "" }
+    let action = "   |   Click to select$pause"
+    if hint is .Hint {
+        return if area.leader == a.hover { "Click to select$pause" } else { "$group$action" }
+    }
+    let item = if hint is .Titled { titled_counts(g, a.hover, f) }
+               else { "${marker_name(g, a.hover)}   |   ${marker_directions(f, a.hover)}" }
+    if area.leader == a.hover { "$item$action" } else { "$item   |   $group$action" }
 }
 
 priv fn marker_brief(g: Catalog, a: Active, f: Filter, hint: PinReadout, v: View) -> str {
-    let pause = if a.paused { "   ·   Paused" } else { "" }
+    let pause = if a.paused { "   |   Paused" } else { "" }
     if hint is .Hint { return "Click to select$pause" }
-    let action = if v.w >= 900 { "     /     Click to select" } else { "" }
+    let action = if v.w >= 900 { "   |   Click to select" } else { "" }
     "${titled_counts(g, a.hover, f)}$action$pause"
 }
 
@@ -346,7 +348,7 @@ priv fn title_shape(l: LabelLayout, g: Catalog, item: LabelCandidate, width: i32
 // Apply the foreground to the prefix bytes in the original shaped line.
 priv fn accent_direction(l: LabelLayout, direction: Direction) needs { LabelText } {
     let attributes = match direction {
-        .Incoming => LabelText.attributes(c"0 4 foreground #70f4d0"),
+        .Incoming => LabelText.attributes(c"0 4 foreground #82caff"),
         .Outgoing => LabelText.attributes(c"0 2 foreground #70f4d0"),
         .Both => LabelText.attributes(c"0 9 foreground #70f4d0"),
         .None => return,

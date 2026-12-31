@@ -1,0 +1,76 @@
+namespace stars
+
+priv fn direction_frame(reverse: bool, zoom: f64, depth: u64) -> Vec<u8> {
+    let c = paths_chart(reverse)
+    c.camera.view.zoom = zoom
+    c.positions[321].x = -330.0 / zoom
+    c.positions[240].x = 330.0 / zoom
+    let a = if depth != 0 { Active { selected: 241, depth, paused: true } }
+            else if zoom == 1.0 { Active { browsing: 240, selected: 240, hover: 241, paused: true } }
+            else { c.camera.active }
+    if depth != 0 { assert project(c.g, a).directions.is_empty() }
+    paths_paint(c, a)
+}
+
+priv fn check_link_colors(zoom: f64, depth: u64) {
+    let p = direction_frame(false, zoom, depth)
+    let q = direction_frame(true, zoom, depth)
+    let left = 4u64 * (1100 * 300 + 330)
+    let right = 4u64 * (1100 * 300 + 690)
+    assert p[left] > 200 && p[left].to_u64() > p[left+1].to_u64() + 30 && p[left+2] < 130
+    assert q[left+1] > 200 && q[left+1] > q[left] && q[left+2] < 130
+    assert p[right+1] > 200 && p[right+1] > p[right] && p[right+2] < 130
+    for i in right..(right + 3) { assert p[i] == q[i] }
+}
+
+test "direction color changes only on the reversed 321 link in overview" {
+    check_link_colors(0.2, 0)
+}
+
+test "direction color follows hover over selection in group detail" {
+    check_link_colors(1.0, 0)
+}
+
+test "direction color follows selection without endpoint labels in local view" {
+    check_link_colors(1.0, 1)
+}
+
+test "direction color distinguishes From and To inside the rendered labels" {
+    for reverse in [false, true] {
+        let c = paths_chart(reverse)
+        let v = c.camera.view
+        let p = Vec.filled<u8>(v.w * v.h * 4, 0)
+        let hits = provide { LabelText } { labels(mut p, c.g, c.positions, v, c.camera.active, c.lens) }
+        assert hits.links.len() == 2
+        for hit in hits.links {
+            let r = hit.rect
+            let sky = 0u64
+            let mint = 0u64
+            for y in r.y..(r.y + r.h) {
+                for x in r.x..(r.x + r.w) {
+                    let i = 4 * (y.to_u64() * v.w + x.to_u64())
+                    if p[i+2] >= 150 { continue }
+                    if p[i] > 180 && p[i].to_u64() > p[i+1].to_u64() + 25 { sky += 1 }
+                    if p[i+1] > 180 && p[i+1] > p[i] { mint += 1 }
+                }
+            }
+            if hit.index == 321 && !reverse { assert sky > 10 && mint == 0 }
+            else { assert mint > 10 && sky == 0 }
+        }
+    }
+}
+
+test "direction counts survive zoom and compact fallback with another selection" {
+    let a = Active { browsing: 240, selected: 240, hover: 241 }
+    for reverse in [false, true] {
+        let c = paths_chart(reverse)
+        let f = project(c.g, a)
+        for full in [true, false] {
+            let text = scope_summary(c.g, a, f, full)
+            let counts = if reverse { "0 in | 2 out" } else { "1 in | 1 out" }
+            assert text.contains(counts)
+            assert text.contains("80 items")
+            if full { assert text.contains("Group System 240") && text.contains("System 241") }
+        }
+    }
+}

@@ -287,19 +287,19 @@ test "compact paused note and Library counts follow the hover even with another 
     let c = paths_chart(false)
     let a = Active { selected: 240, hover: 241, paused: true }
     let f = project(c.g, a)
-    assert marker_status(c.g, a, f, false) == "Note   ·   2 links   ·   1 in   ·   1 out   ·   Paused"
+    assert marker_status(c.g, a, f, false) == "Note   |   2 links   |   1 in | 1 out   |   Paused"
     assert f.nearby[321] && !f.nearby[242] && f.related.is_empty()
     assert !project(c.g, Active { selected: 240 }).nearby[321]
     c.g.books[241] = true
     assert marker_status(c.g, a, f, false).starts_with("Library")
     let reverse = paths_chart(true)
-    assert marker_status(reverse.g, a, reverse.lens, false).contains("0 in   ·   2 out")
+    assert marker_status(reverse.g, a, reverse.lens, false).contains("0 in | 2 out")
     assert reverse.lens.directions[321] is .Outgoing
     c.g.edges.push(Edge { a: 241, b: 321 })
     c.g.books[321] = true
     let both = project(c.g, a)
     assert endpoint_name(c.g, 321, both.directions[321]) == "Both ways   Library   System 321"
-    assert marker_status(c.g, a, both, false).contains("3 links   ·   1 in   ·   2 out")
+    assert marker_status(c.g, a, both, false).contains("3 links   |   1 in | 2 out")
 }
 
 test "overview hover preserves the selected path and its violet strokes" {
@@ -308,7 +308,7 @@ test "overview hover preserves the selected path and its violet strokes" {
     let f = project(c.g, a)
     assert f.path == [321, 241, 240] && f.related.is_empty()
     assert label_scan(c.g, c.positions, c.camera.view, a, f).endpoints.is_empty()
-    assert scope_text(c.g, a, f).contains("Trace   ·   2 links")
+    assert scope_text(c.g, a, f).contains("Trace | 2 links")
     let p = paths_paint(c, a)
     let i = 4 * (c.camera.view.w * 300 + 370)
     assert p[i] > 200 && p[i+2] > p[i+1]

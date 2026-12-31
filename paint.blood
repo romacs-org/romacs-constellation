@@ -344,12 +344,18 @@ priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>,
     jewel(mut p, v, at, 1.85, false, tint(c, PEARL, 0.65), pulse * (6.0 * t * (1.0 - t)).min(1.0), 0.31, 0.0)
 }
 
-priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, discs: Vec<Disc>, e: Edge, focus: bool, time: f64) {
+priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, discs: Vec<Disc>, e: Edge, direction: Direction, time: f64) {
     let a = stars[e.a]
     let b = stars[e.b]
     let trail = a.path != NONE && b.path != NONE && (a.path + 1 == b.path || b.path + 1 == a.path)
-    let lit = trail || focus
-    let c = if trail { VIOLET } else if focus { MINT }
+    let lit = trail || !(direction is .None)
+    let c = if trail { VIOLET }
+            else if direction is .Incoming {
+                // Crowded arrows use lower opacity, including at the clipped wings.
+                let crowded = a.spokes > CROWDED_SPOKES || b.spokes > CROWDED_SPOKES
+                Ink { r: 98.0, g: if crowded { 221.0 } else { 185.0 }, b: 255.0 }
+            }
+            else if direction is .Outgoing { MINT }
             else if a.group != b.group { Ink { r: 122.0, g: 169.0, b: 211.0 } }
             else if a.group != std.u16.MAX { note_ink(a.hue) }
             else if a.book || b.book { Ink { r: 166.0, g: 145.0, b: 242.0 } }
@@ -464,10 +470,10 @@ priv fn paint_links(mut p: Vec<u8>, v: View, edges: Vec<Edge>, stars: Vec<Star>,
     for layer in 0..2 {
         for e in edges {
             if !f.visible[e.a] || !f.visible[e.b] { continue }
-            let incident = e.a == focus || e.b == focus
+            let direction: Direction = if e.a == focus { .Outgoing } else if e.b == focus { .Incoming } else { .None }
             if layer == 0 && bundle && stars[e.a].group != stars[e.b].group { continue }
-            if (incident || (stars[e.a].path != NONE && stars[e.b].path != NONE)) == (layer == 1) {
-                connect(mut p, v, stars, discs, e, incident, time)
+            if (!(direction is .None) || (stars[e.a].path != NONE && stars[e.b].path != NONE)) == (layer == 1) {
+                connect(mut p, v, stars, discs, e, direction, time)
             }
         }
     }

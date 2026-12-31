@@ -52,10 +52,10 @@ test "direction counts belong to the hovered item even when its destination name
     c.g.names[241] = "Choosing a sailing season"
     assert c.lens.directions[240] is .Outgoing
     let text = marker_context(c.g, a, c.lens, .Titled)
-    assert text == "0 in   ·   2 out     /     Group   Ancient navigation     /     Click to select"
+    assert text == "0 in | 2 out   |   Group   Ancient navigation   |   Click to select"
     c.g.books[241] = true
     let book = marker_context(c.g, c.camera.active, c.lens, .Titled)
-    assert book == "Library   ·   $text   ·   Paused"
+    assert book == "Library   |   $text   |   Paused"
 }
 
 test "a two line hint needs only group and action while hidden titles keep their identity" {
@@ -63,10 +63,10 @@ test "a two line hint needs only group and action while hidden titles keep their
     let a = c.camera.active
     c.g.books[a.hover] = true
     let text = marker_context(c.g, a, c.lens, .Hint)
-    assert text == "Group   System 240     /     Click to select   ·   Paused"
+    assert text == "Group   System 240   |   Click to select   |   Paused"
     for hint in [PinReadout.Standard, .Deferred(LabelRect {})] {
         let fallback = marker_context(c.g, a, c.lens, hint)
-        assert fallback.starts_with("Library   System 241   ·   1 in   ·   1 out     /     Group   System 240")
+        assert fallback.starts_with("Library   System 241   |   1 in | 1 out   |   Group   System 240")
         assert fallback.contains("Paused")
     }
 }
