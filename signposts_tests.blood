@@ -230,3 +230,45 @@ test "a small bridge note has a clear center and colored rim on all four sides" 
         }
     }
 }
+
+test "a small bridge note opens wider at night and keeps its thick rim on paper" {
+    let v = signposts_view()
+    let g = signposts_map([Edge { a: 45, b: 5 }])
+    let at = signposts_cell(5)
+    for color in [0u64, 0x121212, 0x2d353b, 0xeff1f5] {
+        v.palette = chart_palette(color)
+        let p = signposts_paint(g, signposts_places(v), v, Active {})
+        for dy in [-1.0f64, 1.0] {
+            let corner = signposts_least(p, v, Point { x: at.x + 1.0, y: at.y + dy }, 0)
+            assert if v.palette.paper { corner < 200 } else { corner > 225 }
+        }
+    }
+}
+
+test "a bridge note stays clear of a crowding neighbor without a larger footprint" {
+    let v = signposts_view()
+    let g = signposts_map([Edge { a: 45, b: 5 }])
+    let at = signposts_cell(5)
+    for color in [0u64, 0x121212, 0x2d353b, 0xeff1f5] {
+        v.palette = chart_palette(color)
+        let pos = signposts_places(v)
+        // An unlinked note, painted first, sits right under the edge of the ring.
+        pos[4] = Point { x: pos[5].x + 3.0 / v.zoom, y: pos[5].y + 2.0 / v.zoom }
+        let p = signposts_paint(g, pos, v, Active {})
+        pos[5] = Point { x: 9000.0 }
+        let bare = signposts_paint(g, pos, v, Active {})
+        let i = 4 * ((at.y.to_u64() + 2) * v.w + at.x.to_u64() + 3)
+        let edge = if v.palette.paper { paper_ink(NIGHT) } else { NIGHT }
+        // Three quarters of the neighbor's blue gives way to the edge.
+        assert (p[i].to_f64() - edge.b).abs() * 4.0 < (bare[i].to_f64() - edge.b).abs()
+        for y in 0..13 {
+            for x in 0..13 {
+                let dx = x.to_f64() - 6.0
+                let dy = y.to_f64() - 6.0
+                if dx * dx + dy * dy < 16.0 { continue }
+                let j = 4 * ((at.y.to_u64() + y - 6) * v.w + at.x.to_u64() + x - 6)
+                for k in 0..3 { assert p[j + k] == bare[j + k] }
+            }
+        }
+    }
+}
