@@ -6,6 +6,8 @@ priv struct Readout {
     key: bool = false,
 }
 
+priv const READOUT_IN: str = "#82caff"
+priv const READOUT_OUT: str = "#70f4d0"
 priv const READOUT_NAME: str = "#f5f9ff"
 priv const READOUT_ACTION: str = "#a7bdcd"
 
@@ -30,9 +32,31 @@ priv fn Readout.tint(mut line: Readout, text: str, color: str) {
 }
 
 priv fn Readout.directions(mut line: Readout, f: Filter, i: u64) {
-    line.tint("${f.incoming} in", "#82caff")
+    line.tint("${f.incoming} in", READOUT_IN)
     line.text.push(" · ")
-    line.tint("${f.degree[i] - f.incoming} out", "#70f4d0")
+    line.tint("${f.degree[i] - f.incoming} out", READOUT_OUT)
+}
+
+// Keep the readout colors on the digits. Lighter lettering keeps the
+// small direction words legible against a dark card.
+priv fn preview_counts(f: Filter, i: u64, paper: bool) -> Readout {
+    let line = Readout {}
+    line.tint("${f.incoming}", READOUT_IN)
+    line.tint(" incoming", if paper { READOUT_IN } else { "#a7daff" })
+    line.text.push("   ·   ")
+    line.tint("${f.degree[i] - f.incoming}", READOUT_OUT)
+    line.tint(" outgoing", if paper { READOUT_OUT } else { "#9bf7dd" })
+    line
+}
+
+priv fn direction_attributes(direction: Direction, book: bool) -> str {
+    let line = Readout {}
+    line.tint(direction_prefix(direction), if direction is .Incoming { READOUT_IN } else { READOUT_OUT })
+    if book {
+        line.text.push("   ")
+        line.tint(LIBRARY_PREFIX, READOUT_ACTION)
+    }
+    line.attributes
 }
 
 priv fn Readout.action(mut line: Readout, action: str) {
@@ -52,10 +76,6 @@ priv fn Readout.group(mut line: Readout, name: str) {
 
 priv fn Readout.pause(mut line: Readout, a: Active) {
     if a.paused { line.scope("Paused") }
-}
-
-priv fn item_links(links: str, book: bool) -> str {
-    if book { "$links on this source" } else { "$links on this note" }
 }
 
 priv fn linked_groups(f: Filter) -> str {
@@ -129,16 +149,12 @@ priv fn detail_summary(mut line: Readout, g: Catalog, a: Active, f: Filter, targ
         return
     }
     line.group(g.names[area.leader])
-    line.scope(size)
-    let links = link_count(f.degree[target])
-    if target == area.leader { line.scope(item_links(links, g.books[target])) }
-    else {
-        line.item(g, target, false)
-        line.scope(links)
-    }
+    line.text.push(" · $size")
+    if target == area.leader { line.scope(if g.books[target] { "This source" } else { "This note" }) }
+    else { line.item(g, target, false) }
     line.text.push(" · ")
     line.directions(f, target)
-    if a.hover != NONE { line.action("Scroll to zoom") }
+    if a.hover != NONE && a.browsing == NONE { line.action("Scroll to zoom") }
 }
 
 priv fn local_summary(mut line: Readout, g: Catalog, a: Active, f: Filter, full: bool) {
@@ -168,8 +184,11 @@ priv fn scope_summary(g: Catalog, a: Active, f: Filter, full: bool) -> Readout {
         line.scope("Trace / $path")
     }
     if grouped && a.browsing < count && a.hover == NONE && a.start == NONE {
-        if full { line.group(g.names[a.browsing]) }
-        line.scope(item_count(g.groups.regions[g.groups.id[a.browsing]].size))
+        let size = item_count(g.groups.regions[g.groups.id[a.browsing]].size)
+        if full {
+            line.group(g.names[a.browsing])
+            line.text.push(" · $size")
+        } else { line.scope(size) }
     } else if target != NONE {
         detail_summary(mut line, g, a, f, target, full)
     } else if a.depth != 0 && a.selected != NONE {
@@ -243,8 +262,9 @@ priv fn label_readout(b: LabelBrush, g: Catalog, v: View, a: Active, f: Filter,
     place_readout(b, v, a, taken, trace, true, essential, .Compact)
 }
 
-priv fn readout_attributes(l: LabelLayout, description: str) needs { LabelText } {
-    if description.is_empty() { return }
+priv fn readout_attributes(l: LabelLayout, attributes: str, paper: bool) needs { LabelText } {
+    if attributes.is_empty() { return }
+    let description = if paper { paper_attributes(attributes) } else { attributes }
     provide { std.mem.Arena } {
         let attrs = LabelText.attributes(std.ffi.CStr.from_str(description) ?? c"")
         if attrs != 0 {
@@ -271,8 +291,7 @@ priv fn place_readout(b: LabelBrush, v: View, a: Active, taken: Vec<LabelRect>, 
     let expanded = !(fit is .Compact)
     let limit = if fit is .Context { v.w.to_i32() / 2 - 36 } else { v.w.to_i32() - 80 - pad }
     if expanded && line.text.len() > 1024 { return .None }
-    if b.palette.paper { readout_attributes(l, paper_attributes(line.attributes)) }
-    else { readout_attributes(l, line.attributes) }
+    readout_attributes(l, line.attributes, b.palette.paper)
     defer LabelText.apply(l, 0)
     let ink = label_shape(l, line.text, if expanded { limit + 16 } else { limit })
     if expanded && (ink.w > limit || LabelText.clipped(l) != 0) { return .None }

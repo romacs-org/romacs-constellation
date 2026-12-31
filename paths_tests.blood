@@ -298,7 +298,7 @@ test "compact paused note and Library counts follow the hover even with another 
     c.g.edges.push(Edge { a: 241, b: 321 })
     c.g.books[321] = true
     let both = project(c.g, a)
-    assert endpoint_name(c.g, 321, both.directions[321]) == "Both ways   Library   System 321"
+    assert endpoint_name(c.g, 321, both.directions[321]) == "Both ways   Library · System 321"
     assert marker_status(c.g, a, both, false).text.contains("3 links · 1 in · 2 out")
 }
 

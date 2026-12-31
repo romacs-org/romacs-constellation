@@ -229,7 +229,7 @@ priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect
         else if item.rank >= 4 { text_tint(b, 0.78, 0.91, 0.93, 0.96 * alpha) }
         else { text_tint(b, 0.64, 0.76, 0.82, 0.87 * alpha) }
     }
-    if !(item.direction is .None) { accent_direction(l, item.direction, b.palette.paper) }
+    if !(item.direction is .None) { readout_attributes(l, direction_attributes(item.direction, book), b.palette.paper) }
     LabelText.at(c, x, y)
     LabelText.show(c, l)
     if !(item.direction is .None) { LabelText.apply(l, 0) }
