@@ -2,96 +2,47 @@ namespace stars
 
 priv fn clearance_chart() -> Chart {
     let c = paths_chart(false)
-    for i in 0..c.positions.len() {
-        c.positions[i] = Point { y: 4500.0 }
-    }
-    for i in 0..8 { c.g.edges.push(Edge { a: 241 + i, b: 321 + i }) }
-    c.g.groups.bridges = group_bridges(c.g.edges, c.g.groups.id)
-    for i in [240u64, 320] {
-        let center = Point { y: if i == 240 { 0.0 } else { -1050.0 } }
-        c.positions[i] = center
-        let group = c.g.groups.id[i]
-        c.g.groups.regions[group].center = center
-        c.g.groups.regions[group].radius = 200.0
-    }
+    c.positions = Vec.filled(c.g.names.len(), Point { y: 4500.0 })
+    c.positions[240] = Point {}
+    c.positions[320] = Point { y: -1050.0 }
+    c.positions[241] = Point { x: -1100.0, y: -525.0 }
+    c.g.edges.push(Edge { a: 320, b: 241 })
+    c.lens = project(c.g, c.camera.active)
     c
 }
 
-// The lower title's usual position is directly across the only visible bridge.
-test "the same two clickable landmarks leave their promoted link visible from both ends" {
+test "direction captions keep both spokes and their endpoint markers clear" {
     let c = clearance_chart()
-    let rest = provide { LabelText } { target_map(c, Active {}) }
-    assert rest.len() == 2
-    for i in [240u64, 320] {
-        let a = Active { landmark: i }
-        check_targets(rest, provide { LabelText } { target_map(c, a) })
-        let pixels = paths_paint(c, a)
-        let v = c.camera.view
-        assert visibility_peak(pixels, v, 539, 180, 22, 8) > 90
-        for hit in rest {
-            let r = hit.rect
-            if r.y < 90 || r.y + r.h > 300 { continue }
-            assert visibility_peak(pixels, v, r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64()) < 90
+    let v = c.camera.view
+    for a in [Active { hover: 241 }, Active { selected: 241 }] {
+        let f = project(c.g, a)
+        let selection = label_scan(c.g, c.positions, v, a, f)
+        let hits = provide { LabelText } { target_map(c, a) }
+        assert hits.len() == 2 && !selection.routes.is_empty()
+        assert hits[0].index == 240 && hits[1].index == 320
+        for hit in hits {
+            assert hit.source == 241
+            assert label_clear(hit.rect, selection.routes)
+            for item in selection.endpoints {
+                assert label_clear(hit.rect, [label_marker(item, label_gap(item, c.g, v, f))])
+            }
         }
     }
 }
 
-test "a hub lighting up beside a moved title preserves both targets" {
+test "both clickable captions track their markers through a cell of horizontal panning" {
     let c = clearance_chart()
-    c.positions[0] = Point { x: -185.0, y: 175.0 }
-    let rest = provide { LabelText } { target_map(c, Active {}) }
-    assert rest.len() == 2
-    check_targets(rest, provide { LabelText } { target_map(c, Active { hover: 0 }) })
-}
-
-test "a small group fading in never moves a larger title into a different gap" {
-    let c = clearance_chart()
-    let group = c.g.groups.id[400]
-    c.g.groups.regions[group].size = 30
-    c.g.groups.regions[group].radius = 120.0
-    c.positions[400] = Point { x: -450.0 }
-    c.g.groups.regions[group].center = c.positions[400]
-    let rest = provide { LabelText } { target_map(c, Active {}) }
-    assert rest.len() == 3
-    c.camera.view.traveling = true
-    c.camera.view.arrival = 0.2
-    let early = provide { LabelText } { target_map(c, Active {}) }
-    check_targets([rest[0], rest[1]], early)
-    c.camera.view.arrival = 0.5
-    check_targets(rest, provide { LabelText } { target_map(c, Active {}) })
-}
-
-test "the moved title tracks its marker through a cell of horizontal panning" {
-    let c = clearance_chart()
-    c.positions[10] = Point { x: -315.0, y: 210.0 }
-    let rest = provide { LabelText } { target_map(c, Active {}) }
+    let rest = provide { LabelText } { target_map(c, c.camera.active) }
     assert rest.len() == 2
     for step in 1..8 {
         c.camera.view.center.x -= 5.0
-        let hits = provide { LabelText } { target_map(c, Active {}) }
-        assert hits.len() == 2 && hits[0].index == rest[0].index
-        assert hits[0].rect.x == rest[0].rect.x + step.to_i32()
-        assert hits[0].rect.y == rest[0].rect.y
-    }
-}
-
-test "the previewed group alone gains a brighter plate inside its fixed click target" {
-    let c = clearance_chart()
-    let v = c.camera.view
-    let at = Active { landmark: 240 }
-    let rest = provide { LabelText } { target_map(c, Active {}) }
-    let hits = provide { LabelText } { target_map(c, at) }
-    check_targets(rest, hits)
-    let plain = provide { LabelText } { title_pixels(c.g, c.positions, v, Active {}, project(c.g, Active {})) }
-    let active = provide { LabelText } { title_pixels(c.g, c.positions, v, at, project(c.g, at)) }
-    assert hits.len() == 2
-    for hit in hits {
-        let r = hit.rect
-        let offset = ((r.y + 3).to_u64() * v.w + (r.x + r.w / 2).to_u64()) * 4
-        if hit.index == 240 {
-            assert active[offset] > plain[offset] + 15
-        } else {
-            assert active[offset] == plain[offset]
+        c.camera.view.grid_x = (8 - step).to_u8()
+        let hits = provide { LabelText } { target_map(c, c.camera.active) }
+        assert hits.len() == 2
+        for i in 0..2 {
+            assert hits[i].index == rest[i].index
+            assert hits[i].rect.x == rest[i].rect.x + step.to_i32()
+            assert hits[i].rect.y == rest[i].rect.y
         }
     }
 }

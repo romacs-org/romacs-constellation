@@ -32,7 +32,7 @@ test "identity card shades only the generated kind before a UTF-8 title" {
     provide { LabelText } {
         for (book, paper) in [(false, false), (true, false), (false, true), (true, true)] {
             c.g.books[241] = book
-            let p = threads_canvas(v)
+            let p = Vec.filled<u8>(v.w * v.h * 4, 0)
             let surface = LabelText.image(mut p, 0, 1100, 600, 4400)
             defer LabelText.drop_surface(surface)
             let ctx = LabelText.create(surface)
@@ -54,9 +54,9 @@ test "identity card shades only the generated kind before a UTF-8 title" {
     }
 }
 
-test "identity key matches the overview entries and compacts before changing corner" {
+test "identity key matches in both corners and compacts when routes block the scale" {
     let v = View { w: 1100, h: 400, zoom: 1.0 }
-    let p = threads_canvas(v)
+    let p = Vec.filled<u8>(v.w * v.h * 4, 0)
     provide { LabelText } {
         let surface = LabelText.image(mut p, 0, 1100, 400, 4400)
         defer LabelText.drop_surface(surface)
@@ -71,16 +71,14 @@ test "identity key matches the overview entries and compacts before changing cor
         let b = LabelBrush { c: ctx, l, normal, strong: compact, compact }
         let status = LabelRect { x: 16, y: 352, w: 420, h: 32 }
         let top = LabelRect { x: 16, y: 16, w: 420, h: 32 }
-        let full = legend_draw(b, v, top, [top], [], true, true) ?? LabelRect {}
-        let groups = legend_draw(b, v, status, [status], [], true) ?? LabelRect {}
-        assert full.y == 16 && groups.y == 352 && groups.x + groups.w == 1084
+        let full = legend_draw(b, v, top, [top], []) ?? LabelRect {}
+        let bottom = legend_draw(b, v, status, [status], []) ?? LabelRect {}
+        assert full.y == 16 && bottom.y == 352 && bottom.x + bottom.w == 1084
         LabelText.flush(surface)
-        threads_spacing(p, v, full)
-        LabelText.select(l, compact)
-        let entries = 57 + label_shape(l, "Groups", 256).w + 21 + 11 + label_shape(l, "Library", 256).w
-        same_ink(p, v, groups, full, entries, groups.h)
-        let route = LabelRect { x: groups.x, y: groups.y, w: 30, h: 32 }
-        let tight = legend_draw(b, v, status, [status], [route], true) ?? LabelRect {}
-        assert tight.y == groups.y && tight.x + tight.w == 1084 && label_clear(tight, [route])
+        assert full.w == bottom.w && full.h == bottom.h
+        same_ink(p, v, bottom, full, full.w, full.h)
+        let route = LabelRect { x: bottom.x, y: bottom.y, w: 30, h: 32 }
+        let tight = legend_draw(b, v, status, [status, top], [route, full]) ?? LabelRect {}
+        assert tight.w > 0 && tight.w < bottom.w && tight.y == bottom.y && tight.x + tight.w == 1084 && label_clear(tight, [route])
     }
 }

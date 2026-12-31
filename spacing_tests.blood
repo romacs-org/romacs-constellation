@@ -1,19 +1,16 @@
 namespace stars
 
-test "directional captions leave breathing room beneath the group with the same name" {
+test "directional captions leave breathing room between two namesakes" {
     let c = paths_chart(false)
-    let area = c.g.groups.id[240]
-    c.g.groups.regions[area].center = Point { x: 1650.0, y: -1370.0 }
-    c.g.groups.regions[area].radius = 100.0
     c.positions[240].y = -870.0
     c.g.names[240] = "Ancient navigation"
+    c.positions[321] = Point { x: 1650.0, y: -1370.0 }
+    c.g.names[321] = "Ancient navigation"
     provide { LabelText } { draw_chart(mut c) }
-    assert c.camera.links.len() == 2 && c.camera.captions.len() == 1
-    let group = c.camera.captions[0]
-    assert group.index == 240
-    for hit in c.camera.links {
-        assert label_clear(hit.rect, [pin_clearance(group.rect)])
-    }
+    assert c.camera.links.len() == 2
+    let a = c.camera.links[0]
+    let b = c.camera.links[1]
+    assert a.index != b.index && label_clear(a.rect, [pin_clearance(b.rect)])
 }
 
 test "a directional leader can leave the endpoint without crossing the next spoke" {
@@ -39,7 +36,7 @@ test "a blocked radial retry preserves the caption and its leader" {
     let title = LabelTitle { item, gap: 7, size: rect, ink: LabelRect {} }
     let old = Endpoint { title, caption: Caption { rect, stem } }
     let plan = EndpointPlan { items: [old], routes: [LabelRect { w: 360, h: 240 }] }
-    let next = space_endpoints(move plan, v, [], [])
+    let next = space_endpoints(move plan, v, [])
     assert next.len() == 1
     let kept = next[0].caption
     assert kept.rect.x == rect.x && kept.rect.y == rect.y && kept.rect.w == rect.w && kept.rect.h == rect.h
@@ -58,7 +55,7 @@ test "nearby link captions use a free slot before stacking with a one pixel gap"
                            caption: Caption { rect: beside, stem: marker_stem(neighbor, 7, beside) } }
     let plan = EndpointPlan { items: [lower, upper],
                               fixed: [label_marker(item, 7), label_marker(neighbor, 7)] }
-    let next = space_endpoints(move plan, v, [], [])
+    let next = space_endpoints(move plan, v, [])
     assert next.len() == 2
     assert label_clear(next[0].caption.rect, [pin_clearance(next[1].caption.rect)])
 }

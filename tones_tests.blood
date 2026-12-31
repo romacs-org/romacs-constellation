@@ -29,32 +29,29 @@ test "changing paper keeps blue incoming and green outgoing ink, with the same t
     assert c.pixels == night
 }
 
-test "themed group preview tints every title fill regardless of group color" {
-    let c = clearance_chart()
-    let a = Active { landmark: 240 }
+test "themed direction captions tint both incoming and outgoing plates" {
+    let c = paths_chart(false)
     let v = c.camera.view
     let tinted = v
     tinted.palette = chart_palette(0x2d353b)
     provide { LabelText } {
-        let hits = target_map(c, a)
-        let r = if hits[0].index == 240 { hits[0].rect } else { hits[1].rect }
-        let offset = ((r.y + 3).to_u64() * v.w + (r.x + r.w / 2).to_u64()) * 4
-        for hue in 0..9 {
-            c.g.groups.regions[c.g.groups.id[240]].hue = hue
-            let f = project(c.g, a)
-            let stock = title_pixels(c.g, c.positions, v, a, f)
-            let green = title_pixels(c.g, c.positions, tinted, a, f)
+        let hits = target_map(c, c.camera.active)
+        assert hits.len() == 2
+        let stock = title_pixels(c.g, c.positions, v, c.camera.active, c.lens)
+        let green = title_pixels(c.g, c.positions, tinted, c.camera.active, c.lens)
+        for hit in hits {
+            let r = hit.rect
+            let offset = ((r.y + 3).to_u64() * v.w + (r.x + r.w / 2).to_u64()) * 4
             assert stock[offset..offset+3] != green[offset..offset+3]
         }
     }
 }
 
-test "the two-line hover card follows the same theme switch as group titles" {
+test "the two-line hover card follows the same theme switch as direction captions" {
     let c = shared_hubs()
     let v = View { w: 1100, h: 800, zoom: 0.2 }
     let a = Active { hover: 241 }
     let pos = Vec.filled(c.g.names.len(), Point { x: 4200.0 })
-    c.g.groups.regions[c.g.groups.id[241]].center = Point {}
     pos[241] = Point {}
     let f = project(c.g, a)
     let tinted = v
