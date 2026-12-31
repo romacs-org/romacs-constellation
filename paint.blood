@@ -4,9 +4,10 @@ namespace stars
 priv struct Ink { r: f64, g: f64, b: f64 }
 
 // The whole grouped map turns quiet while one note shows its links.
-// With only a few links, their far ends light up as well.
+// With only a few links, their far ends light up as well. At rest a few
+// connector notes stand out instead.
 @derive(Copy)
-priv enum Stage { Open, Quiet, Endpoint }
+priv enum Stage { Open, Connector, Quiet, Endpoint }
 
 @derive(Copy)
 priv struct Star {
@@ -429,7 +430,7 @@ priv fn star_opacity(s: Star, v: View, quiet: bool) -> f64 {
         return if !(s.stage is .Open) { 0.19 } else if s.group == std.u16.MAX { 0.25 } else if map { 0.31 } else { 0.48 }
     }
     if quiet && !s.book && s.degree < OVERVIEW_DEGREE { return 0.70 }
-    if map && !(s.stage is .Endpoint) && !s.book && !s.active && s.path == NONE {
+    if map && !(s.stage is .Connector) && !(s.stage is .Endpoint) && !s.book && !s.active && s.path == NONE {
         return 0.64 + 0.36 * (s.degree.to_f64() / 30.0).min(1.0)
     }
     1.0
@@ -440,7 +441,9 @@ priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
     let degree = s.degree.to_f64()
     let bright = (degree / 11.0).min(1.0)
     let hub = ((degree - 34.0) / 24.0).clamp(0.0, 1.0)
-    let core = tint(if s.book { AMBER } else { note_ink(s.hue) }, PEARL, 0.04 * bright + 0.14 * hub)
+    // A pale core marks a connector note. Its size and halo keep their meaning.
+    let pale = if s.stage is .Connector { 0.75 } else { 0.04 * bright + 0.14 * hub }
+    let core = tint(if s.book { AMBER } else { note_ink(s.hue) }, PEARL, pale)
     let outline = marker_outline(s.degree, v.zoom)
     // Most direct endpoints are tiny. Light them without changing their size.
     if s.stage is .Endpoint { jewel(mut p, v, s.at, s.radius + 1.5, s.book, core, 0.42, 0.55, 0.0) }
@@ -518,10 +521,12 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     // Give the landmark a double ring without reserving arrow space for a selection.
     if active.browsing < stars.len() { stars[active.browsing].selected = true }
     let quiet = active.browsing < stars.len() && focus == NONE && !bundle
+    let resting = bundle && focus == NONE && active.browsing == NONE && filter.path.is_empty() && filter.related.is_empty()
+    if resting { for i in thread_notes(g, filter.degree) { stars[i].stage = .Connector } }
     paint_stars(mut pixels, view, stars, active.browsing, focus, selected, quiet)
 }
 
-// Group rings and promoted bridges belong only to landmark previews.
+// Group rings belong only to landmark previews.
 priv const GROUP_RIM: f64 = 0.90
 
 priv fn group_center(area: Region, v: View) -> Point {
@@ -552,20 +557,19 @@ priv fn highlight_region(mut p: Vec<u8>, v: View, area: Region) {
     if r >= 5.0 { ring(mut p, v, at, r, tint(color, PEARL, 0.35), 0.95) }
 }
 
-priv fn strongest_bridge(bridges: Vec<Bridge>) -> u64 {
-    let most = 0u64
-    for link in bridges { most = std.num.max(most, link.weight) }
-    most
-}
+// Clear against the sky, yet under the 0.60 that a previewed link starts from.
+priv const RESTING_OPACITY: f64 = 0.58
 
 // At rest only the strongest links step forward. The rest stay a faint hint.
+// The strongest reach full strength even on a map with only a few shared links.
 priv fn bridge_opacity(weight: u64, strongest: u64, emphasis: BridgeEmphasis, lit: bool) -> f64 {
     let base = (0.105 + 0.10 * weight.to_f64().ln()).min(0.52)
     if lit { return (base * 1.65).max(0.60) }
     if !(emphasis is .Rest) { return base * 0.15 }
     if weight == 1 { return base * 0.25 }
     let share = weight.to_f64().ln() / strongest.to_f64().ln()
-    base * (0.30 + share * share * share)
+    let ramp = (weight - 1).to_f64() / std.num.min(strongest - 1, 4).to_f64()
+    (base * 0.25).max(RESTING_OPACITY * share.sqrt() * ramp.min(1.0))
 }
 
 priv const PREVIEW_SPAN: f64 = 9.0
@@ -581,10 +585,10 @@ priv fn preview_span(from: f64, to: f64, length: f64) -> (f64, f64) {
     (middle - half, middle + half)
 }
 
-// A lit link runs between the two outlines and around the groups in its way.
-priv fn preview_link(mut p: Vec<u8>, v: View, g: Grouping, discs: Vec<Disc>, link: Bridge, ink: Ink, opacity: f64) {
-    let a = g.regions[link.a]
-    let b = g.regions[link.b]
+// A group link runs between the two outlines and around the groups in its way.
+priv fn bridge_path(v: View, regions: Vec<Region>, discs: Vec<Disc>, link: Bridge) -> Vec<Point> {
+    let a = regions[link.a]
+    let b = regions[link.b]
     let from = group_center(a, v)
     let to = group_center(b, v)
     let length = point_distance(from, to)
@@ -592,9 +596,28 @@ priv fn preview_link(mut p: Vec<u8>, v: View, g: Grouping, discs: Vec<Disc>, lin
     let bow = if link.weight > 1 { 0.045 * (end - begin) * (end - begin) * length } else { 0.0 }
     let start = Point { x: from.x.lerp(to.x, begin), y: from.y.lerp(to.y, begin) }
     let stop = Point { x: from.x.lerp(to.x, end), y: from.y.lerp(to.y, end) }
-    let path = clear_path(start, stop, bow, Edge { a: link.a, b: link.b }, discs, v)
-    for at in [start, stop] { jewel(mut p, v, at, 1.65, false, tint(ink, PEARL, 0.45), 0.96, 0.15, 0.0) }
+    clear_path(start, stop, bow, Edge { a: link.a, b: link.b }, discs, v)
+}
+
+priv fn preview_link(mut p: Vec<u8>, v: View, path: Vec<Point>, ink: Ink, opacity: f64) {
+    for at in [path[0], path[path.len() - 1]] { jewel(mut p, v, at, 1.65, false, tint(ink, PEARL, 0.45), 0.96, 0.15, 0.0) }
     path_stroke(mut p, v, path, ink, opacity, false)
+}
+
+priv fn apart(a: Point, b: Point) -> bool {
+    (b.x - a.x).abs().max((b.y - a.y).abs()) > 2.0
+}
+
+// Between close groups a curve's points share pixels, and every shared joint
+// would brighten the link. Keep both ends and only points that stand apart.
+priv fn resting_stroke(mut p: Vec<u8>, v: View, path: Vec<Point>, ink: Ink, opacity: f64) {
+    let end = path[path.len() - 1]
+    let spaced: Vec<Point> = [path[0]]
+    for at in path {
+        if apart(spaced[spaced.len() - 1], at) && apart(at, end) { spaced.push(at) }
+    }
+    spaced.push(end)
+    path_stroke(mut p, v, spaced, ink, opacity, false)
 }
 
 priv fn resting_link(mut p: Vec<u8>, v: View, g: Grouping, link: Bridge, ink: Ink, opacity: f64) {
@@ -606,22 +629,21 @@ priv fn resting_link(mut p: Vec<u8>, v: View, g: Grouping, link: Bridge, ink: In
     let begin = (0.46 * a.radius * v.zoom / length).min(0.4)
     let end = 1.0 - (0.46 * b.radius * v.zoom / length).min(0.4)
     let steps = if link.weight > 1 { 12u64 } else { 1u64 }
-    let prev = Point {}
-    for j in 0..(steps + 1) {
+    let path = Vec.from_fn(steps + 1) { j =>
         let t = begin.lerp(end, j.to_f64() / steps.to_f64())
         let arc = if steps == 1 { 0.0 } else { 0.18 * t * (1.0 - t) }
-        let at = Point { x: from.x + t * (to.x - from.x) - arc * (to.y - from.y),
-                         y: from.y + t * (to.y - from.y) + arc * (to.x - from.x) }
-        if j > 0 { stroke(mut p, v, prev, at, ink, opacity) }
-        prev = at
+        Point { x: from.x + t * (to.x - from.x) - arc * (to.y - from.y),
+                y: from.y + t * (to.y - from.y) + arc * (to.x - from.x) }
     }
+    resting_stroke(mut p, v, path, ink, opacity)
 }
 
 priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmphasis) {
     if emphasis is .Rest { small_groups(mut p, v, g) }
     if emphasis is .Landmark(source) { highlight_region(mut p, v, g.regions[source]) }
-    let discs = if emphasis is .Landmark(_) { group_discs(g.regions, v) } else { [] }
-    let strongest = strongest_bridge(g.bridges)
+    let shortlist = prominent_bridges(g.bridges)
+    let discs = if emphasis is .Landmark(_) || !shortlist.is_empty() { group_discs(g.regions, v) } else { [] }
+    let strongest = if shortlist.is_empty() { 1u64 } else { shortlist[0].weight }
     for link in g.bridges {
         let a = g.regions[link.a]
         let b = g.regions[link.b]
@@ -631,7 +653,11 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmph
             let dest = if source == link.a { b } else { a }
             let r = dest.radius * v.zoom * GROUP_RIM
             if r >= 5.0 { ring(mut p, v, group_center(dest, v), r, note_ink(dest.hue.to_u8()), 0.44) }
-            preview_link(mut p, v, g, discs, link, ink, bridge_opacity(link.weight, strongest, emphasis, true))
+            preview_link(mut p, v, bridge_path(v, g.regions, discs, link), ink,
+                         bridge_opacity(link.weight, strongest, emphasis, true))
+        } else if is_prominent(link, shortlist) {
+            resting_stroke(mut p, v, bridge_path(v, g.regions, discs, link), ink,
+                           bridge_opacity(link.weight, strongest, emphasis, false))
         } else {
             resting_link(mut p, v, g, link, ink, bridge_opacity(link.weight, strongest, emphasis, false))
         }
