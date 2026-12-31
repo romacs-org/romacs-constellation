@@ -1,6 +1,6 @@
 namespace stars
 
-// At rest the overview shows which groups are strongly linked, and a few of
+// The overview shows which groups are strongly linked, and a few of
 // the notes that carry links between groups.
 priv const PROMINENT_BRIDGES: u64 = 24
 priv const THREAD_NOTES: u64 = 3
@@ -60,13 +60,28 @@ priv fn offer_thread(mut slots: Vec<Thread>, first: u64, next: Thread) {
 
 // Real links between notes of two groups. Citing the same Library item does
 // not link two notes, so its marker stays out of this.
+priv fn thread_groups(g: Catalog, e: Edge) -> Option<(u64, u64)> {
+    let a = g.groups.id[e.a]
+    let b = g.groups.id[e.b]
+    if a == b || g.books[e.a] || g.books[e.b] { return .None }
+    .Some((a, b))
+}
+
+// One qualifying endpoint guarantees a slot, regardless of which note wins it.
+priv fn has_thread_notes(g: Catalog, v: View, a: Active) -> bool {
+    if a.hover != NONE || a.selected != NONE || a.browsing != NONE || a.depth != 0 ||
+       g.groups.id.is_empty() || !overview_scale(g.names.len(), v) { return false }
+    for e in g.edges {
+        let .Some((left, right)) = thread_groups(g, e) else { continue }
+        if g.groups.regions[left].size >= LANDMARK_SIZE || g.groups.regions[right].size >= LANDMARK_SIZE { return true }
+    }
+    false
+}
+
 priv fn thread_notes(g: Catalog, degree: Vec<u64>) -> Vec<u64> {
-    let ids = g.groups.id
     let slots = Vec.filled(g.groups.regions.len() * THREAD_NOTES, Thread {})
     for e in g.edges {
-        let a = ids[e.a]
-        let b = ids[e.b]
-        if a == b || g.books[e.a] || g.books[e.b] { continue }
+        let .Some((a, b)) = thread_groups(g, e) else { continue }
         offer_thread(mut slots, b * THREAD_NOTES, thread(e.b, a, degree, true))
         offer_thread(mut slots, a * THREAD_NOTES, thread(e.a, b, degree, false))
     }

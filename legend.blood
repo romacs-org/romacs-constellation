@@ -1,5 +1,6 @@
 namespace stars
 
+priv const LEGEND_THREAD: str = "Cross-group note"
 priv const LEGEND_SCALE: str = "Larger = more links"
 
 priv fn legend_place(v: View, status: LabelRect, width: i32, taken: Vec<LabelRect>, routes: [LabelRect]) -> Option<LabelRect> {
@@ -37,17 +38,46 @@ priv fn legend_text(b: LabelBrush, text: str, x: i32, y: i32) needs { LabelText 
     LabelText.show(b.c, b.l)
 }
 
-priv fn legend_draw(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelRect>, routes: [LabelRect], grouped: bool)
+priv fn legend_thread(b: LabelBrush, x: i32, y: i32) needs { LabelText } {
+    let c = b.c
+    legend_key(c, x.to_f64(), y.to_f64(), false)
+    LabelText.color(c, 0.97, 1.0, 1.0, 1.0)
+    LabelText.weight(c, 5.0)
+    LabelText.at(c, x.to_f64(), y.to_f64())
+    LabelText.line(c, x.to_f64(), y.to_f64())
+    LabelText.stroke(c)
+    LabelText.color(c, 0.88, 0.94, 1.0, 1.0)
+    legend_text(b, LEGEND_THREAD, x + 12, y)
+}
+
+priv fn legend_scale(b: LabelBrush, x: i32, y: i32, key: str) needs { LabelText } {
+    let c = b.c
+    LabelText.color(c, 0.77, 0.89, 0.92, 0.35)
+    LabelText.weight(c, 1.0)
+    let divider = (x - 12).to_f64() + 0.5
+    LabelText.at(c, divider, (y - 6).to_f64())
+    LabelText.line(c, divider, (y + 6).to_f64())
+    LabelText.stroke(c)
+    LabelText.select(b.l, b.normal)
+    LabelText.color(c, 0.77, 0.89, 0.92, 0.97)
+    legend_text(b, key, x, y)
+}
+
+priv fn legend_draw(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelRect>,
+                    routes: [LabelRect], grouped: bool, connectors: bool = false)
     -> Option<LabelRect> needs { LabelText } {
     LabelText.select(b.l, b.strong)
     let note = if grouped { "Note groups" } else { "Note" }
     let key = if grouped { "Larger dots = more links" } else { LEGEND_SCALE }
     let text_x: i32 = if grouped { 54 } else { 31 }
     let library = text_x + label_shape(b.l, note, 256).w + 22
-    let scale = library + 12 + label_shape(b.l, "Library", 256).w + 24
+    let library_end = library + 12 + label_shape(b.l, "Library", 256).w
+    let extra = if connectors { 34 + label_shape(b.l, LEGEND_THREAD, 256).w } else { 0 }
     LabelText.select(b.l, b.normal)
-    let width = scale + label_shape(b.l, key, 256).w + 16
-    let .Some(r) = legend_place(v, status, width, taken, routes) else { return .None }
+    let width = library_end + 24 + label_shape(b.l, key, 256).w + 16
+    let place = legend_place(v, status, width + extra, taken, routes)
+    if place.is_none() && connectors { place = legend_place(v, status, width, taken, routes) }
+    let .Some(r) = place else { return .None }
     let y = r.y + r.h / 2
     let c = b.c
     LabelText.color(c, 0.065, 0.12, 0.18, 0.93)
@@ -67,14 +97,7 @@ priv fn legend_draw(b: LabelBrush, v: View, status: LabelRect, taken: Vec<LabelR
     legend_text(b, note, r.x + text_x, y)
     legend_key(c, (r.x + library).to_f64(), y.to_f64(), true)
     legend_text(b, "Library", r.x + library + 12, y)
-    LabelText.color(c, 0.77, 0.89, 0.92, 0.35)
-    LabelText.weight(c, 1.0)
-    let divider = (r.x + scale - 12).to_f64() + 0.5
-    LabelText.at(c, divider, (y - 6).to_f64())
-    LabelText.line(c, divider, (y + 6).to_f64())
-    LabelText.stroke(c)
-    LabelText.select(b.l, b.normal)
-    LabelText.color(c, 0.77, 0.89, 0.92, 0.97)
-    legend_text(b, key, r.x + scale, y)
+    if r.w > width { legend_thread(b, r.x + library_end + 22, y) }
+    legend_scale(b, r.x + library_end + (r.w - width) + 24, y, key)
     .Some(r)
 }

@@ -559,7 +559,9 @@ priv fn label_remaining(brush: LabelBrush, g: Catalog, v: View, active: Active,
     }
     if active.browsing == NONE && status is .Some(plate) {
         let lanes = if routes == 0 { trace[..] } else { obstacles.preferred[..routes] }
-        if legend_draw(brush, v, plate, taken, lanes, !g.groups.id.is_empty()) is .Some(r) { taken.push(r) }
+        if legend_draw(brush, v, plate, taken, lanes, !g.groups.id.is_empty(), has_thread_notes(g, v, active)) is .Some(r) {
+            taken.push(r)
+        }
     }
     if !g.groups.id.is_empty() && v.traveling { return }
     if detail {

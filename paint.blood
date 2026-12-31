@@ -427,6 +427,7 @@ priv fn star_halo(s: Star, v: View) -> f64 {
 priv fn star_opacity(s: Star, v: View, quiet: bool) -> f64 {
     let map = s.group != std.u16.MAX && v.zoom < 0.45
     if s.dim && !s.active {
+        if s.stage is .Connector { return 0.48 }
         return if !(s.stage is .Open) { 0.19 } else if s.group == std.u16.MAX { 0.25 } else if map { 0.31 } else { 0.48 }
     }
     if quiet && !s.book && s.degree < OVERVIEW_DEGREE { return 0.70 }
@@ -521,8 +522,9 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     // Give the landmark a double ring without reserving arrow space for a selection.
     if active.browsing < stars.len() { stars[active.browsing].selected = true }
     let quiet = active.browsing < stars.len() && focus == NONE && !bundle
-    let resting = bundle && focus == NONE && active.browsing == NONE && filter.path.is_empty() && filter.related.is_empty()
-    if resting { for i in thread_notes(g, filter.degree) { stars[i].stage = .Connector } }
+    if bundle && focus == NONE && active.browsing == NONE && filter.path.is_empty() {
+        for i in thread_notes(g, filter.degree) { stars[i].stage = .Connector }
+    }
     paint_stars(mut pixels, view, stars, active.browsing, focus, selected, quiet)
 }
 
