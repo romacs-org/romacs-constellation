@@ -43,3 +43,28 @@ test "trail titles: a proposed link still names both notes while inspecting the 
     let compact = scope_summary(g, a, f, false)
     assert compact.text.contains("2/3 · Ashina")
 }
+
+test "trail titles: keep the step and visit hint when the full pair would clip at 800 pixels" {
+    let v = View { w: 800, h: 600 }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    let g = ashina()
+    let a = Active { selected: 2, start: 0, gap: true, step: 1 }
+    let f = project(g, a)
+    provide { LabelText } {
+        let s = LabelText.image(mut pixels, 0, 800, 600, 3200)
+        defer LabelText.drop_surface(s)
+        let c = LabelText.create(s)
+        defer LabelText.destroy(c)
+        let l = label_layout(c)
+        defer LabelText.unref(l)
+        let font = LabelText.font(c"Noto Sans Semi-Bold 13px")
+        defer LabelText.free(font)
+        let b = LabelBrush { c, l, normal: font, strong: font, compact: font }
+        LabelText.select(l, font)
+        let expected = "Possible link / No direct link / 2 links / 2/3 · Ashina / [ ] step · RET visit · 0 clear"
+        let width = label_shape(l, expected, 720).w
+        let box = label_readout(b, g, v, a, f, [], [], .Standard) ?? LabelRect {}
+        assert box.w == width + 36
+        assert LabelText.clipped(l) == 0
+    }
+}
