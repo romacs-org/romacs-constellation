@@ -62,13 +62,14 @@ to each other.
 
 **Explore the overview.** Larger groups take their names from a
 well-connected note. Stronger connections between groups stand
-out more. Small rings mark a few examples of notes that link different
-groups. Other notes may also have links outside their group.
+out more. Small rings highlight **Bridge notes**, a few examples of
+notes that link across groups.
 
 Clear your selection and hover over a group title to see its neighbors.
 Rings then highlight both ends of a few links to other groups. Hover
 over a marked note to see where its own links go. Click a group
-title marked `›` to zoom in.
+title marked `›` to zoom in. Rings still mark the examples on that
+group’s side of each link. The group’s main note keeps its own ring.
 
 **Follow an idea.** Start with a question and hover over a note. Blue
 arrows come from notes that link to it. Green arrows point to items it
