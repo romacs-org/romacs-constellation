@@ -517,9 +517,11 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     if active.browsing < stars.len() { stars[active.browsing].selected = true }
     let quiet = active.browsing < stars.len() && focus == NONE && !bundle
     paint_stars(mut pixels, view, stars, active.browsing, focus, selected, quiet)
+    let resting = bundle && focus == NONE && active.browsing == NONE && filter.path.is_empty() && filter.related.is_empty()
+    if resting { paint_threads(mut pixels, view, stars, thread_notes(g, filter.degree)) }
 }
 
-// Group rings and promoted bridges belong only to landmark previews.
+// Group rings belong only to landmark previews.
 priv const GROUP_RIM: f64 = 0.90
 
 priv fn group_center(area: Region, v: View) -> Point {
@@ -566,6 +568,8 @@ priv fn bridge_opacity(weight: u64, strongest: u64, emphasis: BridgeEmphasis, li
     base * (0.30 + share * share * share)
 }
 
+// Clear against the sky, yet under the 0.60 that a previewed link starts from.
+priv const PROMINENT_OPACITY: f64 = 0.48
 priv const PREVIEW_SPAN: f64 = 9.0
 
 // Markers keep a minimum size, so outlines overlap once the map is small.
@@ -621,7 +625,8 @@ priv fn resting_link(mut p: Vec<u8>, v: View, g: Grouping, link: Bridge, ink: In
 priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmphasis) {
     if emphasis is .Rest { small_groups(mut p, v, g) }
     if emphasis is .Landmark(source) { highlight_region(mut p, v, g.regions[source]) }
-    let discs = if emphasis is .Landmark(_) { group_discs(g.regions, v) } else { [] }
+    let shortlist = prominent_bridges(g.bridges)
+    let discs = if emphasis is .Landmark(_) || !shortlist.is_empty() { group_discs(g.regions, v) } else { [] }
     let strongest = strongest_bridge(g.bridges)
     for link in g.bridges {
         let a = g.regions[link.a]
@@ -634,6 +639,10 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmph
             if r >= 5.0 { ring(mut p, v, group_center(dest, v), r, note_ink(dest.hue.to_u8()), 0.44) }
             preview_link(mut p, v, bridge_path(v, g.regions, discs, link), ink,
                          bridge_opacity(link.weight, strongest, emphasis, true))
+        } else if is_prominent(link, shortlist) {
+            let faint = bridge_opacity(link.weight, strongest, emphasis, false)
+            let opacity = if emphasis is .Rest { faint.max(PROMINENT_OPACITY) } else { faint }
+            path_stroke(mut p, v, bridge_path(v, g.regions, discs, link), ink, opacity, false)
         } else {
             resting_link(mut p, v, g, link, ink, bridge_opacity(link.weight, strongest, emphasis, false))
         }

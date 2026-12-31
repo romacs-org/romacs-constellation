@@ -1,0 +1,91 @@
+namespace stars
+
+// At rest the overview shows which groups are strongly linked, and a few of
+// the notes that carry links between groups.
+priv const PROMINENT_BRIDGES: u64 = 24
+priv const THREAD_NOTES: u64 = 3
+
+priv fn outranks(x: Bridge, y: Bridge) -> bool {
+    if x.weight != y.weight { return x.weight > y.weight }
+    if x.a != y.a { x.a < y.a } else { x.b < y.b }
+}
+
+// Strongest first. A single link never makes the list, and equal weights
+// fall back to group order, so one pass with a fixed list is enough.
+priv fn prominent_bridges(bridges: Vec<Bridge>) -> Vec<Bridge> {
+    let best: Vec<Bridge> = Vec.with_capacity(PROMINENT_BRIDGES)
+    for link in bridges {
+        if link.weight < 2 { continue }
+        if best.len() < PROMINENT_BRIDGES { best.push(link) }
+        else if !outranks(link, best[best.len() - 1]) { continue }
+        let i = best.len() - 1
+        while i > 0 && outranks(link, best[i - 1]) {
+            best[i] = best[i - 1]
+            i -= 1
+        }
+        best[i] = link
+    }
+    best
+}
+
+// The shortlist is the head of one strict order, so its last entry decides.
+priv fn is_prominent(link: Bridge, shortlist: Vec<Bridge>) -> bool {
+    !shortlist.is_empty() && !outranks(shortlist[shortlist.len() - 1], link)
+}
+
+@derive(Copy)
+priv struct Thread { note: u64 = NONE, toward: u64 = NONE, rank: u64 = NONE }
+
+// A backlink from another group comes first, however few links the note has.
+// Hubs come last because their size already stands out. Catalog order settles
+// the rest, so adding a link elsewhere does not move the cue.
+priv fn thread(note: u64, toward: u64, degree: Vec<u64>, incoming: bool) -> Thread {
+    let tier = if degree[note] >= OVERVIEW_DEGREE { 2u64 } else if incoming { 0 } else { 1 }
+    Thread { note, toward, rank: tier * degree.len() + note }
+}
+
+// Keep the best note for each destination, then the best few destinations.
+priv fn offer_thread(mut slots: Vec<Thread>, first: u64, next: Thread) {
+    let at = first + THREAD_NOTES - 1
+    for i in first..(first + THREAD_NOTES) {
+        if slots[i].toward == next.toward { at = i; break }
+    }
+    if next.rank >= slots[at].rank { return }
+    while at > first && next.rank < slots[at - 1].rank {
+        slots[at] = slots[at - 1]
+        at -= 1
+    }
+    slots[at] = next
+}
+
+// Real links between notes of two groups. Citing the same Library item does
+// not link two notes, so its marker stays out of this.
+priv fn thread_notes(g: Catalog, degree: Vec<u64>) -> Vec<u64> {
+    let ids = g.groups.id
+    let slots = Vec.filled(g.groups.regions.len() * THREAD_NOTES, Thread {})
+    for e in g.edges {
+        let a = ids[e.a]
+        let b = ids[e.b]
+        if a == b || g.books[e.a] || g.books[e.b] { continue }
+        offer_thread(mut slots, b * THREAD_NOTES, thread(e.b, a, degree, true))
+        offer_thread(mut slots, a * THREAD_NOTES, thread(e.a, b, degree, false))
+    }
+    let notes: Vec<u64> = []
+    for i in 0..slots.len() {
+        let note = slots[i].note
+        let again = false
+        for j in (i / THREAD_NOTES * THREAD_NOTES)..i { again = again || slots[j].note == note }
+        if note != NONE && !again && g.groups.regions[i / THREAD_NOTES].size >= LANDMARK_SIZE { notes.push(note) }
+    }
+    notes
+}
+
+// A pale core at the usual size. The rings stay reserved for the pointer and
+// the selection, and the wide glow for the ends of a highlighted link.
+priv fn paint_threads(mut p: Vec<u8>, v: View, stars: Vec<Star>, notes: Vec<u64>) {
+    for i in notes {
+        let s = stars[i]
+        if s.radius == 0.0 { continue }
+        jewel(mut p, v, s.at, s.radius, false, tint(note_ink(s.hue), PEARL, 0.75), 1.0, 0.0, marker_outline(s.degree, v.zoom))
+    }
+}

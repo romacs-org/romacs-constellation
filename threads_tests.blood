@@ -1,0 +1,143 @@
+namespace stars
+
+priv fn threads_canvas(v: View) -> Vec<u8> { Vec.filled<u8>(v.w * v.h * 4, 0) }
+
+// One strong link whose straight course runs through a third group.
+priv fn threads_blocked() -> Grouping {
+    Grouping { regions: [
+        Region { center: Point { x: -1500.0 }, radius: 250.0 }, Region { center: Point { x: 1500.0 }, radius: 250.0 },
+        Region { center: Point { y: 40.0 }, radius: 250.0 }], bridges: [Bridge { a: 0, b: 1, weight: 5 }] }
+}
+
+test "a strong group link keeps its course when the pointer reaches a group or a note" {
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let g = threads_blocked()
+    let preview = threads_canvas(v)
+    paint_bridges(mut preview, v, g, .Landmark(0))
+    let rest = threads_canvas(v)
+    paint_bridges(mut rest, v, g, .Rest)
+    let away = threads_canvas(v)
+    paint_bridges(mut away, v, g, .Dim)
+    for x in 170..630 {
+        let y = row_peak(preview, v, x, 60, 280)
+        assert row_peak(rest, v, x, 60, 280) == y && green_at(rest, v, x, y) > 55
+        assert row_peak(away, v, x, 60, 280) == y
+        assert green_at(away, v, x, y) < 40
+        assert green_at(rest, v, x, y) <= green_at(preview, v, x, y)
+    }
+}
+
+test "every strong group link is clear at rest while the weakest stay faint" {
+    let v = View { w: 800, h: 400, zoom: 0.2 }
+    let ends = [-700.0f64, 0.0, 700.0]
+    let regions: Vec<Region> = []
+    for y in ends { for x in [-1000.0f64, 1000.0] { regions.push(Region { center: Point { x, y }, radius: 250.0 }) } }
+    let g = Grouping { regions, bridges: [Bridge { a: 0, b: 1, weight: 29 }, Bridge { a: 2, b: 3, weight: 6 },
+                                          Bridge { a: 4, b: 5, weight: 1 }] }
+    let p = threads_canvas(v)
+    paint_bridges(mut p, v, g, .Rest)
+    assert visibility_peak(p, v, 400, 10, 1, 90) > 100
+    assert visibility_peak(p, v, 400, 150, 1, 90) > 75
+    let weak = visibility_peak(p, v, 400, 290, 1, 90)
+    assert weak > 0 && weak < 10
+}
+
+// Three notes of group 240 and one of group 320, far from everything else.
+priv fn threads_chart(edges: Vec<Edge>) -> Chart {
+    let c = shared_hubs()
+    for e in edges { c.g.edges.push(e) }
+    c.camera.view = View { w: 800, h: 400, zoom: 0.2 }
+    c.g.groups.bridges = []
+    for area in mut c.g.groups.regions { area.center = Point { x: 9000.0 } }
+    c.positions = Vec.filled(c.g.names.len(), Point { x: 9000.0 })
+    c.positions[241] = Point { x: -1200.0 }
+    c.positions[242] = Point { x: -400.0 }
+    c.positions[250] = Point { x: 400.0 }
+    c.positions[321] = Point { x: 1200.0 }
+    c
+}
+
+// How pale each marker is beside its center. An ordinary note shows its color.
+priv fn threads_paleness(c: Chart, a: Active) -> Vec<u8> {
+    let v = c.camera.view
+    let p = visibility_paint(c, c.positions, v, a)
+    let pale: Vec<u8> = []
+    for i in 0..4 {
+        let at = 4 * (v.w * 200 + 160 * i + 161)
+        let least = p[at]
+        for k in 1..3 { least = std.num.min(least, p[at + k]) }
+        pale.push(least)
+    }
+    pale
+}
+
+test "swapping one backlink moves the rest cue between notes of equal degree" {
+    // Each arm gives 241 and 242 one extra link, so only adjacency tells them apart.
+    let one = threads_chart([Edge { a: 321, b: 241 }, Edge { a: 243, b: 242 }])
+    let two = threads_chart([Edge { a: 321, b: 242 }, Edge { a: 243, b: 241 }])
+    let first = threads_paleness(one, Active {})
+    let second = threads_paleness(two, Active {})
+    assert one.g.edges.len() == two.g.edges.len()
+    assert first[0] > second[0] + 60 && second[1] > first[1] + 60
+    let plain = threads_paleness(threads_chart([]), Active {})
+    assert first[3] > plain[3] + 60 && second[3] > plain[3] + 60
+}
+
+test "a citation of a Library item gives neither end the note cue" {
+    let c = threads_chart([Edge { a: 321, b: 250 }])
+    assert c.g.books[250]
+    let p = threads_paleness(c, Active {})
+    let plain = threads_paleness(threads_chart([]), Active {})
+    assert p[2] < plain[2] + 10 && p[3] < plain[3] + 10
+}
+
+test "pointing at a group or a note leaves only its own highlights" {
+    let edges: Vec<Edge> = [Edge { a: 321, b: 241 }]
+    for a in [Active { landmark: 0 }, Active { hover: 5 }, Active { selected: 5 }, Active { browsing: 0 }] {
+        let c = threads_chart(edges)
+        let p = threads_paleness(c, a)
+        let plain = threads_paleness(threads_chart([]), a)
+        assert p[0] < plain[0] + 10 && p[3] < plain[3] + 10
+    }
+}
+
+test "a full map shortlists the strongest links and settles ties by group order" {
+    let links = Vec.from_fn(50000) { i => Bridge { a: i, b: i + 1, weight: 1 + i % 2 } }
+    let tied = prominent_bridges(links)
+    assert tied.len() == PROMINENT_BRIDGES
+    for i in 0..tied.len() { assert tied[i].a == 2 * i + 1 && tied[i].weight == 2 }
+    links[40000].weight = 7
+    links.reverse()
+    let best = prominent_bridges(links)
+    assert best.len() == PROMINENT_BRIDGES && best[0].a == 40000
+    for i in 1..best.len() { assert best[i].a == 2 * i - 1 }
+    for link in links { if link.a > 60 { assert is_prominent(link, best) == (link.a == 40000) } }
+    assert prominent_bridges([Bridge { a: 0, b: 1, weight: 1 }]).is_empty()
+    assert !is_prominent(Bridge { a: 0, b: 1, weight: 9 }, [])
+}
+
+test "each titled group cues at most three quiet notes with different destinations" {
+    let c = shared_hubs()
+    for i in 0..30 {
+        c.g.edges.push(Edge { a: 330 + i, b: 250 + i })
+        c.g.edges.push(Edge { a: 410 + i, b: 255 + i })
+        c.g.edges.push(Edge { a: 255 + i, b: 490 + i })
+        c.g.edges.push(Edge { a: 255 + i, b: 570 + i })
+    }
+    let f = project(c.g, Active {})
+    let ids = c.g.groups.id
+    let notes = thread_notes(c.g, f.degree)
+    let count = Vec.filled<u64>(c.g.groups.regions.len(), 0)
+    for note in notes {
+        count[ids[note]] += 1
+        assert !c.g.books[note]
+        let across = false
+        for e in c.g.edges {
+            if (e.a == note || e.b == note) && ids[e.a] != ids[e.b] { across = true }
+        }
+        assert across
+    }
+    for n in count { assert n <= THREAD_NOTES }
+    assert count[ids[255]] > 1
+    for note in notes { if ids[note] == ids[255] { assert note != 240 } }
+}
