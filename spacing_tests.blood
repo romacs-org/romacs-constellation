@@ -45,3 +45,20 @@ test "a blocked radial retry preserves the caption and its leader" {
     assert kept.rect.x == rect.x && kept.rect.y == rect.y && kept.rect.w == rect.w && kept.rect.h == rect.h
     assert kept.stem.x == stem.x && kept.stem.y == stem.y && kept.stem.w == stem.w && kept.stem.h == stem.h
 }
+
+test "nearby link captions use a free slot before stacking with a one pixel gap" {
+    let v = View { w: 420, h: 280 }
+    let item = LabelCandidate { x: 225, y: 120, direction: .Outgoing }
+    let r = LabelRect { x: 165, y: 139, w: 120, h: 22 }
+    let lower = Endpoint { title: LabelTitle { item, gap: 7, size: r, ink: LabelRect {} },
+                           caption: Caption { rect: r, stem: marker_stem(item, 7, r) } }
+    let neighbor = LabelCandidate { x: 205, y: 127, direction: .Incoming }
+    let beside = LabelRect { x: 66, y: 116, w: 120, h: 22 }
+    let upper = Endpoint { title: LabelTitle { item: neighbor, gap: 7, size: beside, ink: LabelRect {} },
+                           caption: Caption { rect: beside, stem: marker_stem(neighbor, 7, beside) } }
+    let plan = EndpointPlan { items: [lower, upper],
+                              fixed: [label_marker(item, 7), label_marker(neighbor, 7)] }
+    let next = space_endpoints(move plan, v, [], [])
+    assert next.len() == 2
+    assert label_clear(next[0].caption.rect, [pin_clearance(next[1].caption.rect)])
+}
