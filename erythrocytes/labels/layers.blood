@@ -1,0 +1,205 @@
+namespace stars
+
+@derive(Copy)
+priv struct LinkTitle {
+    source: u64,
+    index: u64,
+    rect: LabelRect,
+}
+
+pub struct LabelHits {
+    priv source: u64 = NONE,
+    priv links: Vec<LinkTitle> = [],
+}
+
+// Even a pinned title can name one of the hovered note's neighbors.
+// Only the rectangle actually drawn owns the click.
+priv fn record_link(mut hits: LabelHits, item: LabelCandidate, rect: LabelRect) {
+    if item.direction is .None { return }
+    hits.links.push(LinkTitle { source: hits.source, index: item.index, rect })
+}
+
+priv fn label_positions(titles: Vec<LabelTitle>, v: View, markers: Vec<LabelRect>,
+                        avoid: Vec<LabelRect>, inset: i32) -> Vec<Option<LabelRect>> {
+    let taken = markers.clone()
+    let positions: Vec<Option<LabelRect>> = []
+    for t in titles {
+        let baseline = label_place(t.item, t.size, t.gap, v, taken)
+        positions.push(baseline)
+        if baseline is .Some(r) { taken.push(r) }
+    }
+    label_retry(titles, v, markers, avoid, inset, false, mut positions)
+    positions
+}
+
+priv fn label_retry(titles: Vec<LabelTitle>, v: View, markers: Vec<LabelRect>,
+                    avoid: Vec<LabelRect>, inset: i32, routes: bool, mut positions: Vec<Option<LabelRect>>) {
+    // A move by the second pin can free an anchor for the first.
+    let both = titles.len() == 2
+    let tries = if both { 3u64 } else { titles.len() }
+    for turn in 0..tries {
+        let i = turn % 2
+        let .Some(r) = positions[i] else { continue }
+        if label_inside(r, v, inset) && label_clear(r, avoid) { continue }
+        let reserved = markers.clone()
+        if both {
+            if positions[1 - i] is .Some(other) { reserved.push(other) }
+        }
+        let t = titles[i]
+        let gap = std.num.max(t.gap, t.trace_gap)
+        let item = t.item
+        let attempts = if routes { 4u64 } else { 2u64 }
+        for attempt in 0..attempts {
+            item.diagonal = attempt >= 2
+            let offset = gap + [0i32, 12, 0, 18][attempt]
+            if label_anchors(item, t.size, offset, v, reserved, avoid, inset, []) is .Some(clear) {
+                positions[i] = .Some(clear)
+                break
+            }
+        }
+    }
+}
+
+priv struct TitleStack {
+    items: Vec<LabelCandidate>,
+    gaps: Vec<i32>,
+    pins: Vec<LabelRect>,
+    hubs: Vec<LabelRect>,
+}
+
+priv fn title_stack(move items: Vec<LabelCandidate>, g: Catalog, v: View, f: Filter) -> TitleStack {
+    let gaps = Vec.from_fn(items.len()) { i => label_gap(items[i], g, v, f) }
+    let pins: Vec<LabelRect> = []
+    let hubs: Vec<LabelRect> = []
+    for i in 0..items.len() {
+        if items[i].rank < HUB_RANK { break }
+        let marker = label_marker(items[i], gaps[i])
+        if items[i].pinned { pins.push(marker) } else { hubs.push(marker) }
+    }
+    TitleStack { items, gaps, pins, hubs }
+}
+
+priv fn reserve_minor(mut avoid: LabelObstacles, items: Vec<LabelCandidate>, gaps: Vec<i32>, start: u64) {
+    for i in start..items.len() {
+        if items[i].backed { avoid.markers.push(label_marker(items[i], gaps[i])) }
+    }
+}
+
+priv fn pin_clearance(r: LabelRect) -> LabelRect {
+    LabelRect { x: r.x - 6, y: r.y - 7, w: r.w + 12, h: r.h + 14 }
+}
+
+priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: Active,
+                     move selection: LabelSelection, move trace: Vec<LabelRect>, mut map: LabelHits) needs { LabelText } {
+    let stack = title_stack(selection.titles, g, v, f)
+    // Keep both titles if there is no placement clear of hubs and trace arrows.
+    let inset = if f.path.len() < 2 { 2i32 } else { 10i32 }
+    let preview = marker_preview(g, active, v) && active.selected == NONE && stack.pins.len() == 1
+    let avoid = selection.active_obstacles
+    for rect in trace { avoid.push(rect) }
+    let obstacles = label_obstacles(stack.items, stack.gaps, trace, inset, selection.occupied)
+    obstacles.preferred = selection.routes
+    obstacles.direct = selection.direct
+    let (placed, hint) = label_active(brush, g, v, stack, avoid, f, obstacles, preview, mut map)
+    let taken = stack.pins.clone()
+    if preview { taken[0] = preview_bounds(stack.items[0], g, v, f) }
+    for r in placed { taken.push(r) }
+    for marker in stack.hubs { taken.push(marker) }
+    let margins = endpoint_margins(selection.endpoints, g, v, f, preview, stack.pins, mut taken)
+    let status = corner_readout(brush, g, v, active, f, taken, trace, obstacles.preferred, hint)
+    if status is .Some(r) { taken.push(r) }
+    else if hint is .Deferred(r) {
+        let item = stack.items[0]
+        if label_measure(brush, g, v, item, stack.gaps[0]) is .Some(t) {
+            label_draw(brush, brush.l, item, r, t.ink, g.books[item.index])
+            taken.push(pin_clearance(r))
+        }
+    }
+    for r in margins { taken.push(r) }
+    let endpoints = plan_endpoints(brush, g, v, f, selection.endpoints, obstacles, mut taken)
+    // The corner readouts and planned overview endpoints already have space.
+    // Keep the remaining labels clear of the dots underneath.
+    for marker in selection.bodies {
+        obstacles.keepouts.push(marker)
+        if overview_scale(g.names.len(), v) { obstacles.markers.push(marker) }
+    }
+    let after = taken.len()
+    label_remaining(brush, g, v, stack, status, trace, move avoid, move obstacles, mut taken, mut map)
+    draw_endpoints(brush, g, v, space_endpoints(move endpoints, v, taken[after..]), mut map)
+}
+
+priv fn draw_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
+                   mut taken: Vec<LabelRect>, avoid: LabelObstacles, mut hits: LabelHits) needs { LabelText } {
+    if label_title(b, g, v, item, gap, mut taken, avoid) is .Some(rect) {
+        record_link(mut hits, item, rect)
+    } else if !(item.direction is .None) {
+        if label_title(compact_brush(b), g, v, item, gap, mut taken, avoid) is .Some(rect) {
+            record_link(mut hits, item, rect)
+            return
+        }
+        let plain = item
+        plain.direction = .None
+        let _ = label_title(b, g, v, plain, gap, mut taken, avoid)
+    }
+}
+
+priv fn label_remaining(brush: LabelBrush, g: Catalog, v: View, stack: TitleStack, status: Option<LabelRect>,
+                        trace: Vec<LabelRect>, move avoid: Vec<LabelRect>,
+                        move obstacles: LabelObstacles, mut taken: Vec<LabelRect>,
+                        mut hits: LabelHits) needs { LabelText } {
+    let hub_start = stack.pins.len()
+    let ordinary_start = hub_start + stack.hubs.len()
+    // On a zoomed map, place the main titles before adding margins for lesser
+    // markers. Their positions still contribute to crowding.
+    let detail = !overview_scale(g.names.len(), v)
+    if detail { obstacles.markers = avoid } else { reserve_minor(mut obstacles, stack.items, stack.gaps, ordinary_start) }
+    let routes = obstacles.preferred.len()
+    if routes != 0 {
+        for marker in obstacles.markers { obstacles.preferred.push(marker) }
+    }
+    for i in hub_start..ordinary_start {
+        draw_title(brush, g, v, stack.items[i], stack.gaps[i], mut taken, obstacles, mut hits)
+    }
+    if status is .Some(plate) {
+        // A trace always stays clear of the key.
+        let lanes = if trace.is_empty() { obstacles.preferred[..routes] } else { trace[..] }
+        if legend_draw(brush, v, plate, taken, lanes) is .Some(r) { taken.push(r) }
+    }
+    if detail {
+        obstacles.markers = trace.clone()
+        reserve_minor(mut obstacles, stack.items, stack.gaps, ordinary_start)
+    }
+    for i in ordinary_start..stack.items.len() {
+        draw_title(brush, g, v, stack.items[i], stack.gaps[i], mut taken, obstacles, mut hits)
+    }
+}
+
+priv fn label_render(c: LabelContext, g: Catalog, v: View, f: Filter, active: Active, pos: Vec<Point>, mut map: LabelHits) needs { LabelText } {
+    let l = label_layout(c)
+    defer LabelText.unref(l)
+    let normal = LabelText.font(c"Noto Sans 12px")
+    defer LabelText.free(normal)
+    let strong = if v.w >= 900 && v.zoom >= 0.45 { LabelText.font(c"Noto Sans Semi-Bold 14px") }
+        else { LabelText.font(c"Noto Sans Semi-Bold 13px") }
+    defer LabelText.free(strong)
+    let compact = LabelText.font(c"Noto Sans Semi-Bold 12px")
+    defer LabelText.free(compact)
+    let brush = LabelBrush { c, l, normal, strong, compact, palette: v.palette }
+    let selection = label_scan(g, pos, v, display_pin(active, f), f)
+    label_layers(brush, g, v, f, active, selection, label_trace(g, pos, v, f), mut map)
+}
+
+pub fn labels(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, active: Active, filter: Filter) -> LabelHits needs { LabelText } {
+    assert pixels.len() == view.w * view.h * 4
+    let w = view.w.to_i32()
+    let s = LabelText.image(mut pixels, 0, w, view.h.to_i32(), w * 4)
+    defer LabelText.drop_surface(s)
+    if LabelText.status(s) != 0 { return LabelHits {} }
+    let c = LabelText.create(s)
+    defer LabelText.destroy(c)
+    if LabelText.error(c) != 0 { return LabelHits {} }
+    let map = LabelHits { source: lit_item(active, filter) }
+    label_render(c, g, view, filter, active, pos, mut map)
+    LabelText.flush(s)
+    map
+}

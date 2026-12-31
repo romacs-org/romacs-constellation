@@ -1,14 +1,18 @@
 namespace stars
 
 @derive(Copy)
-priv enum GestureCamera {
-    Fit,
-    Refit,
-    DelayedRefit(f64),
-    Fixed,
-    Focus(u64),
-    Route,
-    Zoom(Point, f64),
+pub struct Input {
+    pub roll: u64 = 0,
+    pub background: u64 = 0,
+    pub x: f64 = 0.0, pub y: f64 = 0.0, pub delta: f64 = 0.0,
+    pub index: u64 = NONE, pub w: u64 = 0, pub h: u64 = 0,
+}
+
+@derive(Copy)
+pub struct Active {
+    priv step: u64 = NONE, priv gap: bool = false, priv exhausted: bool = false,
+    pub selected: u64 = NONE, pub hover: u64 = NONE,
+    pub depth: u64 = 0, pub start: u64 = NONE, pub paused: bool = false,
 }
 
 @derive(Copy)
@@ -330,117 +334,6 @@ priv fn change_view(mut c: Controls, kind: str, now: f64) {
     }
     c.camera = .Refit
     c.frame = .Some(now)
-}
-
-priv fn gesture_fit(v: View, pos: Vec<Point>, filter: Filter, route: bool = false) -> View {
-    let lo = Point { x: std.f64.MAX, y: std.f64.MAX }
-    let hi = Point { x: -std.f64.MAX, y: -std.f64.MAX }
-    let count = if route { filter.path.len() } else { pos.len() }
-    for j in 0..count {
-        let i = if route { filter.path[j] } else { j }
-        if !gesture_visible(filter, i) { continue }
-        let p = pos[i]
-        if !p.x.is_finite() || !p.y.is_finite() { continue }
-        lo.x = lo.x.min(p.x)
-        lo.y = lo.y.min(p.y)
-        hi.x = hi.x.max(p.x)
-        hi.y = hi.y.max(p.y)
-    }
-    if hi.x < lo.x { return v }
-    let zx = v.w.to_f64() / (hi.x - lo.x).max(1.0)
-    let zy = v.h.to_f64() / (hi.y - lo.y).max(1.0)
-    let center = Point { x: lo.x * 0.5 + hi.x * 0.5, y: lo.y * 0.5 + hi.y * 0.5 }
-    View { w: v.w, h: v.h, center, zoom: (0.82 * zx.min(zy)).clamp(GESTURE_MIN_ZOOM, 5.0) }
-}
-
-// Keep the searched note centered. Leave space for the names of its direct
-// neighbors above and below, even when a long link spans most of the view.
-priv fn focus_zoom(v: View, pos: Vec<Point>, f: Filter, i: u64) -> f64 {
-    let zoom = v.zoom.max(1.5)
-    if i >= f.degree.len() || f.degree[i] > ROUTE_LINKS || f.path.len() > 1 { return zoom }
-    for j in f.selected_neighbors {
-        if !f.visible[j] { continue }
-        let dx = (pos[j].x - pos[i].x).abs()
-        let dy = (pos[j].y - pos[i].y).abs()
-        zoom = zoom.min(0.39 * v.w.to_f64() / dx.max(1.0))
-        zoom = zoom.min(0.37 * v.h.to_f64() / dy.max(1.0))
-    }
-    zoom.max(GESTURE_MIN_ZOOM)
-}
-
-priv fn gesture_goal(c: Controls, pos: Vec<Point>, filter: Filter) -> View {
-    let v = c.view
-    match c.camera {
-        .Fit | .Refit => return gesture_fit(v, pos, filter),
-        .Focus(i) if i < pos.len() && pos[i].x.is_finite() && pos[i].y.is_finite() => {
-            v.center = pos[i]
-            v.zoom = if i == c.active.selected { focus_zoom(v, pos, filter, i) } else { v.zoom.max(1.5) }
-        },
-        .Route if filter.path.len() >= 2 => return gesture_fit(v, pos, filter, true),
-        .Route if c.active.selected < pos.len() => {
-            v.center = pos[c.active.selected]
-            v.zoom = v.zoom.max(1.5)
-        },
-        .Zoom(_, target) => v.zoom = target,
-        _ => (),
-    }
-    v
-}
-
-// The fitted bounds occupy at most 82% of either axis. Reserve room for
-// the moving center while easing, even when the simulation expands faster.
-priv fn gesture_contain(v: View, goal: View) -> f64 {
-    let dx = (goal.center.x - v.center.x).abs() / v.w.to_f64()
-    let dy = (goal.center.y - v.center.y).abs() / v.h.to_f64()
-    let limit = 0.48 / (0.41 / goal.zoom + dx.max(dy))
-    v.zoom.min(limit.max(GESTURE_MIN_ZOOM))
-}
-
-priv fn gesture_ease(mut c: Controls, goal: View, elapsed: f64) -> bool {
-    let v = c.view
-    let t = 1.0 - (-16.0 * elapsed.max(0.0)).exp()
-    let zoom = v.zoom.lerp(goal.zoom, t)
-    let span = std.num.max(v.w, v.h).to_f64()
-    let scaling = (zoom / goal.zoom - 1.0).abs() * span > 0.1
-    c.view.zoom = if scaling { zoom } else { goal.zoom }
-    if c.camera is .Zoom(p, _) {
-        let offset = gesture_offset(v, p)
-        let shift = 1.0 / v.zoom - 1.0 / c.view.zoom
-        c.view.center.x += offset.x * shift
-        c.view.center.y += offset.y * shift
-        if !scaling { c.camera = .Fixed }
-        return scaling
-    }
-    let x = v.center.x.lerp(goal.center.x, t)
-    let y = v.center.y.lerp(goal.center.y, t)
-    let error = (goal.center.x - x).abs().max((goal.center.y - y).abs())
-    if !scaling && error * c.view.zoom <= 0.1 {
-        c.view = goal
-        if c.camera is .Refit { c.camera = .Fit }
-        if c.camera is .Route { c.camera = .Fixed }
-        return false
-    }
-    c.view.center = Point { x, y }
-    if c.camera is .Refit {
-        let remaining = error * zoom + (zoom / goal.zoom - 1.0).abs() * span
-        c.view.arrival = 1.0 - (remaining / 40.0).min(1.0).sqrt()
-    }
-    if c.camera is .Fit { c.view.zoom = gesture_contain(c.view, goal) }
-    true
-}
-
-priv fn gesture_advance(mut c: Controls, pos: Vec<Point>, filter: Filter, now: f64) -> bool {
-    if c.camera is .DelayedRefit(deadline) {
-        if now <= deadline { return true }
-        c.camera = .Refit
-        c.frame = .Some(deadline)
-    }
-    if c.press.is_some() || c.camera is .Fixed { return false }
-    c.pan_origin = .None
-    let goal = gesture_goal(c, pos, filter)
-    if c.frame is .Some(last) { return gesture_ease(mut c, goal, now - last) }
-    c.view = goal
-    false
 }
 
 pub fn follow(mut c: Controls, pos: Vec<Point>, books: [bool], filter: Filter, now: f64) -> bool {

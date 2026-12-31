@@ -1,0 +1,279 @@
+namespace stars
+
+@repr(C) @derive(Copy)
+priv struct LabelRect {
+    x: i32 = 0, y: i32 = 0,
+    w: i32 = 0, h: i32 = 0,
+}
+
+priv fn label_clear(rect: LabelRect, taken: [LabelRect]) -> bool {
+    for old in taken {
+        if rect.x < old.x + old.w && old.x < rect.x + rect.w &&
+           rect.y < old.y + old.h && old.y < rect.y + rect.h { return false }
+    }
+    true
+}
+
+priv fn label_inside(r: LabelRect, v: View, inset: i32) -> bool {
+    r.x >= inset && r.y >= inset && r.x + r.w <= v.w.to_i32() - inset && r.y + r.h <= v.h.to_i32() - inset
+}
+
+priv fn label_bounds(item: LabelCandidate, size: LabelRect, v: View, inset: i32) -> Option<(LabelRect, i32, i32)> {
+    let right = v.w.to_i32() - size.w - inset
+    let bottom = v.h.to_i32() - size.h - inset
+    if right < inset || bottom < inset { return .None }
+    let x = std.num.clamp(item.x - size.w / 2, inset, right)
+    let y = std.num.clamp(item.y - size.h / 2, inset, bottom)
+    .Some((LabelRect { x, y, w: size.w, h: size.h }, right, bottom))
+}
+
+// A short grid lookup per anchor keeps dense markers out of the lettering
+// without testing every title against every star.
+priv fn label_crowding(r: LabelRect, v: View, occupied: Vec<bool>) -> u64 {
+    occupied_cells(r, v, occupied, 6)
+}
+
+priv fn occupied_cells(r: LabelRect, v: View, occupied: Vec<bool>, pad: i32) -> u64 {
+    if occupied.is_empty() { return 0 }
+    let grid = cell_grid(v)
+    let left = (grid.x + std.num.max(0i32, r.x - pad).to_u64()) / 8
+    let top = (grid.y + std.num.max(0i32, r.y - pad).to_u64()) / 8
+    let right = (grid.x + std.num.min(v.w, (r.x + r.w + pad).to_u64()) + 7) / 8
+    let bottom = (grid.y + std.num.min(v.h, (r.y + r.h + pad).to_u64()) + 7) / 8
+    let score = 0u64
+    for y in top..bottom {
+        for x in left..right {
+            if occupied[y * grid.pitch + x] { score += 1 }
+        }
+    }
+    score
+}
+
+// The leader is shorter than one grid cell. Keep the near probe a full
+// cell from its own marker, even when the marker rounds across a cell edge.
+priv fn nearby_dot(item: LabelCandidate, r: LabelRect, v: View, occupied: Vec<bool>) -> bool {
+    let rect = r
+    let trim = 8 - LEADER
+    if rect.y > item.y { rect.y += trim; rect.h -= trim }
+    else if rect.y + rect.h <= item.y { rect.h -= trim }
+    else if rect.x > item.x { rect.x += trim; rect.w -= trim }
+    else { rect.w -= trim }
+    occupied_cells(rect, v, occupied, item.clearance) > 0
+}
+
+priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
+                      taken: Vec<LabelRect>, hubs: Vec<LabelRect>, inset: i32, occupied: Vec<bool>) -> Option<LabelRect> {
+    let .Some((center, right, bottom)) = label_bounds(item, size, v, inset) else { return .None }
+    let x = center.x
+    let y = center.y
+    let below = item.y + gap
+    let above = item.y - gap - size.h
+    let leader = item.clearance > 0 && gap == item.clearance + LEADER
+    let secondary = item.rank < HUB_RANK && leader
+    let ordinary = leader && !item.diagonal && ordinary_caption(item, v)
+    let reach = if ordinary { std.num.max(14i32, size.w / 2 - 28) } else { 14 }
+    let leftward = item.x + reach - size.w
+    let rightward = item.x - reach
+    let left = item.x - gap - size.w
+    let right_edge = item.x + gap
+    let anchors = [(x, below), (x, above), (item.x + gap, y), (item.x - gap - size.w, y),
+                   (leftward, above), (rightward, above), (leftward, below), (rightward, below),
+                   (left, above), (right_edge, above), (left, below), (right_edge, below)]
+    let count: u64 = if item.diagonal { 12 } else if ordinary || ((item.pinned || item.on_path) && !hubs.is_empty()) { 8 }
+                     else if item.pinned || item.backed { 4 } else { 2 }
+    let best: Option<LabelRect> = .None
+    let fewest = std.u64.MAX
+    let first = if item.diagonal { 8u64 } else { 0u64 }
+    for i in first..count {
+        // Only slide an existing title. A missing one may still need the route fallback.
+        if ordinary && i == 4 && fewest > 2 { break }
+        let (left, top) = anchors[i]
+        if left < inset || left > right || top < inset || top > bottom { continue }
+        let rect = LabelRect { x: left, y: top, w: size.w, h: size.h }
+        if !label_clear(rect, taken) || !label_clear(rect, hubs) { continue }
+        if !occupied.is_empty() && leader {
+            let stem = leader_bounds(label_stroke(item, rect, v))
+            if !label_inside(stem, v, inset) || !label_clear(stem, taken) || !leader_clear(stem, item, v, hubs) { continue }
+        }
+        let score = label_crowding(rect, v, occupied)
+        if ordinary {
+            // A tight fit still beats covering a dot.
+            if score > 0 { score += 2 }
+            else if !label_inside(rect, v, 16) { score = 2 }
+            else if nearby_dot(item, rect, v, occupied) { score = 1 }
+        }
+        // A single occupied cell may contain the outer leaf itself.
+        if score == 0 || (score == 1 && !secondary) { return .Some(rect) }
+        if score < fewest { best = .Some(rect); fewest = score }
+    }
+    best
+}
+
+priv fn label_place(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
+                    taken: Vec<LabelRect>) -> Option<LabelRect> {
+    let anchor = label_anchors(item, size, gap, v, taken, [], 2, [])
+    if anchor.is_some() || !item.pinned { return anchor }
+    let .Some((center, right, bottom)) = label_bounds(item, size, v, 2) else { return .None }
+    label_clamped(center, right, bottom, taken)
+}
+
+priv fn label_clamped(center: LabelRect, right: i32, bottom: i32, taken: Vec<LabelRect>) -> Option<LabelRect> {
+    let rect = center
+    for first in taken {
+        for top in [first.y + first.h, first.y - center.h] {
+            rect.y = top
+            if top >= 2 && top <= bottom && label_clear(rect, taken) { return .Some(rect) }
+        }
+        rect.y = center.y
+        for left in [first.x + first.w, first.x - center.w] {
+            rect.x = left
+            if left >= 2 && left <= right && label_clear(rect, taken) { return .Some(rect) }
+        }
+        rect.x = center.x
+    }
+    if label_clear(center, taken) { return .Some(center) }
+    .None
+}
+
+// Keep each short leader inside the space reserved for this title.
+priv const LEADER: i32 = 6
+
+priv fn label_leader(item: LabelCandidate, r: LabelRect) -> LabelRect {
+    let gap = item.clearance + LEADER
+    if r.y == item.y + gap || r.y + r.h == item.y - gap {
+        let pad = std.num.min(10i32, r.w / 2)
+        let x = std.num.clamp(item.x, r.x + pad, r.x + r.w - pad) - 1
+        let y = if item.y < r.y { r.y - LEADER } else { r.y + r.h - 1 }
+        return LabelRect { x, y, w: 2, h: LEADER + 1 }
+    }
+    let x = if item.x < r.x { r.x - LEADER } else { r.x + r.w - 1 }
+    LabelRect { x, y: r.y + r.h / 2 - 1, w: LEADER + 1, h: 2 }
+}
+
+priv fn ordinary_caption(item: LabelCandidate, v: View) -> bool {
+    item.rank < HUB_RANK && item.backed && v.zoom >= 0.45 && !item.pinned && item.direction is .None
+}
+
+priv fn label_stroke(item: LabelCandidate, r: LabelRect, v: View) -> LabelRect {
+    let tick = label_leader(item, r)
+    let aligned = if tick.w == 2 { tick.x + 1 == item.x } else { tick.y + 1 == item.y }
+    if !aligned && ordinary_caption(item, v) { return marker_stem(item, item.clearance, r) }
+    LabelRect { x: tick.x + 1, y: tick.y + 1, w: tick.w - 2, h: tick.h - 2 }
+}
+
+priv fn leader_bounds(line: LabelRect) -> LabelRect {
+    let r = stem_bounds(line)
+    LabelRect { x: r.x - 1, y: r.y - 1, w: r.w + 1, h: r.h + 1 }
+}
+
+priv fn leader_clear(stem: LabelRect, item: LabelCandidate, v: View, hubs: [LabelRect]) -> bool {
+    if label_clear(stem, hubs) { return true }
+    if !item.on_path && !ordinary_caption(item, v) { return false }
+    // The marker and the last route tile can share the same center.
+    // A diagonal may leave both squares, but must clear the next tile.
+    for r in hubs {
+        if r.w == r.h && r.w <= item.clearance * 2 &&
+           r.x * 2 + r.w == item.x * 2 && r.y * 2 + r.h == item.y * 2 { continue }
+        if !label_clear(stem, [r]) { return false }
+    }
+    true
+}
+
+priv fn label_connect(b: LabelBrush, r: LabelRect, book: bool, item: LabelCandidate, v: View) -> LabelRect needs { LabelText } {
+    let stem = label_stroke(item, r, v)
+    let c = b.c
+    let alpha = if item.dim { 0.26 } else { 0.86 }
+    if !book && item.clearance > 0 && item.rank < HUB_RANK { label_color(b, 0.8) }
+    else { label_accent(b, book, alpha) }
+    LabelText.cap(c, 1)
+    LabelText.weight(c, 2.0)
+    LabelText.at(c, stem.x.to_f64(), stem.y.to_f64())
+    LabelText.line(c, (stem.x + stem.w).to_f64(), (stem.y + stem.h).to_f64())
+    LabelText.stroke(c)
+    leader_bounds(stem)
+}
+
+priv fn label_title(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate, gap: i32,
+                    mut taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
+    let .Some(t) = label_measure(b, g, v, item, gap) else { return .None }
+    let book = g.books[item.index]
+    if !(item.direction is .None) {
+        let .Some(choice) = endpoint_caption(g, v, t, taken, avoid) else { return .None }
+        marker_line(b, choice.stem)
+        label_draw(b, b.l, item, choice.rect, t.ink, book)
+        reserve_caption(mut taken, choice)
+        return .Some(choice.rect)
+    }
+    if item.clearance > gap {
+        for offset in [item.clearance + LEADER, item.clearance] {
+            let .Some(r) = label_anchors(item, t.size, offset, v, taken, avoid.keepouts, avoid.inset, avoid.occupied) else { continue }
+            let covered = label_crowding(r, v, avoid.occupied)
+            if item.rank < HUB_RANK && !item.on_path && covered >= 4 { return .None }
+            if offset > item.clearance { taken.push(label_connect(b, r, book, item, v)) }
+            label_draw(b, b.l, item, r, t.ink, book)
+            taken.push(r)
+            return .Some(r)
+        }
+    }
+    draw_anchored(b, g, v, t, mut taken, avoid)
+}
+
+priv fn anchor_target(anchor: LabelCandidate, size: LabelRect, clearance: i32, v: View,
+                      taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> {
+    let target: Option<LabelRect> = .None
+    if !avoid.preferred.is_empty() {
+        target = label_anchors(anchor, size, clearance, v, taken, avoid.preferred, avoid.inset, avoid.occupied)
+        if !target.is_some() {
+            let other = anchor
+            other.diagonal = true
+            target = label_anchors(other, size, clearance, v, taken, avoid.preferred, avoid.inset, avoid.occupied)
+        }
+    }
+    if !target.is_some() {
+        target = label_anchors(anchor, size, clearance, v, taken, avoid.markers, avoid.inset, avoid.occupied)
+    }
+    target
+}
+
+// The trace gap includes thirteen pixels outside the ring. Use the outer
+// ten for a guide only if it cannot be confused with a leg of the path.
+priv fn trail_guide(b: LabelBrush, t: LabelTitle, r: LabelRect, v: View, avoid: LabelObstacles,
+                    mut taken: Vec<LabelRect>) needs { LabelText } {
+    if avoid.preferred.is_empty() { return }
+    let owner = t.item
+    owner.clearance = t.gap
+    let stem = marker_stem(owner, t.gap - 7, r)
+    let bounds = stem_bounds(stem)
+    if !leader_clear(bounds, owner, v, taken) || !leader_clear(bounds, owner, v, avoid.preferred) { return }
+    marker_line(b, stem)
+    taken.push(bounds)
+}
+
+priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
+                      mut taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
+    let item = t.item
+    let gap = t.gap
+    let book = g.books[item.index]
+    let linked = item.backed && !item.on_path && !overview_scale(g.names.len(), v)
+    let minor = linked && item.rank < HUB_RANK
+    let anchor = item
+    if linked { anchor.clearance = std.num.max(8i32, gap) }
+    let clearance = if linked { anchor.clearance + LEADER } else { gap }
+    let target = anchor_target(anchor, t.size, clearance, v, taken, avoid)
+    if target is .Some(r) {
+        if minor && label_crowding(r, v, avoid.occupied) > 0 { return .None }
+        if item.on_path { trail_guide(b, t, r, v, avoid, mut taken) }
+        else if linked { taken.push(label_connect(b, r, book, anchor, v)) }
+        label_draw(b, b.l, item, r, t.ink, book, item.backed || label_clear(r, avoid.keepouts))
+        taken.push(r)
+        return .Some(r)
+    } else if linked && !minor {
+        // A tight pair of hubs can leave room only for the title itself.
+        if label_anchors(item, t.size, gap, v, taken, avoid.markers, avoid.inset, avoid.occupied) is .Some(r) {
+            label_draw(b, b.l, item, r, t.ink, book)
+            taken.push(r)
+            return .Some(r)
+        }
+    }
+    .None
+}

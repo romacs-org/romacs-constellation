@@ -1,0 +1,296 @@
+namespace stars
+
+// Between painting the opaque sky and drawing the arrows, alpha can
+// hold the uncovered fraction of a pixel. Crossings share one hairline
+// instead of building up into a bright fan around a busy note.
+priv fn line_pixel(mut p: Vec<u8>, i: u64, ink: Option<Ink>, coverage: f64) {
+    if ink is .Some(c) { blend(mut p, i, c, coverage) }
+    else { p[i + 3] = std.num.min(p[i + 3], (255.0 - 255.0 * coverage).to_u8()) }
+}
+
+priv fn stroke(mut p: Vec<u8>, v: View, a: Point, b: Point, c: Ink, alpha: f64) {
+    let color = if v.palette.paper { paper_ink(c) } else { c }
+    raster_line(mut p, v, a, b, .Some(color), alpha)
+}
+
+priv fn raster_line(mut p: Vec<u8>, v: View, a: Point, b: Point, color: Option<Ink>, alpha: f64) {
+    if (a.x < -1.0 && b.x < -1.0) || (a.y < -1.0 && b.y < -1.0) { return }
+    if (a.x >= v.w.to_f64() && b.x >= v.w.to_f64()) || (a.y >= v.h.to_f64() && b.y >= v.h.to_f64()) { return }
+    let steep = (a.y - b.y).abs() > (a.x - b.x).abs()
+    let x0 = if steep { a.y } else { a.x }
+    let y0 = if steep { a.x } else { a.y }
+    let x1 = if steep { b.y } else { b.x }
+    let y1 = if steep { b.x } else { b.y }
+    if x0 == x1 { return }
+    let width = if steep { v.h } else { v.w }
+    let height = if steep { v.w } else { v.h }
+    let slope = (y1 - y0) / (x1 - x0)
+    let first = bound(std.num.min(x0, x1) + 0.5, width)
+    let end = bound(std.num.max(x0, x1) + 1.5, width)
+    let stride: u64 = if steep { 4 } else { 4 * v.w }
+    for x in first..end {
+        let y = y0 + (x.to_f64() - x0) * slope
+        if y <= -1.0 || y >= height.to_f64() { continue }
+        let j = std.num.max(0.0, y).to_u64()
+        let i = 4 * (if steep { j + x * v.w } else { x + j * v.w })
+        let t = y - j.to_f64()
+        line_pixel(mut p, i, color, alpha * (1.0 - t.abs()))
+        if t > 0.0 && j + 1 < height {
+            line_pixel(mut p, i + stride, color, alpha * t)
+        }
+    }
+}
+
+priv fn arrow_clearance(s: Star, compact: bool) -> f64 {
+    if s.active || s.path != NONE {
+        let padding = if compact && !s.selected { 1.5 } else { 5.0 }
+        ring_radius(s.radius, s.book) + padding
+    }
+    else { marker_extent(s.radius, s.book) + 1.0 }
+}
+
+priv const HEAD_LENGTH: f64 = 4.5
+priv const HEAD_SPACE: f64 = 5.0
+priv const CROWDED_SPOKES: u64 = 16
+
+priv fn arrow_offset(v: View, at: Point, u: Point, end: f64, room: f64, fraction: f64) -> f64 {
+    let crowded = fraction > 0.0
+    if !crowded && on_screen(Point { x: at.x - u.x * end, y: at.y - u.y * end }, v, 0.0) { return end }
+    // Clip backwards from the destination. At a shallow angle the margin can
+    // leave room for only one head. Retry both directions on the full frame.
+    for pass in 0..2 {
+        let margin = if pass == 0 && v.w >= 7 && v.h >= 7 { 3.0 } else { 0.0 }
+        let back = Point { x: -u.x, y: -u.y }
+        let .Some((near, far)) = visible_interval(v, at, back, end, end + room + HEAD_SPACE, margin)
+            else { continue }
+        let travel = far - near - HEAD_SPACE
+        if travel < 0.0 || (margin > 0.0 && travel < HEAD_SPACE) { continue }
+        if !crowded { return near }
+        // Keep the opposite end available for a reciprocal head.
+        return near + (fraction * travel).min((travel - HEAD_SPACE).max(0.0))
+    }
+    end
+}
+
+// Soft shoulders widen a line to about two pixels around the same center.
+priv fn bold_stroke(mut p: Vec<u8>, v: View, a: Point, b: Point, c: Ink, alpha: f64) {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let len = (dx * dx + dy * dy).sqrt()
+    if len == 0.0 { return }
+    for side in [-1.0f64, 1.0] {
+        let x = -side * dy / len
+        let y = side * dx / len
+        stroke(mut p, v, Point { x: a.x + x, y: a.y + y }, Point { x: b.x + x, y: b.y + y }, c, alpha * 0.5)
+    }
+    stroke(mut p, v, a, b, c, alpha)
+}
+
+// Both strokes at a joint would paint its pixel. Start the later one a pixel on.
+priv fn path_stroke(mut p: Vec<u8>, v: View, path: Vec<Point>, c: Ink, alpha: f64, bold: bool) {
+    for i in 1..path.len() {
+        let a = path[i - 1]
+        let b = path[i]
+        let reach = (b.x - a.x).abs().max((b.y - a.y).abs())
+        if i > 1 && reach > 2.0 { a = Point { x: a.x + (b.x - a.x) / reach, y: a.y + (b.y - a.y) / reach } }
+        if bold { bold_stroke(mut p, v, a, b, c, alpha) } else { stroke(mut p, v, a, b, c, alpha) }
+    }
+}
+
+@derive(Copy)
+priv enum LinkRole { Plain, Rare, Trail }
+
+priv const RARE_LINKS: u64 = 4
+priv const RARE_SHARE: u64 = 8
+
+priv fn visible_spoke(e: Edge, focus: u64, f: Filter) -> bool {
+    e.a != e.b && (e.a == focus || e.b == focus) && f.visible[e.a] && f.visible[e.b]
+}
+
+// A hub with a crowd of links one way hides the few that go the other way.
+priv fn rare_direction(spokes: u64, alike: u64) -> bool {
+    spokes > CROWDED_SPOKES && alike <= RARE_LINKS && alike * RARE_SHARE <= spokes
+}
+
+priv fn rare_link(a: Star, b: Star) -> bool {
+    let spokes = std.num.max(a.spokes, b.spokes)
+    let alike = if a.spokes > b.spokes { a.spokes - a.incoming } else { b.incoming }
+    rare_direction(spokes, alike)
+}
+
+// A trace is bold all the way and outranks the other links of its notes.
+// Otherwise only a few links can be bold at once.
+priv fn bold_link(a: Star, b: Star, role: LinkRole) -> bool {
+    if role is .Rare || role is .Trail { return true }
+    !(a.stage is .Open) && a.spokes <= CROWDED_SPOKES && b.spokes <= CROWDED_SPOKES
+}
+
+// Even a crowded hub may have a lone long link beyond the other ends.
+priv fn shaft_opacity(spokes: u64, role: LinkRole) -> f64 {
+    if !(role is .Plain) || spokes <= CROWDED_SPOKES { return 0.96 }
+    let share = (50.0 / spokes.to_f64()).min(1.0)
+    (0.65 * share * share.sqrt()).max(0.16)
+}
+
+// Grow with the shaft so short links do not merge around the note.
+priv fn bold_head(shaft: f64) -> f64 {
+    (shaft / (4.0 * HEAD_LENGTH)).clamp(1.0, 1.6)
+}
+
+priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
+                  shaft: f64, crowded: bool, bold: bool, rare: bool, emphasis: f64) -> Point {
+    let room = (shaft - HEAD_SPACE).max(0.0)
+    // A fixed fraction draws the shape of the viewport around a busy hub.
+    // Vary it by direction so the heads stay still while panning.
+    let fraction = if !crowded { 0.0 } else if b.spokes > 64 {
+        0.4 + 0.16 * (53.0 * u.x + 79.0 * u.y).sin()
+    } else { 0.4 }
+    let offset = arrow_offset(v, b.at, u, end, room, fraction)
+    // A head moved inside the frame may share a short stretch with another.
+    // A rare one keeps its size there, or its bold shaft would hide it.
+    let limit = if crowded { 0.75 } else if rare || (bold && offset == end) { bold_head(shaft) } else { 1.0 }
+    let scale = (shaft / HEAD_LENGTH).min(limit)
+    let alpha = emphasis * if crowded { 0.88 } else { 0.96 }
+    let tip = Point { x: b.at.x - u.x * offset, y: b.at.y - u.y * offset }
+    let back = Point { x: tip.x - HEAD_LENGTH * scale * u.x, y: tip.y - HEAD_LENGTH * scale * u.y }
+    let wing = 2.5 * scale
+    for side in [-wing, wing] {
+        let to = Point { x: back.x - u.y * side, y: back.y + u.x * side }
+        if bold && scale > 1.0 { bold_stroke(mut p, v, tip, to, c, alpha) } else { stroke(mut p, v, tip, to, c, alpha) }
+    }
+    tip
+}
+
+priv fn arrow(mut p: Vec<u8>, v: View, a: Star, b: Star, c: Ink, phase: f64, trail: bool) {
+    arrow_along(mut p, v, a, b, [a.at, b.at], c, phase, if trail { .Trail } else { .Plain })
+}
+
+priv fn arrow_along(mut p: Vec<u8>, v: View, a: Star, b: Star, path: Vec<Point>, c: Ink, phase: f64, role: LinkRole) {
+    let len = path_length(path)
+    if len == 0.0 { return }
+    let start_gap = arrow_clearance(a, false)
+    let end_gap = arrow_clearance(b, false)
+    let shaft = len - start_gap - end_gap
+    let crowded_a = a.spokes > CROWDED_SPOKES
+    let crowded_b = b.spokes > CROWDED_SPOKES
+    let bold = bold_link(a, b, role)
+    let crowd = role is .Plain
+    let short = len < 60.0
+    let u = path_heading(path, len, end_gap)
+    // Reserve room for a reverse head. Trim only if the new tip still lands inside the frame.
+    let extra = (shaft - 2.0 * HEAD_SPACE).clamp(0.0, 3.0)
+    let gap = end_gap + extra
+    let stop_at_tip = short && path.len() == 2 && b.stage is .Endpoint && on_screen(b.at, v, 0.0) &&
+                      on_screen(Point { x: b.at.x - u.x * gap, y: b.at.y - u.y * gap }, v, -0.5)
+    if stop_at_tip { end_gap = gap; shaft -= extra }
+    let inset_a = if shaft >= HEAD_SPACE && crowded_a { start_gap } else { 0.0 }
+    let inset_b = if shaft >= HEAD_SPACE && (crowded_b || stop_at_tip) { end_gap } else { 0.0 }
+    let shape = path.clone()
+    shape[0] = path_point(path, inset_a)
+    shape[path.len() - 1] = Point { x: b.at.x - u.x * inset_b, y: b.at.y - u.y * inset_b }
+    let alpha = shaft_opacity(std.num.max(a.spokes, b.spokes), role)
+    path_stroke(mut p, v, shape, c, alpha, bold)
+    // Only the selection has an outer ring. Reclaim that space on short links.
+    if shaft < HEAD_LENGTH {
+        end_gap = arrow_clearance(b, true)
+        shaft = len - arrow_clearance(a, true) - end_gap
+    }
+    if shaft >= 2.5 {
+        // Each wing pair needs about six pixels of circumference at the tip.
+        // A head can only move back along a straight shaft.
+        let crowded = crowd && path.len() == 2 && b.incoming.to_f64() > end_gap
+        let tip = arrowhead(mut p, v, b, u, c, end_gap, shaft, crowded, bold, role is .Rare,
+                            (alpha * 2.0).clamp(0.56, 1.0))
+        if (short || (bold && shaft < HEAD_SPACE + 6.0)) && on_screen(tip, v, 0.0) { return }
+    }
+    let start = marker_extent(a.radius, a.book).max(inset_a)
+    let stop = len - marker_extent(b.radius, b.book).max(inset_b)
+    if stop - start < 6.0 { return }
+    let t = phase - phase.floor()
+    let at = path_point(path, start.lerp(stop, t))
+    let pulse = (2.0 * alpha).min(1.0)
+    jewel(mut p, v, at, 1.85, false, tint(c, PEARL, 0.65), pulse * (6.0 * t * (1.0 - t)).min(1.0), 0.31, 0.0)
+}
+
+priv const STRAND: Ink = Ink { r: 53.0, g: 102.0, b: 138.0 }
+priv const FAINT: Ink = Ink { r: 23.0, g: 40.0, b: 60.0 }
+
+priv fn finish_strands(mut p: Vec<u8>, v: View, quiet: bool) {
+    let c = if !quiet { STRAND } else if themed(v.palette) { tint(FAINT, STRAND, 0.80) } else { FAINT }
+    let ink = if v.palette.paper { paper_ink(c) } else { c }
+    for pixel in 0..(v.w * v.h) {
+        let i = 4 * pixel
+        if p[i + 3] == 255 { continue }
+        blend(mut p, i, ink, 1.0 - p[i + 3].to_f64() / 255.0)
+        p[i + 3] = 255
+    }
+}
+
+priv fn trace_edge(a: Star, b: Star) -> bool {
+    a.path != NONE && b.path != NONE && (a.path + 1 == b.path || b.path + 1 == a.path)
+}
+
+priv fn connect(mut p: Vec<u8>, v: View, stars: Vec<Star>, discs: Vec<Disc>, e: Edge, direction: Direction, rare: bool, time: f64) {
+    let a = stars[e.a]
+    let b = stars[e.b]
+    if trace_edge(a, b) {
+        arrow(mut p, v, a, b, VIOLET, time * 0.67, true)
+        return
+    }
+    let lit = !(direction is .None)
+    let c = if direction is .Incoming { SKY } else if lit { MINT }
+            else if a.stage is .Open { STRAND } else { FAINT }
+    // Let individual links read clearly in a sparse view. The distant sky
+    // keeps its capped coverage so a busy note never becomes a bright fan.
+    let alpha = if !(a.stage is .Open) { 0.24 } else if stars.len() <= 100 { 0.74 }
+                else { 0.42 + 0.32 * ((v.zoom - 0.2) / 0.8).clamp(0.0, 1.0) }
+    if e.a == e.b {
+        let r = a.radius + 3.0
+        ring(mut p, v, Point { x: a.at.x + r, y: a.at.y - r * 0.65 }, r, c, if lit { 0.96 } else { alpha * 1.35 })
+    } else if lit {
+        let shift = (a.at.x + b.at.y) * 0.003
+        let path = direct_path(a.at, b.at, e, discs, v)
+        arrow_along(mut p, v, a, b, path, c, time * 0.67 + shift, if rare { .Rare } else { .Plain })
+    } else {
+        raster_line(mut p, v, a.at, b.at, .None, alpha)
+    }
+}
+
+priv fn link_direction(e: Edge, focus: u64) -> Direction {
+    if e.a == focus { .Outgoing } else if e.b == focus { .Incoming } else { .None }
+}
+
+priv fn joins(links: Vec<Edge>, e: Edge) -> bool {
+    for x in links { if (x.a == e.a && x.b == e.b) || (x.a == e.b && x.b == e.a) { return true } }
+    false
+}
+
+// Faint links go down first. Reserve the last two passes for rare
+// directions and the thin reciprocal arrow over each rare shaft.
+priv fn paint_links(mut p: Vec<u8>, v: View, edges: Vec<Edge>, stars: Vec<Star>, discs: Vec<Disc>, f: Filter,
+                    focus: u64, time: f64) {
+    let rare: Vec<Edge> = []
+    let back: Vec<Edge> = []
+    let tracing = has_trail(f)
+    for layer in 0..2 {
+        if layer == 1 && focus == NONE && !tracing { break }
+        for e in edges {
+            if !f.visible[e.a] || !f.visible[e.b] { continue }
+            let a = stars[e.a]
+            let b = stars[e.b]
+            let trail = tracing && trace_edge(a, b)
+            let direction = if tracing { Direction.None } else { link_direction(e, focus) }
+            let lit = !(direction is .None)
+            if layer == 0 && lit && e.a != e.b && rare_link(a, b) { rare.push(e) }
+            if (lit || trail) != (layer == 1) { continue }
+            if lit && joins(rare, e) {
+                if !rare_link(a, b) { back.push(e) }
+                continue
+            }
+            connect(mut p, v, stars, discs, e, direction, false, time)
+        }
+        if layer == 0 && !edges.is_empty() { finish_strands(mut p, v, tracing || focus != NONE) }
+    }
+    for e in rare { connect(mut p, v, stars, discs, e, link_direction(e, focus), true, time) }
+    for e in back { connect(mut p, v, stars, discs, e, link_direction(e, focus), false, time) }
+}

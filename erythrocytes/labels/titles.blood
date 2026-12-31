@@ -34,31 +34,6 @@ priv struct LabelCell {
     count: u64 = 0,
 }
 
-@repr(C) @derive(Copy)
-priv struct LabelRect {
-    x: i32 = 0, y: i32 = 0,
-    w: i32 = 0, h: i32 = 0,
-}
-
-@derive(Copy)
-priv struct LinkTitle {
-    source: u64,
-    index: u64,
-    rect: LabelRect,
-}
-
-pub struct LabelHits {
-    priv source: u64 = NONE,
-    priv links: Vec<LinkTitle> = [],
-}
-
-// Even a pinned title can name one of the hovered note's neighbors.
-// Only the rectangle actually drawn owns the click.
-priv fn record_link(mut hits: LabelHits, item: LabelCandidate, rect: LabelRect) {
-    if item.direction is .None { return }
-    hits.links.push(LinkTitle { source: hits.source, index: item.index, rect })
-}
-
 priv struct LabelSelection {
     titles: Vec<LabelCandidate> = [],
     endpoints: Vec<LabelCandidate> = [],
@@ -243,28 +218,6 @@ priv fn shortlist_item(mut grid: TitleGrid, mut selection: LabelSelection, g: Ca
     if item.rank < HUB_RANK || scope.overview { label_nominate(mut grid.cells[slot], item, scope.overview, f) }
 }
 
-// Keep cell boundaries attached to the map across consecutive pans.
-// A partial cell on the leading edge can add one column or row.
-@derive(Copy)
-priv struct CellGrid { x: u64, y: u64, pitch: u64, rows: u64 }
-
-// The cell and its label must move by the same number of whole pixels.
-priv fn pan_axis(origin: f64, center: f64, zoom: f64) -> (f64, u8) {
-    let pixels = ((center - origin) * zoom).round()
-    (origin + pixels / zoom, ((pixels.to_i64() % 8 + 8) % 8).to_u8())
-}
-
-priv fn cell_grid(v: View) -> CellGrid {
-    let x = v.grid_x.to_u64()
-    let y = v.grid_y.to_u64()
-    CellGrid { x, y, pitch: (v.w + x + 7) / 8, rows: (v.h + y + 7) / 8 }
-}
-
-priv fn occupy(mut cells: Vec<bool>, grid: CellGrid, v: View, x: f64, y: f64) {
-    if cells.is_empty() || x < 0.0 || y < 0.0 || x >= v.w.to_f64() || y >= v.h.to_f64() { return }
-    cells[(grid.y + y.to_u64()) / 8 * grid.pitch + (grid.x + x.to_u64()) / 8] = true
-}
-
 // The markers a pin's own title must not cover.
 priv fn protects_marker(item: LabelCandidate, g: Catalog, a: Active, scope: TitleScope) -> bool {
     if item.pinned || (scope.focus == NONE && scope.overview) { return false }
@@ -317,78 +270,6 @@ priv fn title_budget(v: View, f: Filter, overview: bool) -> u64 {
     std.num.min(LABEL_BUDGET, std.num.max(f.path.len(), std.num.clamp(v.w * v.h / 30000, 4, 48)))
 }
 
-// Reserve only the visible stretch, including clipped arrowheads. The
-// viewport bounds the number of tiles even for a long offscreen link.
-priv fn reserve_segment(mut routes: Vec<LabelRect>, a: Point, b: Point, v: View) {
-    let delta = Point { x: b.x - a.x, y: b.y - a.y }
-    let .Some((start, end)) = visible_interval(v, a, delta, 0.0, 1.0, -7.0) else { return }
-    let length = (end - start) * std.num.max(delta.x.abs(), delta.y.abs())
-    let steps = std.num.max(1u64, (length / 10.0).ceil().to_u64())
-    for i in 0..(steps + 1) {
-        let t = start.lerp(end, i.to_f64() / steps.to_f64())
-        let x = (a.x + t * delta.x).round().to_i32()
-        let y = (a.y + t * delta.y).round().to_i32()
-        routes.push(LabelRect { x: x - 7, y: y - 7, w: 14, h: 14 })
-    }
-}
-
-// Either direction can be rare. Keep only the ends that could still qualify.
-priv fn rare_ends(edges: Vec<Edge>, focus: u64, f: Filter) -> Vec<u64> {
-    let sources: Vec<u64> = []
-    let targets: Vec<u64> = []
-    let incoming = 0u64
-    let outgoing = 0u64
-    for e in edges {
-        if !visible_spoke(e, focus, f) { continue }
-        if e.a == focus {
-            outgoing += 1
-            if outgoing <= RARE_LINKS { targets.push(e.b) }
-        } else {
-            incoming += 1
-            if incoming <= RARE_LINKS { sources.push(e.a) }
-        }
-        if incoming > RARE_LINKS && outgoing > RARE_LINKS { return [] }
-    }
-    let total = incoming + outgoing
-    if rare_direction(total, outgoing) { return targets }
-    if rare_direction(total, incoming) { return sources }
-    []
-}
-
-priv fn label_routes(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> Vec<LabelRect> {
-    let routes: Vec<LabelRect> = []
-    let focus = lit_item(a, f)
-    if focus == NONE || has_trail(f) { return routes }
-    let start = screen_point(pos[focus], v)
-    if f.degree[focus] > CROWDED_SPOKES && (a.depth != 0 || !overview_scale(pos.len(), v)) {
-        for i in rare_ends(g.edges, focus, f) {
-            reserve_segment(mut routes, start, screen_point(pos[i], v), v)
-        }
-        return routes
-    }
-    if f.degree[focus] > ROUTE_LINKS { return routes }
-    let discs = direct_discs(g, pos, v, f, a, focus)
-    for i in 0..pos.len() {
-        if !f.visible[i] || !f.nearby[i] || i == focus { continue }
-        let path = direct_path(start, screen_point(pos[i], v), Edge { a: focus, b: i }, discs, v)
-        for j in 1..path.len() { reserve_segment(mut routes, path[j-1], path[j], v) }
-    }
-    routes
-}
-
-// Names along a trail stay off its legs where there is room beside them.
-priv fn trail_routes(pos: Vec<Point>, v: View, f: Filter) -> Vec<LabelRect> {
-    let routes: Vec<LabelRect> = []
-    if f.path.len() > TRAIL_LEGS { return routes }
-    for j in 1..f.path.len() {
-        let from = f.path[j-1]
-        let to = f.path[j]
-        if !f.visible[from] || !f.visible[to] { continue }
-        reserve_segment(mut routes, screen_point(pos[from], v), screen_point(pos[to], v), v)
-    }
-    routes
-}
-
 priv fn label_shortlist(move result: Vec<LabelCandidate>, cells: Vec<LabelCell>, f: Filter,
                         scope: TitleScope, limit: u64) -> Vec<LabelCandidate> {
     // Among hubs, a weak name must not stand for a crowd. Without any, it may.
@@ -425,25 +306,4 @@ priv fn crowds_title(item: LabelCandidate, chosen: Vec<LabelCandidate>) -> bool 
         if !other.pinned && (item.x - other.x).abs() < 96 && (item.y - other.y).abs() < 40 { return true }
     }
     false
-}
-
-// Allow the ring, the arrow tip five pixels past it, and its antialiased wings.
-priv fn label_trace_gap(radius: f64, book: bool) -> i32 {
-    ring_radius(radius, book).ceil().to_i32() + 13
-}
-
-priv fn label_trace(g: Catalog, pos: Vec<Point>, v: View, f: Filter) -> Vec<LabelRect> {
-    if !has_trail(f) { return [] }
-    let trace: Vec<LabelRect> = []
-    for i in f.path {
-        if !f.visible[i] { continue }
-        let x = (pos[i].x - v.center.x) * v.zoom + v.w.to_f64() * 0.5
-        let y = (pos[i].y - v.center.y) * v.zoom + v.h.to_f64() * 0.5
-        let radius = marker_radius(star_radius(f.degree[i], v.zoom), g.books[i])
-        let gap = label_trace_gap(radius, g.books[i])
-        if !label_intersects(x, y, v, gap.to_f64()) { continue }
-        let item = LabelCandidate { x: x.round().to_i32(), y: y.round().to_i32() }
-        trace.push(label_marker(item, gap))
-    }
-    trace
 }

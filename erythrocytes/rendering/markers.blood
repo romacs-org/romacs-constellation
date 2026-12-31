@@ -1,0 +1,178 @@
+namespace stars
+
+@derive(Copy)
+priv enum Stage { Open, Quiet, Endpoint, Rare(Direction) }
+
+@derive(Copy)
+priv struct Star {
+    at: Point, radius: f64, degree: u64, book: bool, dim: bool, active: bool, selected: bool, path: u64,
+    spokes: u64 = 0, incoming: u64 = 0,
+    stage: Stage = Stage.Open,
+}
+
+pub fn star_radius(degree: u64, zoom: f64) -> f64 {
+    let nominal = 2.0 + 2.0 * (1.0 + 0.5 * degree.to_f64()).ln().min(6.0)
+    nominal * zoom.sqrt().clamp(0.5, 1.65)
+}
+
+priv fn marker_radius(radius: f64, book: bool) -> f64 {
+    // A diamond of inradius r covers 4r², a circle πr².
+    // Keep four legible tips at small scales, then match the circle's area.
+    if book { (radius * 0.886227).max(1.95 + 0.2 * radius) } else { radius }
+}
+
+priv const DIAMOND_AXIS: f64 = 0.7071
+priv const SELECTED_RING_GAP: f64 = 3.5
+priv const RING_EDGE: f64 = 1.25
+priv const EDGE_PAD: f64 = 0.6
+priv const OVERVIEW_DEGREE: u64 = 8
+priv const PICK_RADIUS: f64 = 12.0
+
+priv fn diamond_distance(dx: f64, dy: f64) -> f64 {
+    (dx.abs() + dy.abs()) * DIAMOND_AXIS
+}
+
+priv fn marker_outline(degree: u64, zoom: f64) -> f64 {
+    if degree >= OVERVIEW_DEGREE { (2.0 - 2.0 * zoom).clamp(0.0, 1.25) } else { 0.0 }
+}
+
+priv fn marker_extent(radius: f64, book: bool) -> f64 {
+    if book { (radius + EDGE_PAD) / DIAMOND_AXIS } else { radius + EDGE_PAD }
+}
+
+priv fn pick_reach(radius: f64, book: bool) -> f64 {
+    marker_extent(radius, book).max(PICK_RADIUS)
+}
+
+priv fn ring_radius(radius: f64, book: bool) -> f64 {
+    if book { marker_extent(radius, true) + 2.0 } else { radius + 4.5 }
+}
+
+priv fn halo_reach(radius: f64) -> f64 {
+    radius * 3.2 + 0.6
+}
+
+priv fn on_screen(at: Point, v: View, reach: f64) -> bool {
+    at.x >= -reach && at.y >= -reach && at.x < v.w.to_f64() + reach && at.y < v.h.to_f64() + reach
+}
+
+priv fn ring(mut p: Vec<u8>, v: View, at: Point, r: f64, c: Ink, alpha: f64) {
+    let color = if v.palette.paper { paper_ink(c) } else { c }
+    if !on_screen(at, v, r + 2.0) { return }
+    for y in bound(at.y - r - 2.0, v.h)..bound(at.y + r + 2.0, v.h) {
+        let dy = y.to_f64() - at.y
+        for x in bound(at.x - r - 2.0, v.w)..bound(at.x + r + 2.0, v.w) {
+            let dx = x.to_f64() - at.x
+            let d = ((dx * dx + dy * dy).sqrt() - r).abs()
+            if d < RING_EDGE {
+                blend(mut p, 4 * (y * v.w + x), color, alpha * std.num.min(1.0, RING_EDGE - d))
+            }
+        }
+    }
+}
+
+priv fn jewel(mut p: Vec<u8>, v: View, at: Point, r: f64, book: bool, c: Ink, alpha: f64, halo: f64, outline: f64) {
+    let solid = book && v.palette.paper
+    let bright = if solid { PAPER_AMBER } else if v.palette.paper { paper_ink(PEARL) } else { PEARL }
+    let edge = if v.palette.paper { paper_ink(NIGHT) } else { NIGHT }
+    let color = if solid { PAPER_AMBER } else if v.palette.paper { paper_ink(c) } else { c }
+    // Taper faint glows. At full brightness retain the entire halo.
+    let reach = halo_reach(r * (0.50 + 1.65 * halo).min(1.0))
+    if !on_screen(at, v, reach) { return }
+    let extent = marker_extent(r + outline, book)
+    let scale = 1.0 / (reach * reach)
+    for y in bound(at.y - reach, v.h)..bound(at.y + reach + 1.0, v.h) {
+        let dy = (y.to_f64() - at.y).abs()
+        for x in bound(at.x - reach, v.w)..bound(at.x + reach + 1.0, v.w) {
+            let dx = (x.to_f64() - at.x).abs()
+            let d2 = dx * dx + dy * dy
+            let fall = 1.0 - d2 * scale
+            if fall < 0.22 { continue }
+            let glow = halo * fall * fall * fall * fall
+            let i = 4 * (y * v.w + x)
+            if d2 > extent * extent {
+                blend(mut p, i, color, alpha * glow)
+                continue
+            }
+            let d = if book { diamond_distance(dx, dy) } else { d2.sqrt() }
+            if outline > 0.0 && d > r - 0.5 {
+                let shade = (r + EDGE_PAD + outline - d).clamp(0.0, outline.min(0.9))
+                blend(mut p, i, edge, alpha * shade)
+            }
+            let body = std.num.clamp(r + EDGE_PAD - d, 0.0, 1.0)
+            let weight = glow + body * (1.0 - glow)
+            let light = std.num.max(0.0, 0.94 - d / r)
+            blend(mut p, i, tint(color, bright, light * light), alpha * weight)
+        }
+    }
+}
+
+priv fn star_halo(s: Star) -> f64 {
+    let bright = (s.degree.to_f64() / 11.0).min(1.0)
+    let hub = ((s.degree.to_f64() - 34.0) / 24.0).clamp(0.0, 1.0)
+    0.09 + 0.20 * bright + 0.32 * hub
+}
+
+// Dim bodies have no pearl core or halo. Overlapping markers never
+// accumulate into a false highlight or occlude the traced arrows.
+priv fn faded_star(mut p: Vec<u8>, v: View, s: Star) {
+    let c = tint(NIGHT, if s.book { AMBER } else { MINT }, 0.22)
+    let ink = if v.palette.paper { paper_ink(c) } else { c }
+    let reach = marker_extent(s.radius, s.book)
+    for y in bound(s.at.y - reach, v.h)..bound(s.at.y + reach + 1.0, v.h) {
+        let dy = y.to_f64() - s.at.y
+        for x in bound(s.at.x - reach, v.w)..bound(s.at.x + reach + 1.0, v.w) {
+            let dx = x.to_f64() - s.at.x
+            let d = if s.book { diamond_distance(dx, dy) } else { (dx * dx + dy * dy).sqrt() }
+            blend(mut p, 4 * (y * v.w + x), ink, (s.radius + EDGE_PAD - d).clamp(0.0, 1.0))
+        }
+    }
+}
+
+// A pinned end swaps its faint outer ring for this one.
+priv fn rare_ring(mut p: Vec<u8>, v: View, s: Star) {
+    let .Rare(direction) = s.stage else { return }
+    let rim = if s.active { ring_radius(s.radius, s.book) + SELECTED_RING_GAP }
+              else { marker_extent(s.radius + marker_outline(s.degree, v.zoom), s.book) + 1.5 }
+    ring(mut p, v, s.at, rim, if direction is .Incoming { SKY } else { MINT }, 0.96)
+}
+
+priv fn draw_star(mut p: Vec<u8>, v: View, s: Star, quiet: bool) {
+    if s.radius == 0.0 { return }
+    let degree = s.degree.to_f64()
+    let bright = (degree / 11.0).min(1.0)
+    let hub = ((degree - 34.0) / 24.0).clamp(0.0, 1.0)
+    let core = if s.book { tint(AMBER, PEARL, 0.04 * bright + 0.14 * hub) }
+               else { tint(MINT, PEARL, 0.04 * bright + 0.56 * hub) }
+    let outline = marker_outline(s.degree, v.zoom)
+    // Most direct endpoints are tiny. Light them without changing their size.
+    if s.stage is .Endpoint { jewel(mut p, v, s.at, s.radius + 1.5, s.book, core, 0.42, 0.55, 0.0) }
+    let halo = star_halo(s) * if quiet { 0.24 } else { 1.0 }
+    let opacity = if quiet && !s.book { 0.66 + 0.34 * bright } else { 1.0 }
+    jewel(mut p, v, s.at, s.radius, s.book, core, opacity, halo, outline)
+    if s.active || s.path != NONE {
+        let rim = ring_radius(s.radius, s.book)
+        ring(mut p, v, s.at, rim, if s.active { PEARL } else { VIOLET }, 0.96)
+        if s.selected && !(s.stage is .Rare(_)) { ring(mut p, v, s.at, rim + SELECTED_RING_GAP, core, 0.35) }
+    }
+    if !s.active { rare_ring(mut p, v, s) }
+}
+
+priv fn star_layer(s: Star) -> u64 {
+    if s.path != NONE || s.stage is .Endpoint || s.stage is .Rare(_) { 2 }
+    else if s.degree >= OVERVIEW_DEGREE { 1 } else { 0 }
+}
+
+priv fn paint_stars(mut p: Vec<u8>, v: View, stars: Vec<Star>, focus: u64, selected: u64) {
+    let visible = 0u64
+    for s in stars { if s.radius > 0.0 && !s.dim { visible += 1 } }
+    let dense = visible * 600 > v.w * v.h
+    for layer in 0..3 {
+        for s in stars {
+            if !s.active && !s.dim && star_layer(s) == layer { draw_star(mut p, v, s, dense && layer < 2) }
+        }
+    }
+    if selected != NONE { rare_ring(mut p, v, stars[selected]) }
+    if focus != NONE && focus != selected { draw_star(mut p, v, stars[focus], false) }
+    if selected != NONE { draw_star(mut p, v, stars[selected], false) }
+}
