@@ -43,21 +43,29 @@ test "direct endpoints glow while unrelated notes step back" {
     }
 }
 
-test "a crowded hub and a local view keep their thin links" {
+test "crowded links stay thin and sparse local links keep their bold shafts" {
     let c = shared_hubs()
     let v = View { w: 800, h: 400, zoom: 0.2 }
     let pos = Vec.filled(c.g.names.len(), Point { y: 9000.0 })
     pos[0] = Point {}
     pos[5] = Point { x: -1500.0 }
     pos[240] = Point { x: 1500.0 }
-    let hub = visibility_paint(c, pos, v, Active { selected: 0 })
-    assert hub[4 * (v.w * 199 + 250) + 1] < 60
+    for depth in [0u64, 1] {
+        let hub = visibility_paint(c, pos, v, Active { selected: 0, depth })
+        let center = green_at(hub, v, 250, 200)
+        for y in [199u64, 201] {
+            let side = green_at(hub, v, 250, y)
+            assert side < 60 && center.to_u64() > side.to_u64() + 20
+        }
+    }
     let local = visibility_paint(c, pos, v, Active { selected: 241, depth: 1 })
     pos[241] = Point { x: -1500.0 }
     pos[0].x = 9000.0
     pos[5].x = 9000.0
     let near = visibility_paint(c, pos, v, Active { selected: 241, depth: 1 })
-    assert near[4 * (v.w * 200 + 250) + 1] > 140 && near[4 * (v.w * 199 + 250) + 1] < 60
+    assert near[4 * (v.w * 200 + 250) + 1] > 140
+    for y in [199u64, 201] { assert near[4 * (v.w * y + 250) + 1] > 80 }
+    for y in [197u64, 203] { assert near[4 * (v.w * y + 250) + 1] < 60 }
     assert local[4 * (v.w * 200 + 250) + 1] < 60
 }
 

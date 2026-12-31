@@ -84,19 +84,21 @@ priv fn signposts_cover(g: Catalog, v: View) -> u64 {
     let most = 0u64
     for y in [at.y.to_u64() - 2, at.y.to_u64() + 2] {
         let i = 4 * (y * v.w + at.x.to_u64() + 3)
+        // Both themes give the incoming ring more blue than green.
+        assert p[i].to_u64() > p[i + 1].to_u64() + 40
         for k in 0..3 { most = std.num.max(most, std.num.max(p[i + k], clear[i + k]).to_u64() - std.num.min(p[i + k], clear[i + k]).to_u64()) }
     }
     most
 }
 
-test "an unrelated hub keeps its layer over a rare ring regardless of citation type" {
+test "a rare incoming ring stays above an unrelated hub regardless of citation type" {
     let v = signposts_view()
     for source in [false, true] {
         let g = signposts_rare(source)
         assert project(g, Active {}).degree[200] == OVERVIEW_DEGREE
         for color in [0u64, 0xeff1f5] {
             v.palette = chart_palette(color)
-            assert signposts_cover(g, v) > 10
+            assert signposts_cover(g, v) <= 4
         }
     }
 }
