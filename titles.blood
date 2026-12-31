@@ -309,12 +309,43 @@ priv fn reserve_segment(mut routes: Vec<LabelRect>, a: Point, b: Point, v: View)
     }
 }
 
+// Either direction can be rare. Keep only the ends that could still qualify.
+priv fn rare_ends(edges: Vec<Edge>, focus: u64, f: Filter) -> Vec<u64> {
+    let sources: Vec<u64> = []
+    let targets: Vec<u64> = []
+    let incoming = 0u64
+    let outgoing = 0u64
+    for e in edges {
+        if !visible_spoke(e, focus, f) { continue }
+        if e.a == focus {
+            outgoing += 1
+            if outgoing <= RARE_LINKS { targets.push(e.b) }
+        } else {
+            incoming += 1
+            if incoming <= RARE_LINKS { sources.push(e.a) }
+        }
+        if incoming > RARE_LINKS && outgoing > RARE_LINKS { return [] }
+    }
+    let total = incoming + outgoing
+    if rare_direction(total, outgoing) { return targets }
+    if rare_direction(total, incoming) { return sources }
+    []
+}
+
 priv fn label_routes(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -> Vec<LabelRect> {
     let routes: Vec<LabelRect> = []
     let focus = lit_item(a, f)
-    if g.groups.id.is_empty() || a.depth != 0 || a.start != NONE || focus == NONE || f.degree[focus] > ROUTE_LINKS { return routes }
-    let discs = direct_discs(g, pos, v, f, a, focus)
+    if g.groups.id.is_empty() || focus == NONE { return routes }
     let start = screen_point(pos[focus], v)
+    if f.degree[focus] > CROWDED_SPOKES && (a.depth != 0 || !overview_scale(pos.len(), v)) {
+        if !f.path.is_empty() { return routes }
+        for i in rare_ends(g.edges, focus, f) {
+            reserve_segment(mut routes, start, screen_point(pos[i], v), v)
+        }
+        return routes
+    }
+    if a.start != NONE || a.depth != 0 || f.degree[focus] > ROUTE_LINKS { return routes }
+    let discs = direct_discs(g, pos, v, f, a, focus)
     for i in 0..pos.len() {
         if !f.visible[i] || !f.nearby[i] || i == focus { continue }
         let path = direct_path(start, screen_point(pos[i], v), Edge { a: focus, b: i }, discs, v)

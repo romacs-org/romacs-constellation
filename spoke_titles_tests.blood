@@ -1,0 +1,130 @@
+namespace stars
+
+// R8 focus and one-hop screen positions, with just the titles and nearby
+// markers that compete for the space along the link.
+priv fn navigation_chart(depth: u64) -> Chart {
+    let g = Catalog {
+        names: Vec.filled(420, ""), books: Vec.filled(420, false),
+        groups: Grouping { id: Vec.filled(420, 0), regions: [Region { size: 257, leader: 347 }] },
+        edges: [Edge { a: 347, b: 348 }, Edge { a: 355, b: 347 }],
+    }
+    for i in 0..119 { g.edges.push(Edge { a: i, b: 347 }) }
+    for i in 0..110 { g.edges.push(Edge { a: i + 120, b: 348 }) }
+    for i in 0..5 { g.edges.push(Edge { a: i + 230, b: 355 }) }
+    g.names[347] = "Ancient navigation"
+    g.names[348] = "Ancient navigation · 2"
+    g.names[355] = "Ancient navigation · 9"
+    let pos = Vec.filled(420, Point { x: 9000.0 })
+    let v = View { w: 1372, h: 845, zoom: if depth == 0 { 1.5 } else { 1.0295 } }
+    let points: Vec<(u64, f64, f64)> = if depth == 0 {
+        [(347u64, 686.0f64, 422.5f64), (348, 805.2, 276.5), (355, 584.5, 373.1),
+         (360, 643.2, 344.1), (379, 528.0, 409.0), (406, 532.3, 331.2)]
+    } else { [(347, 686.2, 416.3), (348, 927.5, 565.0), (355, 1057.3, 670.1)] }
+    for (i, x, y) in points { pos[i] = Point { x: (x - 686.0) / v.zoom, y: (y - 422.5) / v.zoom } }
+    let a = Active { selected: 347, depth }
+    Chart { g, positions: pos, camera: Controls { view: v, active: a } }
+}
+
+priv fn navigation_titles(c: Chart) -> Vec<u8> needs { LabelText } {
+    let a = c.camera.active
+    title_pixels(c.g, c.positions, c.camera.view, a, project(c.g, a))
+}
+
+priv fn check_navigation_shaft(c: Chart) needs { LabelText } {
+    let v = c.camera.view
+    let pixels = navigation_titles(c)
+    let from = screen_point(c.positions[347], v)
+    let to = screen_point(c.positions[348], v)
+    for i in 10..95 {
+        let t = i.to_f64() / 100.0
+        let x = from.x.lerp(to.x, t).round().to_u64()
+        let y = from.y.lerp(to.y, t).round().to_u64()
+        assert pixels[4 * (y * v.w + x) + 3] == 0
+    }
+    let top = if to.y < from.y { to.y.to_u64() - 52 } else { to.y.to_u64() + 16 }
+    assert title_ink(pixels, v, to.x.to_u64() - 85, top, 170, 36) > 100
+    for i in [347u64, 348, 355] {
+        let other = navigation_chart(c.camera.active.depth)
+        other.camera.active = c.camera.active
+        other.g.names[i] = "Different title"
+        assert pixels != navigation_titles(other)
+    }
+}
+
+test "spoke titles: 347 to 348 clears Ancient navigation 2 and 9 in focus" {
+    provide { LabelText } { check_navigation_shaft(navigation_chart(0)) }
+}
+
+test "spoke titles: the local pin leaves its rare outgoing shaft clear" {
+    provide { LabelText } { check_navigation_shaft(navigation_chart(1)) }
+}
+
+test "spoke titles: only a visible trace takes priority over the rare local link" {
+    let c = navigation_chart(1)
+    let v = c.camera.view
+    c.camera.active.start = 355
+    let trace = project(c.g, c.camera.active)
+    assert trace.path.len() == 2
+    assert label_routes(c.g, c.positions, v, c.camera.active, trace).is_empty()
+    c.camera.active.start = 230
+    let limited = project(c.g, c.camera.active)
+    assert limited.path.is_empty() && !limited.visible[230]
+    provide { LabelText } { check_navigation_shaft(c) }
+    assert !label_routes(c.g, c.positions, v, c.camera.active, limited).is_empty()
+}
+
+test "spoke titles: reversing the sole outgoing or balancing 61 to 60 reserves nothing" {
+    for depth in [0u64, 1] {
+        let c = navigation_chart(depth)
+        let a = c.camera.active
+        let v = c.camera.view
+        c.g.edges[0] = Edge { a: 348, b: 347 }
+        assert label_routes(c.g, c.positions, v, a, project(c.g, a)).is_empty()
+        for i in 2..62 { c.g.edges[i] = Edge { a: 347, b: i - 2 } }
+        assert label_routes(c.g, c.positions, v, a, project(c.g, a)).is_empty()
+    }
+}
+
+test "spoke titles: only visible nonself links decide rarity, also for a hovered hub" {
+    let c = navigation_chart(0)
+    let v = c.camera.view
+    let a = Active { hover: 347, browsing: 348 }
+    for i in 0..6 {
+        c.g.edges.push(Edge { a: 347, b: i })
+        c.g.edges.push(Edge { a: 347, b: 347 })
+    }
+    let f = project(c.g, a)
+    assert label_routes(c.g, c.positions, v, a, f).is_empty()
+    for i in 0..6 { f.visible[i] = false }
+    let routes = label_routes(c.g, c.positions, v, a, f)
+    let expected: Vec<LabelRect> = []
+    reserve_segment(mut expected, screen_point(c.positions[347], v), screen_point(c.positions[348], v), v)
+    assert routes.len() == expected.len()
+    assert !label_clear(LabelRect { x: 745, y: 349, w: 2, h: 2 }, routes)
+    assert label_routes(c.g, c.positions, View { zoom: 0.3 }, a, f).is_empty()
+    f.visible[348] = false
+    assert label_routes(c.g, c.positions, v, a, f).is_empty()
+}
+
+test "spoke titles: a route cannot cost a hub its only available title" {
+    let item = LabelCandidate { x: 100, y: 28, backed: true, rank: HUB_RANK }
+    let v = View { w: 200, h: 80 }
+    let size = LabelRect { w: 140, h: 22 }
+    let preferred: Vec<LabelRect> = [LabelRect { x: 97, y: 40, w: 14, h: 14 }]
+    let avoid = LabelObstacles { markers: [], groups: [], occupied: [], inset: 2, preferred }
+    let placement = anchor_target(item, size, 20, v, [], avoid) ?? LabelRect {}
+    assert placement.w == 140 && placement.y == 48
+}
+
+test "spoke titles: a rare incoming shaft is protected even with a link back" {
+    let c = navigation_chart(1)
+    let v = c.camera.view
+    let a = c.camera.active
+    for e in mut c.g.edges { e = Edge { a: e.b, b: e.a } }
+    c.g.edges.push(Edge { a: 347, b: 348 })
+    let routes = label_routes(c.g, c.positions, v, a, project(c.g, a))
+    let expected: Vec<LabelRect> = []
+    reserve_segment(mut expected, screen_point(c.positions[347], v), screen_point(c.positions[348], v), v)
+    assert routes.len() == expected.len()
+    assert !label_clear(LabelRect { x: 807, y: 490, w: 2, h: 2 }, routes)
+}
