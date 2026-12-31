@@ -636,20 +636,37 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmph
     }
 }
 
+priv fn sky_coverage(mut p: Vec<u8>, v: View, x: u64, y: u64, coverage: f64) {
+    let i = (y * v.w + x) * 4
+    for k in i..(i + 4) { p[k] = (p[k].to_f64() * coverage).to_u8() }
+}
+
 // Leave the native buffer visible around the inset sky. Romacs composites
 // premultiplied BGRA, so all four channels take the same coverage.
 priv fn round_sky(mut p: Vec<u8>, v: View) {
     if v.w < 360 || v.h < 240 { return }
+    // Only the outside pixel picks up the frame color. The two-pixel
+    // inset used by labels stays opaque.
+    let edge = 0.75
+    for x in 10..(v.w - 10) {
+        sky_coverage(mut p, v, x, 0, edge)
+        sky_coverage(mut p, v, x, v.h - 1, edge)
+    }
+    for y in 10..(v.h - 10) {
+        sky_coverage(mut p, v, 0, y, edge)
+        sky_coverage(mut p, v, v.w - 1, y, edge)
+    }
     for y in 0..10 {
         for x in 0..10 {
             let dx = 9.5 - x.to_f64()
             let dy = 9.5 - y.to_f64()
-            let coverage = (10.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0)
+            let radius = (dx * dx + dy * dy).sqrt()
+            let coverage = edge * (10.5 - radius).clamp(0.0, 1.0) +
+                           (1.0 - edge) * (9.5 - radius).clamp(0.0, 1.0)
             if coverage == 1.0 { continue }
             for row in [y, v.h - y - 1] {
                 for col in [x, v.w - x - 1] {
-                    let i = (row * v.w + col) * 4
-                    for k in i..(i + 4) { p[k] = (p[k].to_f64() * coverage).to_u8() }
+                    sky_coverage(mut p, v, col, row, coverage)
                 }
             }
         }

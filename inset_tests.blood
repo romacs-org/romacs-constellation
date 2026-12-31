@@ -1,0 +1,20 @@
+namespace stars
+
+test "the inset blends with its host along every side without fading edge content" {
+    let v = View { w: 360, h: 240 }
+    let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
+    for i in 0..(v.w * v.h) {
+        for j in 0..4 { pixels[i * 4 + j] = ((j + 1) * 60).to_u8() }
+    }
+    round_sky(mut pixels, v)
+    for (x,y) in [(0u64, 130u64), (359, 80), (270, 239), (150, 0)] {
+        let i = (v.w * y + x) * 4
+        assert pixels[i + 3] < 240 && pixels[i + 3] > 120
+        for j in 0..4 {
+            let expected = pixels[i + 3].to_u64() * (j + 1) / 4
+            assert pixels[i + j].to_u64() == expected
+        }
+    }
+    assert pixels[3] == 0
+    assert pixels[(v.w + 23) * 4 + 3] == 240
+}
