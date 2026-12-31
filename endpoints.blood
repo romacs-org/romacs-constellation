@@ -103,11 +103,16 @@ priv fn clearer_endpoint(plan: EndpointPlan, i: u64, v: View, groups: Vec<Planne
     let clear = label_clear(old.rect, fixed) && label_clear(stem, fixed) &&
                 label_clear(stem, plan.routes) && label_clear(old.rect, plan.routes)
     let length = std.num.max(stem.w, stem.h)
-    if clear && length <= old.rect.h { return old }
+    // Give adjacent captions breathing room only if both leaders can stay short.
+    let short = clear && length <= old.rect.h
     for j in 0..plan.items.len() {
-        if i != j { reserve_caption(mut fixed, plan.items[j].caption) }
+        if i == j { continue }
+        let other = plan.items[j].caption
+        if short { other.rect = pin_clearance(other.rect) }
+        reserve_caption(mut fixed, other)
     }
-    let limit = if clear { length - 1 } else { 96 }
+    if short && label_clear(old.rect, fixed) { return old }
+    let limit = if short { old.rect.h } else if clear { length - 1 } else { 96 }
     radial_endpoint(t, v, fixed, plan.routes, limit) ?? old
 }
 
