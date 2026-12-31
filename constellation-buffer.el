@@ -24,6 +24,8 @@
 (defvar-local constellation--press-window nil)
 (defvar-local constellation--selected nil)
 (defvar-local constellation--phase 'starting)
+(defvar-local constellation--background nil
+  "Last background RGB known to the service, nil without theme support.")
 
 (defun constellation--hello-p (hello)
   (and (hash-table-p hello)
@@ -58,6 +60,26 @@
       ((or "up" "cancel") (setq constellation--press-window nil)))
     (romacs-service-notify constellation--service "input"
                            (apply #'romacs-service-object "kind" kind fields))))
+
+(defun constellation--frame-background (frame)
+  (pcase (ignore-errors (color-values (face-background 'default frame t) frame))
+    (`(,r ,g ,b) (logior (ash (ash r -8) 16) (ash (ash g -8) 8) (ash b -8)))
+    (_ 0)))
+
+(defun constellation--sync-theme ()
+  (when (buffer-live-p constellation--buffer)
+    (with-current-buffer constellation--buffer
+      (when (and (eq constellation--phase 'ready) constellation--background)
+        (let* ((window (get-buffer-window (current-buffer) t))
+               (rgb (constellation--frame-background (window-frame window))))
+          (when (and (/= rgb constellation--background)
+                     (constellation--input "theme" "background" rgb))
+            (setq constellation--background rgb)))))))
+
+(defun constellation--theme-changed (_theme)
+  (if (fboundp 'romacs-custom-when-settled)
+      (romacs-custom-when-settled #'constellation--sync-theme)
+    (constellation--sync-theme)))
 
 (defun constellation--pointer (surface kind x y data _modifiers)
   (when (and constellation--surface (eql surface constellation--surface))
@@ -126,7 +148,10 @@
 (defun constellation--release ()
   (let ((svc constellation--service)
         (inhibit-quit t))
-    (setq constellation--service nil constellation--phase 'stopped)
+    (setq constellation--service nil constellation--phase 'stopped
+          constellation--background nil)
+    (remove-hook 'enable-theme-functions #'constellation--theme-changed)
+    (remove-hook 'disable-theme-functions #'constellation--theme-changed)
     (constellation--hooks #'remove-hook)
     (when constellation--retry (cancel-timer constellation--retry))
     (when constellation--surface (ignore-errors (romacs-surface-destroy constellation--surface)))
@@ -170,6 +195,11 @@
            (eql (gethash "count" result) (length (plist-get constellation--snapshot :nodes))))
       (progn
         (setq constellation--phase 'ready)
+        (when (eql (gethash "theme" result) 1)
+          (setq constellation--background 0)
+          (add-hook 'enable-theme-functions #'constellation--theme-changed)
+          (add-hook 'disable-theme-functions #'constellation--theme-changed)
+          (constellation--sync-theme))
         (constellation--draw)
         (constellation--windows))
     (constellation--fail)))

@@ -36,6 +36,7 @@ pub struct Filter {
 
 @derive(Copy)
 pub struct Input {
+    pub background: u64 = 0,
     pub x: f64 = 0.0, pub y: f64 = 0.0, pub delta: f64 = 0.0,
     pub index: u64 = NONE, pub w: u64 = 0, pub h: u64 = 0,
 }
