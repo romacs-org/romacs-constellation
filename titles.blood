@@ -182,7 +182,7 @@ priv fn shortlist_item(mut grid: TitleGrid, mut selection: LabelSelection, g: Ca
         if item.pinned {
             selection.titles.push(item)
             grid.pins += 1
-        } else if !(item.direction is .None) && !g.names[i].is_empty() {
+        } else if !v.defer_links && !(item.direction is .None) && !g.names[i].is_empty() {
             selection.endpoints.push(item)
         }
         let area = g.groups.regions[g.groups.id[i]]
@@ -193,7 +193,7 @@ priv fn shortlist_item(mut grid: TitleGrid, mut selection: LabelSelection, g: Ca
         selection.titles.push(caption)
         return
     }
-    if mapped && v.traveling && !item.pinned { return }
+    if mapped && !item.pinned && (v.traveling || (v.defer_links && !(item.direction is .None))) { return }
     if mapped && a.browsing < f.visible.len() && !item.pinned &&
        g.groups.id[a.browsing] != g.groups.id[i] && !f.nearby[i] { return }
     if !item.pinned {

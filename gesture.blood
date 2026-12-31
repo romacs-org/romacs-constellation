@@ -12,6 +12,9 @@ priv enum GestureCamera {
 }
 
 @derive(Copy)
+priv enum Pointer { Away, Tracking(Point), Preview(Point) }
+
+@derive(Copy)
 priv enum TitleHit { Group(Landmark), Link(LinkTitle) }
 
 @derive(Copy)
@@ -32,7 +35,7 @@ pub struct Controls {
     // A release can carry the final movement after the held pin is gone.
     pub moved: u64 = NONE,
     priv pan_origin: Option<Point> = .None,
-    priv pointer: Option<Point> = .None,
+    priv pointer: Pointer = .Away,
     priv captions: Vec<Landmark> = [],
     priv links: Vec<LinkTitle> = [],
     priv press: Option<GesturePress> = .None,
@@ -151,13 +154,13 @@ priv fn gesture_drag(mut c: Controls, mut pos: Vec<Point>, p: Point, filter: Fil
 
 priv fn gesture_deselect(mut c: Controls) {
     c.active = Active { paused: c.active.paused }
-    c.pointer = .None
+    c.pointer = .Away
 }
 
 priv fn activate_title(mut c: Controls, target: TitleHit, now: f64) {
     match target {
         .Link(link) => {
-            let .Some(p) = c.pointer else { return }
+            let .Tracking(p) = c.pointer else { return }
             let .Some(.Link(end)) = caption_at(c, p) else { return }
             if end.source != link.source || end.index != link.index { return }
             c.clicked = .Some(LastClick.Link(p))
@@ -173,7 +176,7 @@ priv fn activate_title(mut c: Controls, target: TitleHit, now: f64) {
             c.frame = .Some(now)
         },
     }
-    c.pointer = .None
+    c.pointer = .Away
     c.active.hover = NONE
     c.active.landmark = NONE
     c.links = []
@@ -196,7 +199,7 @@ priv fn gesture_release(mut c: Controls, hit: u64, now: f64) -> u64 {
     let repeat = now >= c.clicked_at && now <= c.clicked_at + GESTURE_DOUBLE_CLICK
     if previous is .Some(.Link(at)) {
         if repeat && same_click(c.view, at, press.at) {
-            c.pointer = .None
+            c.pointer = .Away
             c.active.hover = NONE
             c.active.landmark = NONE
             return c.active.selected
@@ -232,6 +235,12 @@ priv fn gesture_wheel(mut c: Controls, p: Point, delta: f64, now: f64) {
     if !delta.is_finite() || delta == 0.0 { return }
     gesture_clear(mut c)
     c.active.browsing = NONE
+    // A zoom can move the hovered caption away from the stationary
+    // pointer. Keep the preview, never a hit on the old rectangle.
+    if c.active.hover != NONE && c.active.hover != c.active.selected &&
+       caption_at(c, p) is .Some(.Link(_)) {
+        c.pointer = .Preview(p)
+    }
     let base = match c.camera {
         .Zoom(_, target) => target,
         _ => c.view.zoom,
@@ -245,13 +254,14 @@ priv fn gesture_wheel(mut c: Controls, p: Point, delta: f64, now: f64) {
 priv fn gesture_pointer(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filter, kind: str, data: Input, now: f64) -> u64 {
     if !(data.x >= 0.0 && data.x <= 1.0 && data.y >= 0.0 && data.y <= 1.0) {
         gesture_clear(mut c)
-        c.pointer = .None
+        c.pointer = .Away
         c.active.hover = NONE
         c.active.landmark = NONE
         return NONE
     }
     let p = Point { x: data.x, y: data.y }
-    c.pointer = .Some(p)
+    let held = c.pointer is .Preview(at) && at.x == p.x && at.y == p.y
+    if !held || (kind != "move" && kind != "wheel") { c.pointer = .Tracking(p) }
     if kind == "down" {
         if c.press.is_some() { gesture_clear(mut c) }
         if c.camera is .Zoom(_, _) || c.camera is .Explore(_, _) { c.camera = .Fixed }
@@ -286,12 +296,16 @@ pub fn control(mut c: Controls, mut pos: Vec<Point>, books: [bool], filter: Filt
     if kind == "global" || kind == "fit" || kind == "focus" || kind == "one" || kind == "two" {
         c.active.browsing = NONE
     }
+    if c.pointer is .Preview(_) && kind != "pause" && kind != "open" {
+        c.pointer = .Away
+        c.active.hover = NONE
+    }
     let selected = c.active.selected
     gesture_clear(mut c)
     if kind != "pause" && kind != "open" && kind != "fit" { c.links = [] }
     if kind != "leave" && kind != "cancel" && kind != "pause" { c.captions = [] }
     if kind == "leave" || kind == "cancel" || kind == "resize" {
-        c.pointer = .None
+        c.pointer = .Away
         c.active.hover = NONE
         c.active.landmark = NONE
     } else if kind == "pause" {
@@ -420,13 +434,13 @@ pub fn follow(mut c: Controls, pos: Vec<Point>, books: [bool], filter: Filter, n
     // displayed link. Clicks still pick any exposed marker directly.
     if !c.links.is_empty() && c.links[0].source == c.active.selected {
         c.active.hover = NONE
-    } else if c.pointer is .Some(p) {
+    } else if c.pointer is .Tracking(p) {
         match caption_at(c, p) {
             .Some(.Group(title)) => { c.active.hover = NONE; c.active.landmark = title.index },
             // Keep the source active while crossing its label, even over another dot.
             .Some(.Link(_)) => {},
             .None => { c.active.hover = gesture_pick(c.view, p, pos, books, filter) },
         }
-    } else { c.active.hover = NONE }
+    } else if c.pointer is .Away { c.active.hover = NONE }
     animating
 }

@@ -1,0 +1,139 @@
+namespace stars
+
+test "wheel easing defers hover labels until the destination can be followed" {
+    provide { LabelText } {
+        for detail in [false, true] {
+            let c = if detail { zoom_chart(false, Active { hover: 241, paused: true }) }
+                    else { paths_chart(false) }
+            if !detail {
+                c.g.groups.regions[c.g.groups.id[240]].center = c.positions[240]
+            }
+            draw_chart(mut c)
+            if !detail { assert !c.camera.captions.is_empty() }
+            assert c.camera.links.len() == 2
+            let at = map_input(c, 241)
+            at.delta = 1.0
+            let _ = interact(mut c, "wheel", at, 5.0)
+            let steps = 0u64
+            for i in 1..46 {
+                advance(mut c, 5.0 + i.to_f64() / 60.0)
+                draw_chart(mut c)
+                assert c.camera.active.hover == 241
+                if c.camera.camera is .Fixed { break }
+                assert c.camera.links.is_empty()
+                if !detail { assert !c.camera.captions.is_empty() }
+                steps += 1
+            }
+            assert steps > 0 && c.camera.camera is .Fixed
+            assert c.camera.links.len() == 2
+            let p = link_input(c, 321)
+            let _ = interact(mut c, "down", p, 6.0)
+            let _ = interact(mut c, "up", p, 6.01)
+            assert c.camera.active.selected == 321
+        }
+    }
+}
+
+test "wheel easing keeps a selected note's drawn links over a different marker" {
+    provide { LabelText } {
+        let c = zoom_chart(false, Active { selected: 241, paused: true })
+        draw_chart(mut c)
+        let at = map_input(c, 242)
+        at.delta = 1.0
+        let _ = interact(mut c, "wheel", at, 5.0)
+        for i in 1..4 {
+            advance(mut c, 5.0 + i.to_f64() / 60.0)
+            draw_chart(mut c)
+            assert c.camera.camera is .Zoom(_, _)
+            assert c.camera.active.hover == NONE
+            assert c.camera.links.len() == 2
+            for hit in c.camera.links { assert hit.source == 241 }
+        }
+        let p = link_input(c, 321)
+        let _ = interact(mut c, "down", p, 5.1)
+        let _ = interact(mut c, "up", p, 5.12)
+        assert c.camera.active.selected == 321
+    }
+}
+
+test "wheel over a link caption retains the source without leaving a stale hit" {
+    provide { LabelText } {
+        let c = paths_chart(false)
+        draw_chart(mut c)
+        let at = link_input(c, 321)
+        at.delta = 1.0
+        let _ = interact(mut c, "wheel", at, 5.0)
+        for i in 1..46 {
+            advance(mut c, 5.0 + i.to_f64() / 60.0)
+            draw_chart(mut c)
+            assert c.camera.active.hover == 241
+            if c.camera.camera is .Fixed { break }
+            assert c.camera.links.is_empty()
+        }
+        assert c.camera.camera is .Fixed && c.camera.links.len() == 2
+        let next = map_input(c, 242)
+        let _ = interact(mut c, "move", next, 6.0)
+        advance(mut c, 6.01)
+        assert c.camera.active.hover == 242
+    }
+}
+
+test "wheel defers a hover preview even with an unrelated selection" {
+    provide { LabelText } {
+        let c = zoom_chart(false, Active { hover: 241, selected: 242, paused: true })
+        draw_chart(mut c)
+        assert c.camera.links.len() == 2 && c.camera.links[0].source == 241
+        let at = map_input(c, 241)
+        at.delta = 1.0
+        let _ = interact(mut c, "wheel", at, 5.0)
+        advance(mut c, 5.02)
+        draw_chart(mut c)
+        assert c.camera.active.hover == 241 && c.camera.active.selected == 242
+        assert c.camera.links.is_empty()
+    }
+}
+
+test "the hovered source stays until the pointer moves even when zoom displaces the caption" {
+    provide { LabelText } {
+        for repeat in [false, true] {
+            let c = paths_chart(false)
+            c.camera.active.paused = false
+            draw_chart(mut c)
+            let at = link_input(c, 321)
+            at.delta = if repeat { 1.0 } else { 2.0 }
+            let _ = interact(mut c, "wheel", at, 5.0)
+            for i in 1..48 {
+                let t = 5.0 + i.to_f64() / 60.0
+                if repeat && i == 6 { let _ = interact(mut c, "wheel", at, t) }
+                advance(mut c, t)
+                draw_chart(mut c)
+                assert c.camera.active.hover == 241
+                if c.camera.camera is .Fixed {
+                    for hit in c.camera.links { assert hit.source == 241 }
+                    let _ = link_input(c, 321)
+                } else { assert c.camera.links.is_empty() }
+            }
+            assert c.camera.camera is .Fixed
+            let _ = interact(mut c, "leave", Input {}, 6.0)
+            advance(mut c, 6.02)
+            assert c.camera.active.hover == NONE
+        }
+    }
+}
+
+test "an exposed marker stays clickable while captions are deferred" {
+    provide { LabelText } {
+        let c = paths_chart(false)
+        draw_chart(mut c)
+        let at = link_input(c, 321)
+        at.delta = 1.0
+        let _ = interact(mut c, "wheel", at, 5.0)
+        advance(mut c, 5.02)
+        draw_chart(mut c)
+        assert c.camera.links.is_empty()
+        let p = map_input(c, 242)
+        let _ = interact(mut c, "down", p, 5.03)
+        let _ = interact(mut c, "up", p, 5.04)
+        assert c.camera.active.selected == 242
+    }
+}
