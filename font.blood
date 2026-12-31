@@ -275,6 +275,7 @@ priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
 }
 
 priv struct LabelObstacles {
+    bridges: Vec<Vec<Point>> = [],
     preferred: Vec<LabelRect> = [],
     fixed_sides: bool = false,
     markers: Vec<LabelRect>,
@@ -494,6 +495,8 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
     obstacles.preferred = selection.routes
     obstacles.fixed_sides = fixed_sides(stack.items, active, f)
     let plans = plan_landmarks(brush, g, v, stack.items, obstacles, stack.hubs)
+    clear_landmarks(brush, g, mut plans, selection.outlines, v, obstacles, stack.hubs, selection.rings)
+    if v.traveling { plans = visible_landmarks(plans) }
     for plan in plans {
         avoid.push(pin_clearance(plan.caption.rect))
         avoid.push(pin_clearance(stem_bounds(plan.caption.stem)))
@@ -524,7 +527,8 @@ priv fn label_layers(brush: LabelBrush, g: Catalog, v: View, f: Filter, active: 
         }
         for marker in stack.hubs { taken.push(marker) }
     }
-    draw_landmarks(brush, g, v, plans, selection.outlines, margins, mut taken, mut map.landmarks)
+    let outlines = if group_preview(f, active, v) { selection.outlines } else { [] }
+    draw_landmarks(brush, g, v, plans, outlines, margins, mut taken, mut map.landmarks)
     for r in margins { taken.push(r) }
     draw_endpoints(brush, g, v, f, selection.endpoints, obstacles, mut taken, mut map)
     label_remaining(brush, g, v, active, stack, status,

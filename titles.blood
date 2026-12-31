@@ -67,6 +67,7 @@ priv struct LabelSelection {
     titles: Vec<LabelCandidate> = [],
     endpoints: Vec<LabelCandidate> = [],
     outlines: Vec<Region> = [],
+    rings: Vec<LabelRect> = [],
     active_obstacles: Vec<LabelRect> = [],
     routes: Vec<LabelRect> = [],
     occupied: Vec<bool>,
@@ -97,6 +98,12 @@ priv fn preview_bounds(item: LabelCandidate, g: Catalog, v: View, f: Filter) -> 
                 else { marker_extent(radius + marker_outline(degree, v.zoom), book) }
     // label_background insets each plate by one pixel, allowing both center and reach to round.
     label_marker(item, reach.round().to_i32())
+}
+
+priv fn hover_ring(item: LabelCandidate, g: Catalog, v: View, f: Filter) -> LabelRect {
+    let at = item
+    at.pinned = true
+    preview_bounds(at, g, v, f)
 }
 
 priv fn label_in_view(x: f64, y: f64, v: View, i: u64, a: Active, book: bool, degree: u64) -> bool {
@@ -240,6 +247,7 @@ priv fn label_scan(g: Catalog, pos: Vec<Point>, v: View, a: Active, f: Filter) -
         if !label_in_view(x, y, v, i, a, g.books[i], f.degree[i]) { continue }
         item.x = x.round().to_i32()
         item.y = y.round().to_i32()
+        if regional { selection.rings.push(hover_ring(item, g, v, f)) }
         item.on_path = !traced.is_empty() && traced[i]
         item.dim = active && !pinned && !f.nearby[i] && !item.on_path
         if mapped { item.tone = g.groups.regions[g.groups.id[i]].hue.to_u8() }
@@ -257,7 +265,7 @@ priv fn finish_titles(move selection: LabelSelection, grid: TitleGrid, g: Catalo
     let mapped = !g.groups.id.is_empty()
     let titles = label_shortlist(selection.titles, grid.cells, f, label_density(v, overview, grid.visible), grid.pins)
     if overview && mapped {
-        if group_preview(f, a, v) { selection.outlines = settled_regions(g, pos, f.degree, v.zoom) }
+        selection.outlines = settled_regions(g, pos, f.degree, v.zoom)
         let direct = if f.directions.is_empty() { [] } else { Vec.filled(g.groups.regions.len(), false) }
         if !direct.is_empty() {
             for i in 0..pos.len() {

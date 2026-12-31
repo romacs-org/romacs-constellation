@@ -1,0 +1,98 @@
+namespace stars
+
+// Keep the same shortlist and curves as the resting overview, even while
+// a different group or note is under the pointer.
+priv fn landmark_routes(bridges: Vec<Bridge>, regions: Vec<Region>, v: View) -> Vec<Vec<Point>> {
+    let paths: Vec<Vec<Point>> = []
+    let prominent = prominent_bridges(bridges)
+    if prominent.is_empty() { return paths }
+    let discs = group_discs(regions, v)
+    for edge in prominent {
+        if point_distance(regions[edge.a].center, regions[edge.b].center) * v.zoom >= 1.0 {
+            paths.push(bridge_path(v, regions, discs, edge))
+        }
+    }
+    paths
+}
+
+// Clip each segment to the plate with room for its antialiased edge.
+priv fn hidden_length(rect: LabelRect, paths: Vec<Vec<Point>>) -> u64 {
+    let box = View { w: rect.w.to_u64(), h: rect.h.to_u64() }
+    let hidden = 0.0
+    for route in paths {
+        for i in 1..route.len() {
+            let a = route[i - 1]
+            let b = route[i]
+            if a.x.max(b.x) < (rect.x - 2).to_f64() || a.x.min(b.x) > (rect.x + rect.w + 2).to_f64() ||
+               a.y.max(b.y) < (rect.y - 2).to_f64() || a.y.min(b.y) > (rect.y + rect.h + 2).to_f64() { continue }
+            let at = Point { x: a.x - rect.x.to_f64(), y: a.y - rect.y.to_f64() }
+            let delta = Point { x: b.x - a.x, y: b.y - a.y }
+            if visible_interval(box, at, delta, 0.0, 1.0, -2.0) is .Some((start, end)) {
+                hidden += point_distance(a, b) * (end - start)
+            }
+        }
+    }
+    hidden.round().to_u64()
+}
+
+priv fn compact_brush(b: LabelBrush) -> LabelBrush {
+    let small = b
+    small.strong = b.normal
+    small
+}
+
+// Try another anchor with the original type, then with the ordinary note
+// font. Move only if the new plate hides less than half as much of the route.
+priv fn clearer_title(plan: PlannedLandmark, small: LabelRect, v: View, fixed: Vec<LabelRect>,
+                      avoid: LabelObstacles, lost: u64, rings: Vec<LabelRect>) -> PlannedLandmark {
+    let result = plan
+    let best = lost
+    for compact in [false, true] {
+        let size = if compact { small } else { plan.caption.rect }
+        let .Some(choice) = region_caption(plan.item, size, v, fixed, avoid) else { continue }
+        // A move must leave this target available when any nearby marker lights up.
+        if !label_clear(choice.rect, rings) { continue }
+        let hidden = hidden_length(choice.rect, avoid.bridges)
+        if hidden < best && hidden * 2 < lost {
+            best = hidden
+            result = PlannedLandmark { item: plan.item, caption: choice, compact }
+            if hidden == 0 { break }
+        }
+    }
+    result
+}
+
+// Reconsider one obstructing plate at a time with all the others fixed.
+// A failed retry cannot displace another landmark or take away its target.
+priv fn clear_landmarks(b: LabelBrush, g: Catalog, mut plans: Vec<PlannedLandmark>, regions: Vec<Region>,
+                        v: View, avoid: LabelObstacles, hubs: Vec<LabelRect>, rings: Vec<LabelRect>) needs { LabelText } {
+    if plans.is_empty() || regions.is_empty() { return }
+    let retry = avoid
+    retry.bridges = landmark_routes(g.groups.bridges, regions, v)
+    if retry.bridges.is_empty() { return }
+    for i in 0..plans.len() {
+        let old = plans[i].caption.rect
+        let lost = hidden_length(old, retry.bridges)
+        if lost < old.h.to_u64() / 2 { continue }
+        let fixed = hubs.clone()
+        for j in 0..plans.len() {
+            if i == j { continue }
+            fixed.push(plans[j].caption.rect)
+            fixed.push(stem_bounds(plans[j].caption.stem))
+        }
+        let .Some(t) = label_measure(compact_brush(b), g, v, plans[i].item, 0) else { continue }
+        // The small font needs one less pixel of padding on each side vertically.
+        t.size.h -= 2
+        plans[i] = clearer_title(plans[i], t.size, v, fixed, retry, lost, rings)
+    }
+}
+
+// Small groups fade in later. Keep their place in the plan from the start
+// so a large title cannot jump when its neighbour becomes readable.
+priv fn visible_landmarks(plans: Vec<PlannedLandmark>) -> Vec<PlannedLandmark> {
+    let visible: Vec<PlannedLandmark> = []
+    for plan in plans {
+        if plan.item.fade >= 0.12 { visible.push(plan.clone()) }
+    }
+    visible
+}
