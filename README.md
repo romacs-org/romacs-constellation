@@ -59,23 +59,27 @@ group. Position and color alone cannot tell you whether two notes link
 to each other.
 
 **Explore the overview.** Larger groups take their names from a
-well-connected note. With nothing selected, hover over a group title to
-see which groups it connects to. Click the title marked `›` to zoom in.
+well-connected note. The strongest group connections stand out. A few
+notes with links to or from another group have pale centers. Try one
+when you want a way out of a familiar topic. To see the whole group's
+connections, clear your selection and hover over its title. Click the
+title marked `›` to zoom in.
 
-**Follow an idea.** Hover over a marker to see its own links. On maps
-with more than 350 items, zoom out to the group overview. For items
-with up to 12 links, the map names neighbors where space permits.
-**From** marks a note that links here. **To** marks an item this note
-links to. **Both ways** means each links to the other. In smaller maps,
-closer views and traces, follow the arrowheads. To see a crowded
-neighborhood on its own, click the marker and press `1`.
+**Follow an idea.** Start with a question and hover over a note. Blue
+arrows come from notes that link to it. Mint arrows point to items it
+links to. On maps with more than 350 items, zoom out to the group
+overview. For items with up to 12 links, the map names neighbors where
+space permits. **From** and **To** give each link's direction.
+**Both ways** means each note links to the other. In closer views
+and on smaller maps, follow the arrows.
 
-Click your starting marker before moving to a label. This keeps the
-named links in place as you cross other notes. Click empty space to
-restore hover previews. Double-click a **From** label to open the
-note that links back, or click it once and press `RET`.
-Find the link to your starting note and read the surrounding passage.
-Does it change how you think about the idea?
+Click your starting marker to keep its labels in place as you cross
+other notes. While they stay pinned, hover previews pause. Press `1`
+to inspect a crowded neighborhood or click empty space to resume
+previewing. Double-click a **From** label to open the note that links
+back, or click it once and press `RET`. Find the link to your starting
+note and read the surrounding passage. Does it challenge your idea,
+give an example or suggest a better question?
 
 To keep a trail, locate the other marker first. Select your starting
 note and press `t`. The direction labels disappear. Click the other
