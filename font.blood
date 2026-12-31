@@ -73,7 +73,7 @@ priv fn label_anchors(item: LabelCandidate, size: LabelRect, gap: i32, v: View,
     let anchors = [(x, below), (x, above), (item.x + gap, y), (item.x - gap - size.w, y),
                    (leftward, above), (rightward, above), (leftward, below), (rightward, below),
                    (left, above), (right_edge, above), (left, below), (right_edge, below)]
-    let count: u64 = if item.diagonal { 12 } else if ordinary || (item.pinned && !hubs.is_empty()) { 8 }
+    let count: u64 = if item.diagonal { 12 } else if ordinary || ((item.pinned || item.on_path) && !hubs.is_empty()) { 8 }
                      else if item.pinned || item.backed { 4 } else { 2 }
     let best: Option<LabelRect> = .None
     let fewest = std.u64.MAX
@@ -249,15 +249,16 @@ priv fn label_draw(b: LabelBrush, l: LabelLayout, item: LabelCandidate, box_rect
         else if item.rank >= 4 { text_tint(b, 0.78, 0.91, 0.93, 0.96 * alpha) }
         else { text_tint(b, 0.64, 0.76, 0.82, 0.87 * alpha) }
     }
-    if item.suggested {
-        let color = if b.palette.paper { "#6442a1" } else { "#d5baff" }
-        readout_attributes(l, "0 ${GAP_PREFIX.len()} foreground $color", b.palette.paper)
+    let prefix = suggestion_prefix(item.suggestion)
+    if !prefix.is_empty() {
+        let color = if b.palette.paper { "#8a255b" } else { "#ffb6da" }
+        readout_attributes(l, "0 ${prefix.len()} foreground $color", b.palette.paper)
     } else if !(item.direction is .None) {
         readout_attributes(l, direction_attributes(item.direction, book), b.palette.paper)
     }
     LabelText.at(c, x, y)
     LabelText.show(c, l)
-    if item.suggested || !(item.direction is .None) { LabelText.apply(l, 0) }
+    if !prefix.is_empty() || !(item.direction is .None) { LabelText.apply(l, 0) }
 }
 
 priv fn label_gap(item: LabelCandidate, g: Catalog, v: View, f: Filter) -> i32 {
@@ -362,7 +363,7 @@ priv fn leader_bounds(line: LabelRect) -> LabelRect {
 
 priv fn leader_clear(stem: LabelRect, item: LabelCandidate, v: View, hubs: [LabelRect]) -> bool {
     if label_clear(stem, hubs) { return true }
-    if !ordinary_caption(item, v) { return false }
+    if !item.on_path && !ordinary_caption(item, v) { return false }
     // The marker and the last route tile can share the same center.
     // A diagonal may leave both squares, but must clear the next tile.
     for r in hubs {
@@ -429,6 +430,20 @@ priv fn anchor_target(anchor: LabelCandidate, size: LabelRect, clearance: i32, v
     target
 }
 
+// The trace gap includes thirteen pixels outside the ring. Use the outer
+// ten for a guide only if it cannot be confused with a leg of the path.
+priv fn trail_guide(b: LabelBrush, t: LabelTitle, r: LabelRect, v: View, avoid: LabelObstacles,
+                    mut taken: Vec<LabelRect>) needs { LabelText } {
+    if avoid.preferred.is_empty() { return }
+    let owner = t.item
+    owner.clearance = t.gap
+    let stem = marker_stem(owner, t.gap - 7, r)
+    let bounds = stem_bounds(stem)
+    if !leader_clear(bounds, owner, v, taken) || !leader_clear(bounds, owner, v, avoid.preferred) { return }
+    marker_line(b, stem)
+    taken.push(bounds)
+}
+
 priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
                       mut taken: Vec<LabelRect>, avoid: LabelObstacles) -> Option<LabelRect> needs { LabelText } {
     let item = t.item
@@ -442,7 +457,8 @@ priv fn draw_anchored(b: LabelBrush, g: Catalog, v: View, t: LabelTitle,
     let target = anchor_target(anchor, t.size, clearance, v, taken, avoid)
     if target is .Some(r) {
         if minor && label_crowding(r, v, avoid.occupied) > 0 { return .None }
-        if linked { taken.push(label_connect(b, r, book, anchor, v)) }
+        if item.on_path { trail_guide(b, t, r, v, avoid, mut taken) }
+        else if linked { taken.push(label_connect(b, r, book, anchor, v)) }
         label_draw(b, b.l, item, r, t.ink, book)
         taken.push(r)
         return .Some(r)

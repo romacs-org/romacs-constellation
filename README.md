@@ -74,10 +74,10 @@ current step, then return to `*Constellation*` to pick up the trail.
 
 **Look for a missing link.** Select a note and press `m`. Constellation
 looks for another note exactly two links away, with no direct link in
-either direction. The **Link?** label marks the suggested destination. The shared
-item can be a note or a Library source. The draw favors less widely
-shared intermediaries. During a trace,
-`m` and `r` both use the trace origin. Random draws can repeat.
+either direction. **Start** and **Link?** mark the two notes to compare.
+The shared item can be a note or a Library source. The draw favors less
+widely shared intermediaries. During a trace, `m` and `r` both use the
+trace origin. Random draws can repeat.
 
 For example, imagine the path **Sekiro → Ashina ← Sengoku history**.
 The two notes both link to Ashina. Press `[` and `RET` to read that

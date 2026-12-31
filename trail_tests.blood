@@ -1,0 +1,45 @@
+namespace stars
+
+test "trail titles: a bent trail near the left edge leaves room for the arrow to its first turn" {
+    let v = View { w: 600, h: 400 }
+    let item = LabelCandidate { x: 175, y: 180, index: 1, backed: true, on_path: true, rank: TRAIL_RANK }
+    let routes: Vec<LabelRect> = []
+    let turn = Point { x: 175.0, y: 180.0 }
+    reserve_segment(mut routes, Point { x: 274.0, y: 110.0 }, turn, v)
+    reserve_segment(mut routes, turn, Point { x: 241.0, y: 269.0 }, v)
+    let markers: Vec<LabelRect> = [label_marker(item, 23)]
+    let avoid = LabelObstacles { markers, preferred: routes, keepouts: [], occupied: [], inset: 10 }
+    let title = anchor_target(item, LabelRect { w: 172, h: 22 }, 23, v, avoid.markers, avoid)
+    assert title.is_some()
+    assert label_clear(title ?? LabelRect {}, avoid.preferred)
+}
+
+test "trail titles: a named intermediate note has a visible guide from its ring without covering either link" {
+    let v = View { w: 600, h: 400 }
+    let g = ashina()
+    let pos: Vec<Point> = [Point { x: -180.0 }, Point {}, Point { x: 180.0 }, Point { y: 800.0 }, Point { y: 770.0 }]
+    let a = Active { selected: 2, start: 0 }
+    let f = project(g, a)
+    let pixels = provide { LabelText } { title_pixels(g, pos, v, a, f) }
+    let guides = 0u64
+    for dy in 13..19 {
+        for y in [200 - dy, 200 + dy] {
+            if pixels[4 * (v.w*y + 300) + 3] > 70 { guides += 1 }
+        }
+        for x in [300 - dy, 300 + dy] {
+            assert pixels[4 * (v.w*200 + x) + 3] == 0
+        }
+    }
+    assert guides >= 4
+}
+
+test "trail titles: a proposed link still names both notes while inspecting the reason" {
+    let a = Active { selected: 2, start: 0, gap: true, step: 1 }
+    let g = ashina()
+    let f = project(g, a)
+    let line = scope_summary(g, a, f, true)
+    assert line.text.contains("2/3 · Ashina")
+    assert line.text.contains("Sekiro → Ashina ← Sengoku history")
+    let compact = scope_summary(g, a, f, false)
+    assert compact.text.contains("2/3 · Ashina")
+}
