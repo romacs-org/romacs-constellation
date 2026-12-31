@@ -1,0 +1,102 @@
+namespace stars
+
+priv fn discovery_links(g: Catalog) -> LensLinks {
+    let degree = Vec.filled(g.names.len(), 0u64)
+    for edge in g.edges {
+        degree[edge.a] += 1
+        degree[edge.b] += 1
+    }
+    lens_links(g.edges, degree)
+}
+
+// Repeated citations, reciprocal links and self-links do not add neighbors.
+priv fn distinct_neighbors(links: LensLinks) -> Vec<u64> {
+    let n = links.offsets.len() - 1
+    let seen = Vec.filled(n, NONE)
+    let degree = Vec.filled(n, 0u64)
+    for i in 0..n {
+        for j in links.offsets[i]..links.offsets[i + 1] {
+            let neighbor = links.targets[j]
+            if neighbor == i || seen[neighbor] == i { continue }
+            seen[neighbor] = i
+            degree[i] += 1
+        }
+    }
+    degree
+}
+
+// A depth-two tree excludes longer routes. A direct link in either
+// direction always wins over a two-hop route to the same note.
+priv fn gap_weight(i: u64, root: u64, parent: Vec<u64>, links: LensLinks, degree: Vec<u64>) -> u64 {
+    if parent[i] == root { return 0 }
+    let rarest = degree[parent[i]]
+    for j in links.offsets[i]..links.offsets[i + 1] {
+        let neighbor = links.targets[j]
+        if parent[neighbor] == root { rarest = std.num.min(rarest, degree[neighbor]) }
+    }
+    1 + 12 / rarest
+}
+
+priv fn wander_weight(i: u64, root: u64, parent: Vec<u64>, degree: u64) -> u64 {
+    // Cap the distance bonus at three hops so long trails stay linear.
+    let hops = if parent[i] == root { 1u64 } else if parent[parent[i]] == root { 2 } else { 3 }
+    hops * hops * (1 + 12 / degree)
+}
+
+priv fn weighted_note(weights: Vec<u64>, roll: u64) -> u64 {
+    let total = 0u64
+    for weight in weights { total += weight }
+    if total == 0 { return NONE }
+    let ticket = roll % total
+    for i in 0..weights.len() {
+        if ticket < weights[i] { return i }
+        ticket -= weights[i]
+    }
+    NONE
+}
+
+// Calling lens_tree for each isolated note would initialize a full parent
+// vector per note. Walk each component once and discard single-note starts.
+priv fn starting_note(books: Vec<bool>, links: LensLinks, roll: u64) -> u64 {
+    let seen = Vec.filled(books.len(), false)
+    let queue: Vec<u64> = Vec.with_capacity(books.len())
+    let starts: Vec<u64> = Vec.with_capacity(books.len())
+    for seed in 0..books.len() {
+        if books[seed] || seen[seed] { continue }
+        let before = starts.len()
+        seen[seed] = true
+        queue.clear()
+        queue.push(seed)
+        let head = 0u64
+        while head < queue.len() {
+            let i = queue[head]
+            head += 1
+            if !books[i] { starts.push(i) }
+            for j in links.offsets[i]..links.offsets[i + 1] {
+                let next = links.targets[j]
+                if seen[next] { continue }
+                seen[next] = true
+                queue.push(next)
+            }
+        }
+        if starts.len() == before + 1 { starts.truncate(before) }
+    }
+    if starts.is_empty() { NONE } else { starts[roll % starts.len()] }
+}
+
+priv fn discover(g: Catalog, root: u64, gap: bool, roll: u64) -> u64 {
+    if root == NONE && !gap { return starting_note(g.books, discovery_links(g), roll) }
+    let n = g.names.len()
+    if root >= n || (gap && g.books[root]) { return NONE }
+    let links = discovery_links(g)
+    let degree = distinct_neighbors(links)
+    let depth = if gap { 2u64 } else { 0 }
+    let parent = lens_tree(links, root, depth)
+    let weights = Vec.filled(n, 0u64)
+    for i in 0..n {
+        if g.books[i] || i == root || parent[i] == NONE { continue }
+        weights[i] = if gap { gap_weight(i, root, parent, links, degree) }
+                     else { wander_weight(i, root, parent, degree[i]) }
+    }
+    weighted_note(weights, roll)
+}
