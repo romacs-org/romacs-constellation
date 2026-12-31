@@ -44,7 +44,9 @@ again to read a fresh snapshot. Constellation never rebuilds the index on startu
 
 ## Explore
 
-Circles are notes and amber diamonds are Library items.
+Circles are notes and diamonds are Library items. The map follows the
+Romacs theme. On a light background, marks and labels use darker ink.
+A black background keeps the original night sky.
 Larger stars have more links. Constellation counts incoming and outgoing
 links across the whole graph, even in a local view. Size grows logarithmically
 so a very popular note still leaves room for its neighbors.
@@ -60,13 +62,14 @@ to each other.
 
 **Explore the overview.** Larger groups take their names from a
 well-connected note. The strongest group connections stand out. A few
-notes with links to or from another group have pale centers. Try one
+notes with links to or from another group have contrasting centers. Look
+for the **Cross-group note** symbol in the legend. Try one
 when you want a way out of a familiar topic. To see the whole group's
 connections, clear your selection and hover over its title. Click the
 title marked `›` to zoom in.
 
 **Follow an idea.** Start with a question and hover over a note. Blue
-arrows come from notes that link to it. Mint arrows point to items it
+arrows come from notes that link to it. Green arrows point to items it
 links to. On maps with more than 350 items, zoom out to the group
 overview. For items with up to 12 links, the map names neighbors where
 space permits. **From** and **To** give each link's direction.

@@ -145,6 +145,7 @@ priv fn advance(mut chart: Chart, now: f64) {
 
 priv fn draw_chart(mut chart: Chart) needs { LabelText } {
     let v = chart.camera.view
+    v.palette = chart_palette(chart.background)
     let motion = chart.camera.camera
     v.traveling = chart.dirty && (motion is .Explore(_, _) || motion is .Focus(_) || motion is .Refit)
     let n = 4 * v.w * v.h

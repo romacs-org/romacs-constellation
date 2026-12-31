@@ -1,0 +1,69 @@
+namespace stars
+
+// Keep the chart's hue coding. On a light surface a brighter stroke takes
+// more ink. Scale the three differences together to stay inside the gamut.
+priv fn paper_ink(c: Ink) -> Ink {
+    let y = (77.0 * c.r + 150.0 * c.g + 29.0 * c.b) / 256.0
+    let ink = y + y * (255.0 - y) / 1024.0
+    let light = 255.0 - ink
+    let dark = y - c.r.min(c.g).min(c.b)
+    let bright = c.r.max(c.g).max(c.b) - y
+    let scale = if dark > light { light / dark }
+                else if bright > ink { ink / bright } else { 1.0 }
+    let base = light - scale * y
+    Ink { r: base + c.r * scale, g: base + c.g * scale, b: base + c.b * scale }
+}
+
+@derive(Copy)
+priv struct Palette {
+    r: u8 = 0, g: u8 = 0, b: u8 = 0, paper: bool = false,
+}
+
+priv fn chart_palette(rgb: u64) -> Palette {
+    let r = rgb >> 16
+    let g = (rgb >> 8) & 255
+    let b = rgb & 255
+    Palette { r: r.to_u8(), g: g.to_u8(), b: b.to_u8(), paper: 77 * r + 150 * g + 29 * b >= 150 * 256 }
+}
+
+priv fn ground(p: Palette) -> Ink {
+    let c = Ink { r: p.r.to_f64(), g: p.g.to_f64(), b: p.b.to_f64() }
+    let y = 0.30 * c.r + 0.59 * c.g + 0.11 * c.b
+    if p.paper {
+        if y >= 236.0 { return c }
+        return tint(c, PEARL, (236.0 - y) / (250.0 - y))
+    }
+    tint(Ink { r: 0.0, g: 0.0, b: 0.0 }, c, (36.0 / y.max(1.0)).min(1.0))
+}
+
+priv fn sky_tint(p: Palette, surface: Ink, night: Ink) -> Ink {
+    if p.paper { return tint(surface, paper_ink(night), 0.36) }
+    if p.r == 0 && p.g == 0 && p.b == 0 { return night }
+    tint(surface, night, 0.24)
+}
+
+priv fn text_tint(b: LabelBrush, r: f64, g: f64, blue: f64, alpha: f64) needs { LabelText } {
+    if !b.palette.paper {
+        LabelText.color(b.c, r, g, blue, alpha)
+        return
+    }
+    let ink = paper_ink(Ink { r: r * 255.0, g: g * 255.0, b: blue * 255.0 })
+    LabelText.color(b.c, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
+}
+
+priv fn plate_tint(b: LabelBrush, r: f64, g: f64, blue: f64, alpha: f64) needs { LabelText } {
+    let p = b.palette
+    if p.paper || (p.r == 0 && p.g == 0 && p.b == 0) {
+        text_tint(b, r, g, blue, alpha)
+        return
+    }
+    let base = Ink { r: r * 255.0, g: g * 255.0, b: blue * 255.0 }
+    let ink = tint(base, ground(p), 0.48)
+    LabelText.color(b.c, ink.r / 255.0, ink.g / 255.0, ink.b / 255.0, alpha)
+}
+
+// This string contains only the generated Pango spans, never the note title.
+priv fn paper_attributes(attributes: str) -> str {
+    attributes.replace(READOUT_NAME, "#101725").replace(READOUT_ACTION, "#385463")
+              .replace("#82caff", "#005489").replace("#70f4d0", "#006451")
+}

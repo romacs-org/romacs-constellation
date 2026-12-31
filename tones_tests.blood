@@ -1,0 +1,74 @@
+namespace stars
+
+test "changing paper keeps blue incoming and green outgoing ink, with the same targets" {
+    let c = paths_chart(false)
+    provide { LabelText } { draw_chart(mut c) }
+    let night = c.pixels.clone()
+    let hits = c.camera.links.clone()
+    assert hits.len() == 2
+    let at = (50 * c.camera.view.w + 30) * 4
+    c.background = 0xeff1f5
+    provide { LabelText } { draw_chart(mut c) }
+    assert c.pixels[at + 2] > 195 && night[at + 2] < 60
+    assert c.camera.links.len() == hits.len()
+    for i in 0..hits.len() {
+        let a = hits[i].rect
+        let b = c.camera.links[i].rect
+        assert a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h
+    }
+    let left = (300 * c.camera.view.w + 350) * 4
+    let right = (300 * c.camera.view.w + 750) * 4
+    assert c.pixels[left] > c.pixels[left + 1] + 20
+    assert c.pixels[right + 1] > c.pixels[right] + 6
+    assert c.pixels[left + 2] < 80 && c.pixels[right + 2] < 80
+    assert c.pixels[3] == 0
+    let edge = 50 * 4
+    for i in 0..3 { assert c.pixels[edge + i] <= c.pixels[edge + 3] }
+    c.background = 0
+    provide { LabelText } { draw_chart(mut c) }
+    assert c.pixels == night
+}
+
+test "themed group preview tints every title fill regardless of group color" {
+    let c = clearance_chart()
+    let a = Active { landmark: 240 }
+    let v = c.camera.view
+    let tinted = v
+    tinted.palette = chart_palette(0x2d353b)
+    provide { LabelText } {
+        let hits = target_map(c, a)
+        let r = if hits[0].index == 240 { hits[0].rect } else { hits[1].rect }
+        let offset = ((r.y + 3).to_u64() * v.w + (r.x + r.w / 2).to_u64()) * 4
+        for hue in 0..9 {
+            c.g.groups.regions[c.g.groups.id[240]].hue = hue
+            let f = project(c.g, a)
+            let stock = title_pixels(c.g, c.positions, v, a, f)
+            let green = title_pixels(c.g, c.positions, tinted, a, f)
+            assert stock[offset..offset+3] != green[offset..offset+3]
+        }
+    }
+}
+
+test "the two-line hover card follows the same theme switch as group titles" {
+    let c = shared_hubs()
+    let v = View { w: 1100, h: 800, zoom: 0.2 }
+    let a = Active { hover: 241 }
+    let pos = Vec.filled(c.g.names.len(), Point { x: 4200.0 })
+    c.g.groups.regions[c.g.groups.id[241]].center = Point {}
+    pos[241] = Point {}
+    let f = project(c.g, a)
+    let tinted = v
+    tinted.palette = chart_palette(0x2d353b)
+    provide { LabelText } {
+        let stock = title_pixels(c.g, pos, v, a, f)
+        let forest = title_pixels(c.g, pos, tinted, a, f)
+        let changed = 0u64
+        for y in 200..600 {
+            for x in 320..780 {
+                let i = (v.w * y + x) * 4
+                if stock[i + 3] > 240 && forest[i + 2] > stock[i + 2] + 4 { changed += 1 }
+            }
+        }
+        assert changed > 500
+    }
+}

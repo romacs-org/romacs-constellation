@@ -111,10 +111,11 @@ priv fn nebula(x: f64, y: f64) -> Ink {
 }
 
 priv fn sky(mut p: Vec<u8>, v: View) {
+    let surface = ground(v.palette)
     let row = Vec.filled<u8>(v.w * 4, 255)
     for y in 0..((v.h + 7) / 8) {
         for x in 0..((v.w + 3) / 4) {
-            let c = nebula((4 * x + 2).to_f64() / v.w.to_f64(), (8 * y + 4).to_f64() / v.h.to_f64())
+            let c = sky_tint(v.palette, surface, nebula((4 * x + 2).to_f64() / v.w.to_f64(), (8 * y + 4).to_f64() / v.h.to_f64()))
             for k in (x * 4)..std.num.min(v.w, x * 4 + 4) {
                 let dither = ((k * 17 + y * 7) % 31).to_f64() / 31.0
                 row[k * 4] = (c.b + dither).to_u8()
@@ -126,11 +127,12 @@ priv fn sky(mut p: Vec<u8>, v: View) {
             p.copy_from_slice(j * row.len(), row, 0, row.len())
         }
     }
+    let mote = if v.palette.paper { paper_ink(PEARL) } else { PEARL }
     let seed: u64 = 317
     for _ in 0..(v.w * v.h / 690) {
         seed = (seed * 48271) % 2147483647
         let strength = (seed % 100).to_f64() * 0.01
-        blend(mut p, 4 * (seed % (v.w * v.h)), PEARL, 0.05 + strength * strength * 0.36)
+        blend(mut p, 4 * (seed % (v.w * v.h)), mote, 0.05 + strength * strength * 0.36)
     }
 }
 
@@ -139,6 +141,7 @@ priv fn bound(x: f64, size: u64) -> u64 {
 }
 
 priv fn ring(mut p: Vec<u8>, v: View, at: Point, r: f64, c: Ink, alpha: f64) {
+    let color = if v.palette.paper { paper_ink(c) } else { c }
     if !on_screen(at, v, r + 2.0) { return }
     for y in bound(at.y - r - 2.0, v.h)..bound(at.y + r + 2.0, v.h) {
         let dy = y.to_f64() - at.y
@@ -146,13 +149,16 @@ priv fn ring(mut p: Vec<u8>, v: View, at: Point, r: f64, c: Ink, alpha: f64) {
             let dx = x.to_f64() - at.x
             let d = ((dx * dx + dy * dy).sqrt() - r).abs()
             if d < RING_EDGE {
-                blend(mut p, 4 * (y * v.w + x), c, alpha * std.num.min(1.0, RING_EDGE - d))
+                blend(mut p, 4 * (y * v.w + x), color, alpha * std.num.min(1.0, RING_EDGE - d))
             }
         }
     }
 }
 
 priv fn jewel(mut p: Vec<u8>, v: View, at: Point, r: f64, book: bool, c: Ink, alpha: f64, halo: f64, outline: f64) {
+    let bright = if v.palette.paper { paper_ink(PEARL) } else { PEARL }
+    let edge = if v.palette.paper { paper_ink(NIGHT) } else { NIGHT }
+    let color = if v.palette.paper { paper_ink(c) } else { c }
     // Taper faint glows. At full brightness retain the entire halo.
     let reach = halo_reach(r * (0.50 + 1.65 * halo).min(1.0))
     if !on_screen(at, v, reach) { return }
@@ -168,23 +174,24 @@ priv fn jewel(mut p: Vec<u8>, v: View, at: Point, r: f64, book: bool, c: Ink, al
             let glow = halo * fall * fall * fall * fall
             let i = 4 * (y * v.w + x)
             if d2 > extent * extent {
-                blend(mut p, i, c, alpha * glow)
+                blend(mut p, i, color, alpha * glow)
                 continue
             }
             let d = if book { diamond_distance(dx, dy) } else { d2.sqrt() }
             if outline > 0.0 && d > r - 0.5 {
                 let shade = (r + EDGE_PAD + outline - d).clamp(0.0, outline.min(0.9))
-                blend(mut p, i, NIGHT, alpha * shade)
+                blend(mut p, i, edge, alpha * shade)
             }
             let body = std.num.clamp(r + EDGE_PAD - d, 0.0, 1.0)
             let weight = glow + body * (1.0 - glow)
             let light = std.num.max(0.0, 0.94 - d / r)
-            blend(mut p, i, tint(c, PEARL, light * light), alpha * weight)
+            blend(mut p, i, tint(color, bright, light * light), alpha * weight)
         }
     }
 }
 
 priv fn stroke(mut p: Vec<u8>, v: View, a: Point, b: Point, c: Ink, alpha: f64) {
+    let color = if v.palette.paper { paper_ink(c) } else { c }
     if (a.x < -1.0 && b.x < -1.0) || (a.y < -1.0 && b.y < -1.0) { return }
     if (a.x >= v.w.to_f64() && b.x >= v.w.to_f64()) || (a.y >= v.h.to_f64() && b.y >= v.h.to_f64()) { return }
     let steep = (a.y - b.y).abs() > (a.x - b.x).abs()
@@ -205,9 +212,9 @@ priv fn stroke(mut p: Vec<u8>, v: View, a: Point, b: Point, c: Ink, alpha: f64) 
         let j = std.num.max(0.0, y).to_u64()
         let i = 4 * (if steep { j + x * v.w } else { x + j * v.w })
         let t = y - j.to_f64()
-        blend(mut p, i, c, alpha * (1.0 - t.abs()))
+        blend(mut p, i, color, alpha * (1.0 - t.abs()))
         if t > 0.0 && j + 1 < height {
-            blend(mut p, i + stride, c, alpha * t)
+            blend(mut p, i + stride, color, alpha * t)
         }
     }
 }

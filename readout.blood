@@ -255,10 +255,9 @@ priv fn readout_attributes(l: LabelLayout, description: str) needs { LabelText }
 }
 
 priv fn overview_badge(b: LabelBrush, r: LabelRect) needs { LabelText } {
-    LabelText.color(b.c, 0.41, 0.79, 1.0, 0.96)
-    label_background(b.c, LabelRect { x: r.x + 7, y: r.y + 4, w: 24, h: 24 })
+    label_background(b, LabelRect { x: r.x + 7, y: r.y + 4, w: 24, h: 24 }, .Badge, 0.96)
     let zero = label_shape(b.l, "0", 22)
-    LabelText.color(b.c, 0.035, 0.09, 0.16, 1.0)
+    text_tint(b, 0.035, 0.09, 0.16, 1.0)
     LabelText.at(b.c, (r.x + 19 - zero.w / 2 - zero.x).to_f64(), (r.y + 16 - zero.h / 2 - zero.y).to_f64())
     LabelText.show(b.c, b.l)
 }
@@ -272,7 +271,8 @@ priv fn place_readout(b: LabelBrush, v: View, a: Active, taken: Vec<LabelRect>, 
     let expanded = !(fit is .Compact)
     let limit = if fit is .Context { v.w.to_i32() / 2 - 36 } else { v.w.to_i32() - 80 - pad }
     if expanded && line.text.len() > 1024 { return .None }
-    readout_attributes(l, line.attributes)
+    if b.palette.paper { readout_attributes(l, paper_attributes(line.attributes)) }
+    else { readout_attributes(l, line.attributes) }
     defer LabelText.apply(l, 0)
     let ink = label_shape(l, line.text, if expanded { limit + 16 } else { limit })
     if expanded && (ink.w > limit || LabelText.clipped(l) != 0) { return .None }
@@ -284,13 +284,12 @@ priv fn place_readout(b: LabelBrush, v: View, a: Active, taken: Vec<LabelRect>, 
                 if fit is .Context { return .None }
                 continue
             }
-            if !grouped { label_plate(c, r, false, 0) }
+            if !grouped { label_plate(b, r, false, 0) }
             else {
-                LabelText.color(c, 0.065, 0.12, 0.18, 0.93)
-                label_background(c, r)
+                label_background(b, r, .Status, 0.93)
             }
-            if a.start != NONE { LabelText.color(c, 0.84, 0.75, 1.0, 1.0) }
-            else { LabelText.color(c, 0.77, 0.89, 0.92, 0.97) }
+            if a.start != NONE { text_tint(b, 0.84, 0.75, 1.0, 1.0) }
+            else { text_tint(b, 0.77, 0.89, 0.92, 0.97) }
             let left = if !grouped { 20i32 } else { 18i32 + pad }
             LabelText.at(c, (x + left).to_f64(), (y + (r.h - ink.h) / 2 - ink.y).to_f64())
             LabelText.show(c, l)
