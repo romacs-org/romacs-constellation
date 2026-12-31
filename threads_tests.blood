@@ -168,9 +168,18 @@ test "a citation of a Library item gives neither end the note cue" {
     assert p[2] < plain[2] + 10 && p[3] < plain[3] + 10
 }
 
-test "note focus and browsing leave only their own highlights" {
+test "note hover fades the cues in place" {
+    let c = threads_chart([Edge { a: 321, b: 241 }])
+    let rest = threads_paleness(c, Active {})
+    let p = threads_paleness(c, Active { hover: 5 })
+    let plain = threads_paleness(threads_chart([]), Active { hover: 5 })
+    for i in [0u64, 3] { assert p[i] > plain[i] + 15 && p[i] + 60 < rest[i] }
+    for i in [1u64, 2] { assert p[i] == plain[i] }
+}
+
+test "selection and browsing leave only their own highlights" {
     let edges: Vec<Edge> = [Edge { a: 321, b: 241 }]
-    for a in [Active { hover: 5 }, Active { selected: 5 }, Active { browsing: 0 }] {
+    for a in [Active { selected: 5 }, Active { hover: 5, selected: 5 }, Active { browsing: 0 }] {
         let c = threads_chart(edges)
         let p = threads_paleness(c, a)
         let plain = threads_paleness(threads_chart([]), a)
@@ -178,21 +187,21 @@ test "note focus and browsing leave only their own highlights" {
     }
 }
 
-test "group preview keeps cross-group notes bright nearby and dim but distinct elsewhere" {
+test "group preview keeps only the notes linked to that group" {
     let c = threads_chart([Edge { a: 321, b: 241 }])
     let rest = threads_paleness(c, Active {})
     let away = threads_paleness(c, Active { landmark: 0 })
     let plain = threads_paleness(threads_chart([]), Active { landmark: 0 })
+    for i in 0..4 { assert away[i] < plain[i] + 10 }
     let near = threads_paleness(c, Active { landmark: 240 })
     assert near[0] == rest[0] && near[0] > near[1] + 60
-    assert near[3] > plain[3] + 25 && near[3] + 60 < rest[3]
-    for i in [0u64, 3] {
-        assert away[i] > plain[i] + 25 && away[i] + 60 < rest[i]
-    }
-    assert away[1] == plain[1] && away[1] < near[1]
+    assert away[1] < near[1]
     c.g.groups.bridges = [Bridge { a: c.g.groups.id[240], b: c.g.groups.id[320], weight: 1 }]
-    let linked = threads_paleness(c, Active { landmark: 240 })
-    assert linked[0] == rest[0] && linked[3] == rest[3]
+    for landmark in [240u64, 320] {
+        let linked = threads_paleness(c, Active { landmark })
+        assert linked[0] == rest[0] && linked[3] == rest[3]
+        assert linked[0] > linked[1] + 60
+    }
 }
 
 test "a related Library hub covers a cross-group note during preview" {
@@ -233,11 +242,11 @@ test "cross-group key follows the overview cue and falls back to the compact leg
     provide { LabelText } {
         assert !threads_key(title_pixels(c.g, c.positions, v, Active {}, project(c.g, Active {})), v)
         c.g.edges.push(Edge { a: 321, b: 241 })
-        for a in [Active {}, Active { landmark: 240 }] {
+        for a in [Active {}, Active { landmark: 240 }, Active { hover: 241 }] {
             let p = title_pixels(c.g, c.positions, v, a, project(c.g, a))
             assert threads_key(p, v)
         }
-        for a in [Active { hover: 241 }, Active { selected: 241 }, Active { browsing: 240 }] {
+        for a in [Active { selected: 241 }, Active { hover: 241, selected: 241 }, Active { browsing: 240 }] {
             assert !threads_key(title_pixels(c.g, c.positions, v, a, project(c.g, a)), v)
         }
         v.w = 450

@@ -67,10 +67,16 @@ priv fn thread_groups(g: Catalog, e: Edge) -> Option<(u64, u64)> {
     .Some((a, b))
 }
 
+// The map and its key share this rule, so the key keeps its place while the
+// pointer moves between the open map, a note and a group title.
+priv fn thread_scope(g: Catalog, v: View, a: Active) -> bool {
+    a.selected == NONE && a.browsing == NONE && a.start == NONE && a.depth == 0 &&
+    !g.groups.id.is_empty() && overview_scale(g.names.len(), v)
+}
+
 // One qualifying endpoint guarantees a slot, regardless of which note wins it.
 priv fn has_thread_notes(g: Catalog, v: View, a: Active) -> bool {
-    if a.hover != NONE || a.selected != NONE || a.browsing != NONE || a.depth != 0 ||
-       g.groups.id.is_empty() || !overview_scale(g.names.len(), v) { return false }
+    if !thread_scope(g, v, a) { return false }
     for e in g.edges {
         let .Some((left, right)) = thread_groups(g, e) else { continue }
         if g.groups.regions[left].size >= LANDMARK_SIZE || g.groups.regions[right].size >= LANDMARK_SIZE { return true }
@@ -93,4 +99,90 @@ priv fn thread_notes(g: Catalog, degree: Vec<u64>) -> Vec<u64> {
         if note != NONE && !again && g.groups.regions[i / THREAD_NOTES].size >= LANDMARK_SIZE { notes.push(note) }
     }
     notes
+}
+
+priv const EXAMPLES: u64 = 6
+
+// One real link that stands for everything between the hovered group and another.
+@derive(Copy)
+priv struct Example { edge: Edge = Edge { a: NONE, b: NONE }, rank: u64 = NONE, links: u64 = 0 }
+
+// The same order as a resting cue. A link between two hubs comes last, since
+// neither end says much about why the groups meet.
+priv fn example_rank(near: u64, far: u64, degree: Vec<u64>, incoming: bool) -> u64 {
+    let hubs = 0u64
+    for note in [near, far] { if degree[note] >= OVERVIEW_DEGREE { hubs += 1 } }
+    let tier = 2 * hubs + if incoming { 0u64 } else { 1 }
+    (tier * degree.len() + near) * degree.len() + far
+}
+
+// Weigh every link of the group before any limit applies. A resting cue may
+// have lost its place to a stronger group, yet here it is the only example.
+priv fn group_examples(g: Catalog, degree: Vec<u64>, source: u64) -> Vec<Example> {
+    let best = Vec.filled(g.groups.regions.len(), Example {})
+    for e in g.edges {
+        let .Some((a, b)) = thread_groups(g, e) else { continue }
+        if a != source && b != source { continue }
+        let incoming = b == source
+        let other = if incoming { a } else { b }
+        let rank = if incoming { example_rank(e.b, e.a, degree, true) } else { example_rank(e.a, e.b, degree, false) }
+        best[other].links += 1
+        if rank < best[other].rank { best[other].edge = e; best[other].rank = rank }
+    }
+    best
+}
+
+// Both ends of one link for each of the most strongly linked groups.
+priv fn example_notes(g: Catalog, degree: Vec<u64>, source: u64) -> Vec<u64> {
+    let best = group_examples(g, degree, source)
+    let notes: Vec<u64> = []
+    for _ in 0..EXAMPLES {
+        let top = 0u64
+        for i in 1..best.len() { if best[i].links > best[top].links { top = i } }
+        if best[top].links == 0 { break }
+        notes.push(best[top].edge.a)
+        notes.push(best[top].edge.b)
+        best[top].links = 0
+    }
+    notes
+}
+
+// A lit neighbor, a rare end or the hovered note keeps its own mark. The
+// resting cues stay faintly in place around them.
+priv fn mark_threads(mut stars: Vec<Star>, notes: Vec<u64>, focused: bool) {
+    for i in notes {
+        let s = stars[i]
+        if focused && (!s.dim || s.active || !(s.stage is .Quiet)) { continue }
+        stars[i].stage = .Connector
+    }
+}
+
+// Small notes grow to a legible ring. A connector hub keeps its size.
+priv const SIGNPOST_RADIUS: f64 = 2.4
+priv const SIGNPOST_CORE: f64 = 0.5
+priv const SIGNPOST_EDGE: f64 = 1.0
+
+// The center is light at night and open on paper, where a hub's is dark.
+priv fn signpost_core(p: Palette) -> Ink { if p.paper { ground(p) } else { PEARL } }
+
+// A thin edge in the color of the sky keeps the rim clear of its neighbors.
+priv fn signpost(mut p: Vec<u8>, v: View, s: Star, alpha: f64) {
+    let r = s.radius.max(SIGNPOST_RADIUS)
+    let rim = if v.palette.paper { paper_ink(note_ink(s.hue)) } else { note_ink(s.hue) }
+    let edge = if v.palette.paper { paper_ink(NIGHT) } else { NIGHT }
+    let core = signpost_core(v.palette)
+    let reach = r + EDGE_PAD + marker_outline(s.degree, v.zoom).max(SIGNPOST_EDGE)
+    if !on_screen(s.at, v, reach) { return }
+    for y in bound(s.at.y - reach, v.h)..bound(s.at.y + reach + 1.0, v.h) {
+        let dy = y.to_f64() - s.at.y
+        for x in bound(s.at.x - reach, v.w)..bound(s.at.x + reach + 1.0, v.w) {
+            let dx = x.to_f64() - s.at.x
+            let d = (dx * dx + dy * dy).sqrt()
+            let cover = (reach - d).clamp(0.0, 1.0)
+            if cover == 0.0 { continue }
+            let body = (r + EDGE_PAD - d).clamp(0.0, 1.0)
+            let hole = (r * SIGNPOST_CORE + 0.5 - d).clamp(0.0, 1.0)
+            blend(mut p, 4 * (y * v.w + x), tint(edge, tint(rim, core, hole), body), alpha * cover)
+        }
+    }
 }
