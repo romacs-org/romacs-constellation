@@ -123,7 +123,7 @@ test "layout limits repulsion in a collapsed bucket" {
 }
 
 // Four hubs with 89 spokes each. Every third spoke starts a short chain.
-priv fn neighborhoods(extra: Vec<Edge>) -> Chart {
+priv fn neighborhoods(extra: Vec<Edge>, initial: Vec<Point> = []) -> Chart {
     let edges = extra.clone()
     for i in [1u64, 91, 181] { edges.push(Edge { a: i, b: i + 90 }) }
     for i in 0..360 {
@@ -134,14 +134,17 @@ priv fn neighborhoods(extra: Vec<Edge>) -> Chart {
     }
     let c = Chart {}
     chart_init(mut c, layout_fixture(360, move edges), 1100, 800)
+    // Seeding depends on the links. Compare rewired maps from the same positions.
+    if !initial.is_empty() { c.positions = initial.clone() }
     for step in 0..220 { advance(mut c, step.to_f64() / 60.0) }
     c
 }
 
-// The spoke in the first neighborhood lying farthest along a direction.
+// Compare chain ends of equal degree. Middle notes have an extra spring.
 priv fn outermost(c: Chart, x: f64, y: f64) -> u64 {
     let best: u64 = 2
     for i in 2..90 {
+        if c.lens.degree[i] != 2 { continue }
         let p = c.positions[i]
         let q = c.positions[best]
         if p.x * x + p.y * y > q.x * x + q.y * y { best = i }
@@ -159,7 +162,7 @@ priv fn median_shift(a: Chart, b: Chart, except: Vec<u64>) -> f64 {
 }
 
 test "moving one bridge brings its note toward the other neighborhood" {
-    let base = neighborhoods([Edge { a: 90, b: 180 }])
+    let base = neighborhoods([])
     let near = base.positions[0]
     let far = base.positions[90]
     let gap = layout_distance(near, far)
@@ -168,19 +171,24 @@ test "moving one bridge brings its note toward the other neighborhood" {
     // Start with the notes that sit farthest from the bridge on each flank.
     let i = outermost(base, -y, x)
     let j = outermost(base, y, -x)
-    let a = neighborhoods([Edge { a: i, b: 90 }])
-    let b = neighborhoods([Edge { a: j, b: 90 }])
+    let a = neighborhoods([Edge { a: i, b: 90 }], base.positions)
+    let b = neighborhoods([Edge { a: j, b: 90 }], base.positions)
     let peers = median_shift(a, b, [i, j])
     for k in [i, j] {
         let toward = (a.positions[k].x - b.positions[k].x) * x + (a.positions[k].y - b.positions[k].y) * y
-        if k == j { toward = -toward }
+        let closer = layout_distance(b.positions[k], b.positions[90]) - layout_distance(a.positions[k], a.positions[90])
+        if k == j {
+            toward = -toward
+            closer = -closer
+        }
+        assert closer > 100.0
         assert toward > 100.0 && toward > 4.0 * peers
     }
 }
 
 // Average several notes: one move through a packed neighborhood depends on its surroundings.
 test "moving one internal link brings its note toward the new neighbor" {
-    let base = neighborhoods([Edge { a: 90, b: 180 }])
+    let base = neighborhoods([])
     let left = outermost(base, -1.0, 0.0)
     let right = outermost(base, 1.0, 0.0)
     let toward = 0.0
@@ -188,8 +196,8 @@ test "moving one internal link brings its note toward the new neighbor" {
     let linked = 0.0
     let released = 0.0
     for k in [14u64, 26, 38, 50, 62, 74] {
-        let a = neighborhoods([Edge { a: k, b: left }])
-        let b = neighborhoods([Edge { a: k, b: right }])
+        let a = neighborhoods([Edge { a: k, b: left }], base.positions)
+        let b = neighborhoods([Edge { a: k, b: right }], base.positions)
         peers += median_shift(a, b, [k, left, right])
         toward += b.positions[k].x - a.positions[k].x
         linked += layout_distance(a.positions[k], a.positions[left]) + layout_distance(b.positions[k], b.positions[right])

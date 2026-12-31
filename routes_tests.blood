@@ -103,18 +103,34 @@ test "the caption of a selected note stays off its bent link after the pointer l
     }
 }
 
-test "full and local selections reserve direct links at every zoom except during a trace or in a crowd" {
+test "full and local captions protect direct links until a trace reserves only its visible legs" {
     for zoom in [0.3f64, 1.0] {
         let c = pinned_chart(zoom, false)
         let v = c.camera.view
+        // The trace runs 322 to 321 to 241. Only its last leg is visible at depth one.
+        c.g.edges.push(Edge { a: 322, b: 321 })
+        c.positions[322] = Point { x: 360.0 / zoom, y: -180.0 / zoom }
+        c.positions[240] = Point { y: -180.0 / zoom }
         let pinned = label_scan(c.g, c.positions, v, Active { selected: 241 }, project(c.g, Active { selected: 241 }))
         let hovered = label_scan(c.g, c.positions, v, Active { hover: 241 }, project(c.g, Active { hover: 241 }))
         assert !pinned.routes.is_empty() && pinned.routes.len() == hovered.routes.len()
-        let near = Active { selected: 241, depth: 1 }
-        let local = label_scan(c.g, c.positions, v, near, project(c.g, near))
-        assert !local.routes.is_empty()
-        for a in [Active { selected: 241, start: 321 }, Active { selected: 241, start: 241 },
-                  Active { selected: 241, depth: 1, start: 321 }, Active { selected: 0 }] {
+        let first = LabelRect { x: 910, y: 210, w: 1, h: 1 }
+        let last = LabelRect { x: 730, y: 300, w: 1, h: 1 }
+        let side = LabelRect { x: 550, y: 210, w: 1, h: 1 }
+        for depth in [0u64, 1] {
+            let a = Active { selected: 241, depth }
+            let direct = label_scan(c.g, c.positions, v, a, project(c.g, a))
+            assert !label_clear(side, direct.routes)
+            a.start = 322
+            let f = project(c.g, a)
+            assert f.path.len() == 3 && f.visible[322] == (depth == 0)
+            assert label_routes(c.g, c.positions, v, a, f).is_empty()
+            let trace = label_scan(c.g, c.positions, v, a, f)
+            assert label_clear(first, trace.routes) == (depth == 1)
+            assert !label_clear(last, trace.routes) && label_clear(side, trace.routes)
+            assert trace.endpoints.is_empty()
+        }
+        for a in [Active { selected: 241, start: 241 }, Active { selected: 0 }] {
             assert label_scan(c.g, c.positions, v, a, project(c.g, a)).routes.is_empty()
         }
     }
