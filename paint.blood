@@ -316,7 +316,7 @@ priv fn arrowhead(mut p: Vec<u8>, v: View, b: Star, u: Point, c: Ink, end: f64,
     let room = (shaft - HEAD_SPACE).max(0.0)
     // A fixed fraction draws the shape of the viewport around a busy hub.
     // Vary it by direction so the heads stay still while panning.
-    let fraction = if !crowded { 0.0 } else if b.incoming > 64 {
+    let fraction = if !crowded { 0.0 } else if b.spokes > 64 {
         0.4 + 0.16 * (53.0 * u.x + 79.0 * u.y).sin()
     } else { 0.4 }
     let offset = arrow_offset(v, b.at, u, end, room, fraction)
@@ -444,6 +444,7 @@ priv fn constellation(pos: Vec<Point>, g: Catalog, v: View, f: Filter, focus: u6
     }
     for i in 0..f.path.len() {
         let id = f.path[i]
+        if !f.visible[id] { continue }
         stars[id].path = i
         stars[id].dim = false
         stars[id].radius = marker_radius(star_radius(f.degree[id], v.zoom), g.books[id])
@@ -547,10 +548,10 @@ priv fn paint_links(mut p: Vec<u8>, v: View, edges: Vec<Edge>, stars: Vec<Star>,
     for layer in 0..2 {
         if layer == 1 && focus == NONE && !tracing { break }
         for e in edges {
+            if !f.visible[e.a] || !f.visible[e.b] { continue }
             let a = stars[e.a]
             let b = stars[e.b]
             let trail = tracing && trace_edge(a, b)
-            if !trail && (!f.visible[e.a] || !f.visible[e.b]) { continue }
             let direction = if tracing { Direction.None } else { link_direction(e, focus) }
             let lit = !(direction is .None)
             if layer == 0 && lit && e.a != e.b && rare_link(a, b) { rare.push(e) }
@@ -592,7 +593,9 @@ pub fn paint(mut pixels: Vec<u8>, g: Catalog, pos: Vec<Point>, view: View, activ
     let selected = if active.selected < pos.len() && filter.visible[active.selected] { active.selected } else { NONE }
     let focus = lit_item(active, filter)
     let stars = constellation(pos, g, view, filter, focus, selected)
-    let step = if active.step < filter.path.len() { filter.path[active.step] } else { NONE }
+    let step = if active.step < filter.path.len() && filter.visible[filter.path[active.step]] {
+        filter.path[active.step]
+    } else { NONE }
     if step != NONE { stars[step].active = true }
     if focus != NONE && filter.path.is_empty() {
         spotlight(mut stars, focus)

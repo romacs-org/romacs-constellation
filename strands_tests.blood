@@ -38,7 +38,7 @@ test "strands keep one fine link visible without saturating a pile of crossings"
     }
 }
 
-test "strands trace only recorded hops past the local boundary and above overlapping notes" {
+test "strands trace only recorded hops above overlapping notes" {
     let g = Catalog { names: Vec.filled(40, "note"), books: Vec.filled(40, false),
         edges: [Edge { a: 1, b: 0 }, Edge { a: 1, b: 2 }, Edge { a: 2, b: 3 }] }
     let pos = Vec.filled(40, Point { x: -300.0 })
@@ -46,11 +46,8 @@ test "strands trace only recorded hops past the local boundary and above overlap
     pos[1].x = 0.0
     pos[2].x = 600.0
     pos[3] = Point { x: 600.0, y: 400.0 }
-    let a = Active { start: 0, selected: 2, depth: 1, paused: true }
+    let a = Active { start: 0, selected: 2, paused: true }
     let f = project(g, a)
-    f.path = [0, 1, 2]
-    f.visible = Vec.filled(40, true)
-    f.visible[0] = false
     let p = strand_pixels(g, pos, STRAND_VIEW, a, f)
     for x in [90u64, 120, 245] {
         let i = strand_pixel(x, 100)
@@ -104,4 +101,27 @@ test "strands highlight the current hop and ignore a stale step" {
     assert current[rim].to_u64() > plain[rim].to_u64() + 70
     a.step = 3
     assert plain == strand_pixels(g, pos, STRAND_VIEW, a, f)
+}
+
+test "strands never paint hidden trace steps or their links at the local origin" {
+    let g = Catalog { names: ["game", "place", "trade", "history"], books: Vec.filled(4, false),
+        edges: [Edge { a: 0, b: 1 }, Edge { a: 1, b: 2 }, Edge { a: 3, b: 2 }] }
+    let pos: Vec<Point> = [Point {}, Point {}, Point { x: 300.0 }, Point { x: 600.0 }]
+    let a = Active { start: 0, selected: 3, depth: 1, paused: true }
+    let f = project(g, a)
+    assert f.path == [0, 1, 2, 3] && f.visible == [false, false, true, true]
+    let empty = Vec.filled<u8>(STRAND_VIEW.w * STRAND_VIEW.h * 4, 0)
+    sky(mut empty, STRAND_VIEW)
+    for step in [NONE, 0, 1, 2, 3] {
+        a.step = step
+        let p = strand_pixels(g, pos, STRAND_VIEW, a, f)
+        for y in 90..111 {
+            for x in 170..220 {
+                let i = strand_pixel(x, y)
+                for k in i..(i + 4) { assert p[k] == empty[k] }
+            }
+        }
+        let hop = strand_pixel(270, 100)
+        assert p[hop] > 210 && p[hop] > p[hop + 1]
+    }
 }
