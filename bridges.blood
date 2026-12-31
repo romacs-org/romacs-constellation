@@ -33,6 +33,8 @@ priv fn highlight_region(mut p: Vec<u8>, v: View, area: Region) {
 
 // Clear against the sky, yet under the 0.60 that a previewed link starts from.
 priv const RESTING_OPACITY: f64 = 0.58
+// Groups that share only a few links step back a little further.
+priv const WEAK_SHARE: f64 = 0.86
 
 // At rest only the strongest links step forward. The rest stay a faint hint.
 // The strongest reach full strength even on a map with only a few shared links.
@@ -40,10 +42,11 @@ priv fn bridge_opacity(weight: u64, strongest: u64, emphasis: BridgeEmphasis, li
     let base = (0.105 + 0.10 * weight.to_f64().ln()).min(0.52)
     if lit { return (base * 1.65).max(0.60) }
     if !(emphasis is .Rest) { return base * 0.15 }
-    if weight == 1 { return base * 0.25 }
+    if weight == 1 { return WEAK_SHARE * base * 0.25 }
     let share = weight.to_f64().ln() / strongest.to_f64().ln()
     let ramp = (weight - 1).to_f64() / std.num.min(strongest - 1, 4).to_f64()
-    (base * 0.25).max(RESTING_OPACITY * share.sqrt() * ramp.min(1.0))
+    if ramp >= 1.0 { return RESTING_OPACITY * share.sqrt() }
+    WEAK_SHARE * (base * 0.25).max(RESTING_OPACITY * share.sqrt() * ramp)
 }
 
 priv const PREVIEW_SPAN: f64 = 9.0
@@ -94,22 +97,86 @@ priv fn resting_stroke(mut p: Vec<u8>, v: View, path: Vec<Point>, ink: Ink, opac
     path_stroke(mut p, v, spaced, ink, opacity, false)
 }
 
-priv fn resting_link(mut p: Vec<u8>, v: View, g: Grouping, link: Bridge, ink: Ink, opacity: f64) {
-    let a = g.regions[link.a]
-    let b = g.regions[link.b]
+// A resting stroke keeps its strength up to the outline and fades out between
+// the dots, so it looks attached without a ring.
+priv const TAIL: f64 = 18.0
+priv const TAIL_STEP: f64 = 2.0
+
+@derive(Copy)
+priv struct Tails { a: f64 = 0.0, b: f64 = 0.0 }
+
+// Short links have no tail. Growing it with the length avoids a jump on zoom.
+priv fn tail_length(length: f64, area: Region, v: View) -> f64 {
+    ((length - 40.0) * 0.25).min(0.43 * area.radius * v.zoom).clamp(0.0, TAIL)
+}
+
+priv fn link_tails(path: Vec<Point>, a: Region, b: Region, v: View) -> Tails {
+    let length = path_length(path)
+    Tails { a: tail_length(length, a, v), b: tail_length(length, b, v) }
+}
+
+priv fn beyond(from: Point, at: Point, reach: f64) -> Point {
+    let length = point_distance(from, at)
+    if reach == 0.0 || length == 0.0 { return at }
+    Point { x: at.x + (at.x - from.x) / length * reach, y: at.y + (at.y - from.y) / length * reach }
+}
+
+// Run on past both outlines without a turn.
+priv fn extended_path(path: Vec<Point>, tails: Tails) -> Vec<Point> {
+    let last = path.len() - 1
+    let longer: Vec<Point> = [beyond(path[1], path[0], tails.a)]
+    for at in path { longer.push(at) }
+    longer.push(beyond(path[last - 1], path[last], tails.b))
+    longer
+}
+
+priv fn path_part(path: Vec<Point>, from: f64, to: f64) -> Vec<Point> {
+    let part: Vec<Point> = [path_point(path, from)]
+    let at = 0.0
+    for i in 1..path.len() {
+        at += point_distance(path[i - 1], path[i])
+        if at > from && at < to { part.push(path[i]) }
+    }
+    part.push(path_point(path, to))
+    part
+}
+
+// Fade from FROM to nothing at TO. Every step starts a pixel after the last
+// one, as in path_stroke, so that no joint is painted twice.
+priv fn fading_stroke(mut p: Vec<u8>, v: View, path: Vec<Point>, from: f64, to: f64, ink: Ink, opacity: f64) {
+    let steps = ((to - from).abs() / TAIL_STEP).to_u64()
+    if steps == 0 { return }
+    let a = path_point(path, from)
+    for k in 0..steps {
+        let b = path_point(path, from.lerp(to, (k + 1).to_f64() / steps.to_f64()))
+        let reach = (b.x - a.x).abs().max((b.y - a.y).abs())
+        let start = Point { x: a.x + (b.x - a.x) / reach, y: a.y + (b.y - a.y) / reach }
+        stroke(mut p, v, start, b, ink, opacity * (1.0 - (k.to_f64() + 0.5) / steps.to_f64()))
+        a = b
+    }
+}
+
+priv fn tailed_stroke(mut p: Vec<u8>, v: View, path: Vec<Point>, tails: Tails, ink: Ink, opacity: f64) {
+    let length = path_length(path)
+    resting_stroke(mut p, v, path_part(path, tails.a, length - tails.b), ink, opacity)
+    fading_stroke(mut p, v, path, tails.a, 0.0, ink, opacity)
+    fading_stroke(mut p, v, path, length - tails.b, length, ink, opacity)
+}
+
+// A weaker link already ends well inside both groups.
+priv fn inner_path(v: View, a: Region, b: Region, weight: u64) -> Vec<Point> {
     let from = group_center(a, v)
     let to = group_center(b, v)
     let length = point_distance(from, to)
     let begin = (0.46 * a.radius * v.zoom / length).min(0.4)
     let end = 1.0 - (0.46 * b.radius * v.zoom / length).min(0.4)
-    let steps = if link.weight > 1 { 12u64 } else { 1u64 }
-    let path = Vec.from_fn(steps + 1) { j =>
+    let steps = if weight > 1 { 12u64 } else { 1u64 }
+    Vec.from_fn(steps + 1) { j =>
         let t = begin.lerp(end, j.to_f64() / steps.to_f64())
         let arc = if steps == 1 { 0.0 } else { 0.18 * t * (1.0 - t) }
         Point { x: from.x + t * (to.x - from.x) - arc * (to.y - from.y),
                 y: from.y + t * (to.y - from.y) + arc * (to.x - from.x) }
     }
-    resting_stroke(mut p, v, path, ink, opacity)
 }
 
 priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmphasis) {
@@ -129,11 +196,14 @@ priv fn paint_bridges(mut p: Vec<u8>, v: View, g: Grouping, emphasis: BridgeEmph
             if r >= 5.0 { ring(mut p, v, group_center(dest, v), r, note_ink(dest.hue.to_u8()), 0.44) }
             preview_link(mut p, v, bridge_path(v, g.regions, discs, link), ink,
                          bridge_opacity(link.weight, strongest, emphasis, true))
-        } else if is_prominent(link, shortlist) {
-            resting_stroke(mut p, v, bridge_path(v, g.regions, discs, link), ink,
-                           bridge_opacity(link.weight, strongest, emphasis, false))
         } else {
-            resting_link(mut p, v, g, link, ink, bridge_opacity(link.weight, strongest, emphasis, false))
+            let prominent = is_prominent(link, shortlist)
+            let path = if prominent { bridge_path(v, g.regions, discs, link) } else { inner_path(v, a, b, link.weight) }
+            let opacity = bridge_opacity(link.weight, strongest, emphasis, false)
+            // Only the open map has tails. A quieted link keeps its plain ends.
+            if !(emphasis is .Rest) { resting_stroke(mut p, v, path, ink, opacity); continue }
+            let tails = link_tails(path, a, b, v)
+            tailed_stroke(mut p, v, if prominent { extended_path(path, tails) } else { path }, tails, ink, opacity)
         }
     }
 }
