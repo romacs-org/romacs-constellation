@@ -8,6 +8,7 @@ priv struct Chart {
     local_depth: u64 = 0,
     velocity: Vec<Point> = [],
     pixels: Vec<u8> = [],
+    background: u64 = 0,
     lens: Filter = Filter { visible: [], path: [], nearby: [], degree: [] },
     camera: Controls = Controls {},
     hidden: bool = false,
@@ -49,6 +50,13 @@ priv fn refilter(mut chart: Chart, old: Active, now: f64) {
 }
 
 priv fn interact(mut chart: Chart, kind: str, data: Input, now: f64) -> u64 {
+    if kind == "theme" {
+        if chart.background != data.background {
+            chart.background = data.background
+            chart.dirty = true
+        }
+        return NONE
+    }
     if kind == "hide" || kind == "resume" {
         chart.hidden = kind == "hide"
         chart.pulse_at = now

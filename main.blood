@@ -20,7 +20,7 @@ priv fn dispatch(mut chart: Chart, fd: i32, line: str) -> bool needs { std.os.Li
             if !chart.g.names.is_empty() { return rejected(fd, id) }
             let count = graph.names.len()
             chart_init(mut chart, move graph, w, h)
-            transmit(fd, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"count\":$count}}\n")
+            transmit(fd, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"count\":$count,\"theme\":1}}\n")
         },
         .InputEvent { kind, data } => {
             if chart.g.names.is_empty() { return true }

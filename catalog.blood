@@ -94,8 +94,14 @@ priv fn coordinate(value: std.json.Cursor) -> f64 fails { std.json.Bad, BadReque
 }
 
 priv fn input_request(params: std.json.Cursor) -> Request fails { std.json.Bad, BadRequest } {
-    check_keys(params, ["kind", "x", "y", "delta", "index", "w", "h"])?
     let kind = params.field("kind")?.as_str()?
+    if kind == "theme" {
+        check_keys(params, ["kind", "background"])?
+        let background = params.field("background")?.as_u64()?
+        if background > 0xffffff { fail BadRequest {} }
+        return .InputEvent { kind, data: Input { background } }
+    }
+    check_keys(params, ["kind", "x", "y", "delta", "index", "w", "h"])?
     let data = Input {}
     let x = params.get_field("x")?
     let y = params.get_field("y")?
