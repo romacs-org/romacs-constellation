@@ -1,11 +1,10 @@
 namespace stars
 
-// Five reference hubs relative to the center of the synthetic Stellar winds group.
+// Five reference hubs around the synthetic Stellar winds note.
 priv fn winds_chart() -> Chart {
     let c = shared_at(1372, 845)
     c.camera.view = View { w: 1372, h: 845, zoom: 0.13636, center: Point { x: 1367.0, y: -1201.0 } }
     c.camera.camera = .Fixed
-    c.g.groups.regions[c.g.groups.id[4]] = Region { size: 240, radius: 602.3, leader: 4 }
     c.g.names[4] = "Stellar winds"
     c.positions = Vec.filled(c.g.names.len(), Point { x: 10000.0 })
     c.positions[0] = Point { x: 197.8, y: -41.5 }
@@ -18,15 +17,12 @@ priv fn winds_chart() -> Chart {
     c
 }
 
-test "Stellar winds stays left across the group zoom transition before secondary titles return" {
+test "Stellar winds stays named across a search flight before secondary titles return" {
     let c = winds_chart()
-    provide { LabelText } { draw_chart(mut c) }
-    assert c.camera.captions.len() == 1
-    let r = c.camera.captions[0].rect
-    let p = Input { x: (r.x + r.w/2).to_f64()/1372.0, y: (r.y + r.h/2).to_f64()/845.0 }
-    let _ = interact(mut c, "down", p, 5.0)
-    let _ = interact(mut c, "up", p, 5.0)
-    assert c.camera.active.browsing == 4
+    c.camera.view.center = Point {}
+    c.camera.active.paused = true
+    let _ = interact(mut c, "focus", Input { index: 4 }, 5.0)
+    assert c.camera.active.selected == 4
     for ms in [38u64, 50, 53, 67, 83, 200, 500, 1000] {
         advance(mut c, 5.0 + ms.to_f64()/1000.0)
         let v = c.camera.view
@@ -35,21 +31,20 @@ test "Stellar winds stays left across the group zoom transition before secondary
         let items = label_scan(c.g, c.positions, v, a, c.lens).titles
         assert items[0].index == 4
         if ms < 1000 { assert v.traveling && items.len() == 1 }
-        else { assert !v.traveling && items.len() >= 5 }
+        else { assert !v.traveling && items.len() >= 2 }
         let pixels = provide { LabelText } { title_pixels(c.g, c.positions, v, a, c.lens) }
         let x = items[0].x.to_u64()
         let y = items[0].y.to_u64()
-        assert title_ink(pixels, v, x-165, y-12, 125, 24) > 80
+        assert title_ink(pixels, v, x-165, y-60, 330, 120) > 80
     }
 }
 
-test "a Library marker can block the outward side during a group flight" {
+test "a Library marker beside a title stays visible during a search flight" {
     let c = winds_chart()
     let v = View { w: 1100, h: 800, center: c.positions[4], zoom: 0.6, traveling: true }
-    let a = Active { browsing: 4 }
+    let a = Active { selected: 4 }
     c.positions[5] = Point { x: -120.0, y: c.positions[4].y }
-    let pixels = provide { LabelText } { title_pixels(c.g, c.positions, v, a, c.lens) }
-    assert title_ink(pixels, v, 385, 385, 125, 30) == 0
+    let pixels = provide { LabelText } { title_pixels(c.g, c.positions, v, a, project(c.g, a)) }
     assert title_ink(pixels, v, 385, 320, 330, 160) > 80
     assert pixels[4 * (400 * v.w + 470) + 3] == 0
 }
@@ -62,7 +57,7 @@ priv fn winds_plate(c: Chart, v: View, hover: u64) -> LabelRect needs { LabelTex
 
 // Measure the actual pin and leader reservations returned by the drawing pass.
 priv fn winds_placement(c: Chart, v: View, hover: u64) -> (LabelRect, bool) needs { LabelText } {
-    let a = Active { browsing: 4, hover }
+    let a = Active { selected: 4, hover }
     let f = project(c.g, a)
     let selection = label_scan(c.g, c.positions, v, a, f)
     let stack = title_stack(selection.titles, c.g, v, f)
@@ -70,7 +65,6 @@ priv fn winds_placement(c: Chart, v: View, hover: u64) -> (LabelRect, bool) need
     assert stack.pins.len() == if hover == NONE { 1u64 } else { 2u64 }
     let obstacles = label_obstacles(stack.items, stack.gaps, [], 2, selection.occupied)
     obstacles.preferred = selection.routes
-    obstacles.fixed_sides = selection.fixed_sides
     obstacles.direct = selection.direct
     let pixels = Vec.filled<u8>(v.w * v.h * 4, 0)
     let surface = LabelText.image(mut pixels, 0, v.w.to_i32(), v.h.to_i32(), v.w.to_i32()*4)
@@ -101,136 +95,53 @@ priv fn winds_placement(c: Chart, v: View, hover: u64) -> (LabelRect, bool) need
     (r, label_clear(placed[0], obstacles.preferred))
 }
 
-priv fn check_winds_landing(hover: u64, side: i32) needs { LabelText } {
+priv fn check_winds_landing(hover: u64, mirror: bool) needs { LabelText } {
     let c = winds_chart()
     c.positions[5] = Point { x: -118.5, y: -44.0 }
-    if side > 0 { for p in mut c.positions { p.x = -p.x } }
+    if mirror { for p in mut c.positions { p.x = -p.x } }
     let v = View { w: 1372, h: 845, zoom: 0.6873, traveling: true }
-    let flight = winds_plate(c, v, NONE)
-    if side < 0 { assert flight.x + flight.w < 686 } else { assert flight.x > 686 }
-    v.traveling = hover != NONE
+    let flight = winds_plate(c, v, hover)
+    v.traveling = false
     v.zoom = 0.6874
     let next = winds_plate(c, v, hover)
     assert (flight.x-next.x).abs() <= 2 && (flight.y-next.y).abs() <= 2
     assert flight.w == next.w && flight.h == next.h
 }
 
-test "Stellar winds holds its side when a grazing Library marker remains at landing" {
-    provide { LabelText } { check_winds_landing(NONE, -1) }
+test "Stellar winds holds its place when a grazing Library marker remains at landing" {
+    provide { LabelText } { for mirror in [false, true] { check_winds_landing(NONE, mirror) } }
 }
 
-test "Stellar winds holds its side when a hover adds a second pin mid-flight" {
-    provide { LabelText } { check_winds_landing(0, -1) }
+test "Stellar winds holds its place at landing beside a second hovered pin" {
+    provide { LabelText } { for mirror in [false, true] { check_winds_landing(0, mirror) } }
 }
 
-test "a right-facing group title also holds its side through hover and landing" {
-    provide { LabelText } {
-        check_winds_landing(0, 1)
-        check_winds_landing(NONE, 1)
-    }
-}
-
-priv fn check_clipped_winds(w: u64, h: u64, start: Point) needs { LabelText } {
-    let c = winds_chart()
-    c.camera.view = View { w, h, center: start, zoom: 0.13636 }
-    c.camera.active.browsing = 4
-    c.camera.camera = .Explore(Point {}, 602.3)
-    c.camera.frame = .Some(5.0)
-    for step in 1..5 {
-        advance(mut c, 5.0 + step.to_f64()/60.0)
-        let v = c.camera.view
-        v.traveling = c.dirty
-        assert v.traveling
-        let other = screen_point(c.positions[2], v)
-        assert (other.x >= w.to_f64()) == (step == 2)
-        let a = c.camera.active
-        let items = label_scan(c.g, c.positions, v, a, c.lens).titles
-        assert items.len() == 1 && items[0].index == 4 && items[0].side == -1
-        if step >= 2 {
-            let pixels = title_pixels(c.g, c.positions, v, a, c.lens)
-            let x = items[0].x.to_u64()
-            let y = items[0].y.to_u64()
-            assert title_ink(pixels, v, x-165, y-15, 125, 30) > 80
-        }
-    }
-}
-
-test "Stellar winds keeps the same side as hubs leave and reenter the group flight" {
-    provide { LabelText } { check_clipped_winds(1372, 845, Point { x: -3150.0, y: -600.0 }) }
-}
-
-test "Stellar winds keeps the same side when the narrow view clips the group" {
-    provide { LabelText } { check_clipped_winds(600, 354, Point { x: -1540.0, y: -200.0 }) }
-}
-
-test "Stellar winds stays left when only the default placement crosses a hovered link" {
+test "Stellar winds clears a hovered link that crosses its usual placement" {
     let c = winds_chart()
     c.positions[1] = Point { x: -160.0, y: 120.0 }
     c.positions[2] = Point { x: 94.2, y: 120.0 }
     c.positions[241] = Point { x: 40.0, y: 90.0 }
     c.g.edges.push(Edge { a: 241, b: 4 })
     let v = View { w: 1372, h: 845, zoom: 0.6874 }
-    let a = Active { browsing: 4, hover: 241 }
+    let a = Active { selected: 4, hover: 241 }
     let routes = label_routes(c.g, c.positions, v, a, project(c.g, a))
     provide { LabelText } {
         let rest = winds_plate(c, v, NONE)
-        assert rest.x + rest.w < 686 && !routes.is_empty() && label_clear(rest, routes)
         let hover = winds_plate(c, v, 241)
-        assert label_clear(hover, routes)
-        assert hover.w > rest.w && hover.x + hover.w < 686
-        assert (rest.x + rest.w - (hover.x + hover.w)).abs() <= 2
-        assert (rest.y + rest.h/2 - (hover.y + hover.h/2)).abs() <= 2
+        assert !routes.is_empty() && label_clear(hover, routes)
+        assert hover.w > rest.w
     }
 }
 
-test "Stellar winds counts clipped hubs but a dragged outlier cannot flip its side" {
+test "dragging a distant hub across the sky never moves the title of a selected note" {
     let c = winds_chart()
     let v = View { w: 1372, h: 845, zoom: 0.6874, center: Point { x: -978.0 } }
     // Only hubs 1 and 4 are on screen. Move hub 0 from beyond the right edge
-    // of the frame to far outside the group on the left.
+    // of the frame to far outside the left.
     provide { LabelText } {
         let before = winds_plate(c, v, NONE)
-        assert before.x + before.w < screen_point(c.positions[4], v).x.to_i32()
         c.positions[0].x = -2200.0
         let after = winds_plate(c, v, NONE)
         assert before.x == after.x && before.y == after.y
-    }
-}
-
-test "Stellar winds holds its side through landing when hovering a note shared by all five hubs" {
-    let c = winds_chart()
-    c.positions[6] = Point { x: -250.0, y: -16.0 }
-    let v = View { w: 1372, h: 845, zoom: 0.6874, traveling: true }
-    provide { LabelText } {
-        let (flight, _) = winds_placement(c, v, 6)
-        v.traveling = false
-        let (rest, _) = winds_placement(c, v, 6)
-        assert rest.x + rest.w < 686
-        assert (flight.x-rest.x).abs() <= 2 && (flight.y-rest.y).abs() <= 2
-        let a = Active { browsing: 4, hover: 6 }
-        v.traveling = true
-        let pixels = title_pixels(c.g, c.positions, v, a, project(c.g, a))
-        assert title_ink(pixels, v, rest.x.to_u64(), rest.y.to_u64(), rest.w.to_u64(), rest.h.to_u64()) > 80
-    }
-}
-
-test "a clipped reciprocal hub still counts once but an extra leaf restores route priority" {
-    let c = winds_chart()
-    c.positions[6] = Point { x: -250.0, y: -16.0 }
-    let a = Active { browsing: 4, hover: 6 }
-    let v = View { w: 1372, h: 845, zoom: 0.6874, center: Point { x: -850.0 } }
-    assert screen_point(c.positions[0], v).x > v.w.to_f64()
-    c.g.edges.push(Edge { a: 0, b: 6 })
-    let shared = project(c.g, a)
-    assert shared.directions[0] is .Both
-    for traveling in [true, false] {
-        v.traveling = traveling
-        assert label_scan(c.g, c.positions, v, a, shared).fixed_sides
-    }
-    c.g.edges.push(Edge { a: 6, b: 7 })
-    let mixed = project(c.g, a)
-    for traveling in [true, false] {
-        v.traveling = traveling
-        assert !label_scan(c.g, c.positions, v, a, mixed).fixed_sides
     }
 }

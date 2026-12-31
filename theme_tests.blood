@@ -1,6 +1,6 @@
 namespace stars
 
-test "theme support is advertised only in the show result for legacy clients" {
+test "theme and path support are advertised only in the show result for legacy clients" {
     assert HELLO == "{\"hello\":\"constellation\",\"protocol_min\":1,\"protocol_max\":1,\"max_line\":16777216,\"capabilities\":[\"show\",\"input\"]}\n"
     provide { std.os.Libc, FramePeer } {
         let pair: [i32; 2] = [-1; 2]
@@ -18,7 +18,7 @@ test "theme support is advertised only in the show result for legacy clients" {
             if n <= 0 { break }
             text.push_bytes(buf[..n.to_u64()])
         }
-        assert (text.to_str() ?? "") == "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"count\":1,\"theme\":1}}\n"
+        assert (text.to_str() ?? "") == "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"count\":1,\"theme\":1,\"paths\":1}}\n"
     }
 }
 
@@ -37,7 +37,7 @@ test "theme input requires exactly one 24 bit integer background and no gesture 
     }
 }
 
-test "theme updates repaint a paused drag once and keep the held marker and captions" {
+test "theme updates repaint a paused drag once and keep the held marker and links" {
     let c = tiny_chart()
     let _ = interact(mut c, "focus", Input { index: 0 }, 1.0)
     let _ = interact(mut c, "pause", Input {}, 1.1)
@@ -46,7 +46,6 @@ test "theme updates repaint a paused drag once and keep the held marker and capt
     let _ = interact(mut c, "move", Input { x: 0.53, y: 0.5 }, 3.1)
     advance(mut c, 3.2)
     assert c.camera.pin == 0 && wait_ms(c, true, 4.0) < 0
-    c.camera.captions = [Landmark { index: 0, rect: LabelRect {}, center: Point {}, radius: 5.0 }]
     c.camera.links = [LinkTitle { source: 0, index: 1, rect: LabelRect {} }]
     let pos = c.positions[0].x
     let phase = c.phase
@@ -56,7 +55,7 @@ test "theme updates repaint a paused drag once and keep the held marker and capt
         assert c.background == 0x123456
         assert wait_ms(c, true, 4.0) == 0
         assert c.camera.pin == 0 && c.camera.press.is_some()
-        assert c.camera.captions.len() == 1 && c.camera.links.len() == 1
+        assert c.camera.links.len() == 1
         assert c.camera.active.paused && c.camera.active.selected == 0
         advance(mut c, 4.0)
         assert dispatch(mut c, -1, line)
