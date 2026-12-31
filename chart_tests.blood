@@ -262,3 +262,29 @@ test "a held local caption cannot reverse a link when its source leaves the new 
     let _ = interact(mut c, "up", target, 2.03)
     assert interact(mut c, "open", Input {}, 2.05) == 1
 }
+
+test "the selected note stays pinned when another marker takes its old slot after refitting" {
+    let c = Chart {}
+    let g = Catalog { names: ["North", "East", "South", "West"], books: Vec.filled(4, false),
+                      edges: Vec.from_fn(4) { i => Edge { a: i, b: (i+1)%4 } } }
+    chart_init(mut c, move g, 1000, 680)
+    let _ = interact(mut c, "pause", Input {}, 0.1)
+    let _ = interact(mut c, "focus", Input { index: 0 }, 0.2)
+    let _ = interact(mut c, "one", Input {}, 0.3)
+    advance(mut c, 1.0)
+    provide { LabelText } { draw_chart(mut c) }
+    let east = map_input(c, 1)
+    let _ = interact(mut c, "down", east, 1.1)
+    let _ = interact(mut c, "up", east, 1.12)
+    advance(mut c, 1.2)
+    provide { LabelText } { draw_chart(mut c) }
+    assert c.camera.links.len() > 0 && c.camera.links[0].source == 1
+    advance(mut c, 1.6)
+    provide { LabelText } { draw_chart(mut c) }
+    let north = map_input(c, 0)
+    assert (east.x - north.x).abs() < 0.001 && (east.y - north.y).abs() < 0.001
+    assert c.camera.active.selected == 1 && c.camera.active.hover == NONE
+    assert c.camera.links.len() == 2 && c.camera.links[0].source == 1
+    let _ = link_input(c, 0)
+    let _ = link_input(c, 2)
+}
