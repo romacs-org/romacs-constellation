@@ -42,6 +42,35 @@ test "Greek title paints opaque BGRA without touching the border" {
     assert bright > 50
 }
 
+test "white label edges stay neutral on an offscreen frame" {
+    provide { LabelText } {
+        let p = Vec.filled<u8>(128 * 32 * 4, 0)
+        for i in 0..(128 * 32) { p[4 * i + 3] = 255 }
+        let surface = LabelText.image(mut p, 0, 128, 32, 512)
+        defer LabelText.drop_surface(surface)
+        let ctx = LabelText.create(surface)
+        defer LabelText.destroy(ctx)
+        font_antialias(ctx, 3) // CAIRO_ANTIALIAS_SUBPIXEL
+        let layout = label_layout(ctx)
+        defer LabelText.unref(layout)
+        let font = LabelText.font(c"Noto Sans 13px")
+        defer LabelText.free(font)
+        LabelText.select(layout, font)
+        let _ = label_shape(layout, "From", 128)
+        LabelText.color(ctx, 1.0, 1.0, 1.0, 1.0)
+        LabelText.at(ctx, 4.0, 4.0)
+        LabelText.show(ctx, layout)
+        LabelText.flush(surface)
+        let edges = 0u64
+        for i in 0..(128 * 32) {
+            let at = 4 * i
+            assert p[at] == p[at+1] && p[at+1] == p[at+2]
+            if p[at] > 0 && p[at] < 255 { edges += 1 }
+        }
+        assert edges > 0
+    }
+}
+
 test "label shaping covers polytonic Greek and mixed scripts" {
     provide { LabelText } {
         let pixels = Vec.filled<u8>(128 * 32 * 4, 0)

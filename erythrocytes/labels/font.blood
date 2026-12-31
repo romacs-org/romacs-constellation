@@ -4,6 +4,7 @@ namespace stars
 @repr(transparent) @derive(Copy) priv struct LabelContext { priv raw: u64 }
 @repr(transparent) @derive(Copy) priv struct LabelLayout { priv raw: u64 }
 @repr(transparent) @derive(Copy) priv struct LabelFont { priv raw: u64 }
+@repr(transparent) @derive(Copy) priv struct LabelOptions { priv raw: u64 }
 
 pub extern service LabelText {
     fn image(@ptr mut pixels: [u8], fmt: i32, w: i32, h: i32, stride: i32) -> LabelSurface = "cairo_image_surface_create_for_data"
@@ -14,6 +15,10 @@ pub extern service LabelText {
     fn error(c: LabelContext) -> i32 = "cairo_status"
     fn color(c: LabelContext, r: f64, g: f64, b: f64, a: f64) = "cairo_set_source_rgba"
     fn destroy(c: LabelContext) = "cairo_destroy"
+    fn options() -> LabelOptions = "cairo_font_options_create"
+    fn antialias(o: LabelOptions, mode: i32) = "cairo_font_options_set_antialias"
+    fn set_options(c: LabelContext, o: LabelOptions) = "cairo_set_font_options"
+    fn free_options(o: LabelOptions) = "cairo_font_options_destroy"
     fn layout(c: LabelContext) -> LabelLayout = "pango_cairo_create_layout"
     fn unref(l: LabelLayout) = "g_object_unref"
     fn font(s: std.ffi.CStr) -> LabelFont = "pango_font_description_from_string"
@@ -179,7 +184,17 @@ priv fn label_measure(b: LabelBrush, g: Catalog, v: View, item: LabelCandidate,
     .Some(LabelTitle { item, gap, ink, size })
 }
 
+priv fn font_antialias(c: LabelContext, mode: i32) needs { LabelText } {
+    let options = LabelText.options()
+    defer LabelText.free_options(options)
+    LabelText.antialias(options, mode)
+    LabelText.set_options(c, options)
+}
+
 priv fn label_layout(c: LabelContext) -> LabelLayout needs { LabelText } {
+    // Romacs can scale a shared frame or move it between displays.
+    // Use one coverage value per pixel regardless of panel subpixel order.
+    font_antialias(c, 2) // CAIRO_ANTIALIAS_GRAY
     let l = LabelText.layout(c)
     LabelText.single(l, 1)
     LabelText.ellipsis(l, 3)
