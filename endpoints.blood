@@ -202,6 +202,8 @@ priv fn space_side(plan: EndpointPlan, i: u64, v: View, fixed: Vec<LabelRect>, c
     if top > bottom || (top <= r.y && r.y <= bottom) { return choice }
     let moved = r
     moved.y = std.num.clamp(r.y, top, bottom)
+    let edge = if moved.y < r.y { moved.y - LEADER } else { moved.y + r.h }
+    if !label_clear(LabelRect { x: r.x, y: edge, w: r.w, h: LEADER }, plan.fixed) { return choice }
     let e = plan.items[i]
     let .Some(next) = clear_endpoint_caption(e.title, moved, v, fixed, plan.routes) else { return choice }
     if endpoint_penalty(moved, v, plan.field, e.owner) > endpoint_penalty(r, v, plan.field, e.owner) {

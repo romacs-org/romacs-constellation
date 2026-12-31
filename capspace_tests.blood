@@ -44,3 +44,27 @@ test "stacked side plates never borrow a narrow gap from the next row" {
     assert b.y - a.y - a.h >= 5
     assert c.y - b.y - b.h >= 2
 }
+
+priv fn fixed_side_pair(move fixed: Vec<LabelRect>) -> Vec<Endpoint> {
+    let plan = EndpointPlan { items: [stacked_side(30), stacked_side(54)], fixed }
+    for endpoint in plan.items { plan.fixed.push(label_marker(endpoint.title.item, 7)) }
+    space_endpoints(move plan, View { w: 176, h: 80 }, [], [])
+}
+
+test "stacked side plates separate away from a fixed title" {
+    let title = LabelRect { x: 21, y: 2, w: 120, h: 12 }
+    let pair = fixed_side_pair([title])
+    assert pair.len() == 2
+    let a = pair[0].caption.rect
+    assert a.y - title.y - title.h >= 5
+    assert pair[1].caption.rect.y - a.y - a.h >= 6
+}
+
+test "stacked side plates keep both fixed margins when trapped" {
+    let above = LabelRect { x: 21, y: 2, w: 120, h: 12 }
+    let below = LabelRect { x: 21, y: 74, w: 120, h: 4 }
+    let pair = fixed_side_pair([above, below])
+    assert pair.len() == 2
+    assert pair[0].caption.rect.y == 19
+    assert pair[1].caption.rect.y == 43
+}
